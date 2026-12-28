@@ -34,6 +34,15 @@
   --font-mono: "JetBrains Mono", "SFMono-Regular", "Cascadia Mono", Consolas, "Liberation Mono", Menlo, monospace;
 }
 
+/* 统一盒模型：网格的单元格、行头和列头都会显式设置 width / height，
+ * 需要让 padding 与 border 计入其中；否则单元格实际尺寸大于 ROW_H / 列宽，
+ * 内容会与选区框、行号列号逐渐错位。 */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 html,
 body {
   height: 100%;
