@@ -741,6 +741,144 @@ body.is-resizing * {
   outline: none;
 }
 
+/* ---------------- 工作表标签栏 ---------------- */
+
+.sheet-tabs {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 38px;
+  padding: 0 10px 0 8px;
+  background: var(--paper-2);
+  border-top: 1px solid var(--line);
+}
+
+.sheet-tabs-scroll {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 100%;
+  padding: 4px 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.sheet-tabs-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.sheet-tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  max-width: 200px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-2);
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.sheet-tab:hover {
+  background: var(--paper-3);
+  color: var(--ink);
+}
+
+.sheet-tab.is-active {
+  border-color: var(--line-strong);
+  background: var(--paper);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 0 rgba(20, 40, 30, 0.04);
+}
+
+.sheet-tab-btn {
+  min-width: 0;
+  height: 100%;
+  padding: 0 11px;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: inherit;
+  color: inherit;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  user-select: none;
+}
+
+.sheet-tab-del {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin: 0 5px 0 -5px;
+  border-radius: 5px;
+  color: var(--ink-3);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.sheet-tab-del:hover {
+  background: var(--paper-3);
+  color: var(--danger);
+}
+
+.sheet-tab-input {
+  width: 112px;
+  height: 24px;
+  margin: 0 3px;
+  padding: 0 6px;
+  border: 1px solid var(--accent-2);
+  border-radius: 5px;
+  background: var(--paper);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sheet-tab-input:focus {
+  outline: none;
+}
+
+.sheet-add {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.sheet-add:hover {
+  background: var(--paper-3);
+  color: var(--accent);
+}
+
+.sheet-add:focus-visible,
+.sheet-tab-btn:focus-visible,
+.sheet-tab-del:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: -2px;
+}
+
+.sheet-add:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
 /* ---------------- 状态栏 ---------------- */
 
 .statusbar {
@@ -884,6 +1022,19 @@ body.is-resizing * {
     padding: 0 8px;
   }
 
+  .sheet-tabs {
+    height: 34px;
+    padding: 0 6px;
+  }
+
+  .sheet-tab {
+    height: 26px;
+  }
+
+  .sheet-tab-btn {
+    padding: 0 9px;
+  }
+
   .toast {
     bottom: 42px;
   }
@@ -895,6 +1046,14 @@ body.is-resizing * {
   .row-head:hover,
   .grid-corner:hover {
     background: var(--header);
+  }
+
+  .sheet-tab:hover {
+    background: transparent;
+  }
+
+  .sheet-tab.is-active:hover {
+    background: var(--paper);
   }
 
   .col-head.is-active:hover,

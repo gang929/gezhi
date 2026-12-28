@@ -9,6 +9,7 @@ import FormulaBar from '../src/components/FormulaBar.vue';
 import Grid from '../src/components/Grid.vue';
 import Toolbar from '../src/components/Toolbar.vue';
 import TopBar from '../src/components/TopBar.vue';
+import SheetTabs from '../src/components/SheetTabs.vue';
 
 function makeStorage() {
   const map = new Map();
@@ -199,6 +200,78 @@ describe('组件：工具栏', () => {
     await nextTick();
     expect(S.state.cells.C3.style.fmt).toBe('percent');
     expect(wrapper.find('.tb-panel').exists()).toBe(false);
+  });
+});
+
+describe('组件：工作表标签栏', () => {
+  it('点「+」新增工作表并切换过去；点标签切换当前表', async () => {
+    const { wrapper } = mountComp(SheetTabs);
+    expect(wrapper.findAll('.sheet-tab')).toHaveLength(1);
+    expect(wrapper.find('.sheet-tab.is-active').text()).toContain('工作表1');
+    await wrapper.find('.sheet-add').trigger('click');
+    await nextTick();
+    const tabs = wrapper.findAll('.sheet-tab');
+    expect(tabs).toHaveLength(2);
+    expect(wrapper.find('.sheet-tab.is-active').text()).toContain('工作表2');
+    expect(S.state.activeSheetId).toBe(S.state.sheets[1].id);
+    // 点第一个标签切回去
+    await tabs[0].find('.sheet-tab-btn').trigger('click');
+    await nextTick();
+    expect(S.state.activeSheetId).toBe(S.state.sheets[0].id);
+    expect(wrapper.find('.sheet-tab.is-active').text()).toContain('工作表1');
+    // 只有当前表显示删除按钮
+    expect(wrapper.findAll('.sheet-tab-del')).toHaveLength(1);
+  });
+
+  it('双击标签重命名：回车提交；改成已有名称会被拒绝并提示', async () => {
+    const { wrapper } = mountComp(SheetTabs);
+    S.addSheet('预算');
+    await nextTick();
+    const first = wrapper.findAll('.sheet-tab')[0];
+    await first.find('.sheet-tab-btn').trigger('dblclick');
+    await nextTick();
+    await nextTick();
+    const input = wrapper.find('.sheet-tab-input');
+    expect(input.exists()).toBe(true);
+    expect(input.element.value).toBe('工作表1');
+    await input.setValue(' 总表 ');
+    await input.trigger('keydown', { key: 'Enter' });
+    await nextTick();
+    expect(S.state.sheets[0].name).toBe('总表');
+    expect(wrapper.find('.sheet-tab-input').exists()).toBe(false);
+
+    // 再改名成已有名称「预算」→ 拒绝并保持原名
+    await wrapper.findAll('.sheet-tab')[0].find('.sheet-tab-btn').trigger('dblclick');
+    await nextTick();
+    await nextTick();
+    const input2 = wrapper.find('.sheet-tab-input');
+    await input2.setValue('预算');
+    await input2.trigger('keydown', { key: 'Enter' });
+    await nextTick();
+    expect(S.state.sheets[0].name).toBe('总表');
+    expect(S.ui.toast).toContain('预算');
+  });
+
+  it('Esc 放弃重命名；点删除按钮删掉当前工作表', async () => {
+    const { wrapper } = mountComp(SheetTabs);
+    S.addSheet('第二张');
+    await nextTick();
+    const second = wrapper.findAll('.sheet-tab')[1];
+    await second.find('.sheet-tab-btn').trigger('dblclick');
+    await nextTick();
+    await nextTick();
+    const input = wrapper.find('.sheet-tab-input');
+    await input.setValue('不要这个名字');
+    await input.trigger('keydown', { key: 'Escape' });
+    await nextTick();
+    expect(S.state.sheets[1].name).toBe('第二张');
+    expect(wrapper.find('.sheet-tab-input').exists()).toBe(false);
+
+    await wrapper.find('.sheet-tab-del').trigger('click');
+    await nextTick();
+    expect(S.state.sheets).toHaveLength(1);
+    expect(S.state.sheets[0].name).toBe('工作表1');
+    expect(wrapper.findAll('.sheet-tab-del')).toHaveLength(0); // 只剩一张时不显示删除按钮
   });
 });
 

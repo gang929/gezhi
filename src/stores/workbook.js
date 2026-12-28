@@ -14,15 +14,44 @@ export const DEFAULT_COL_W = 96;
 export const MIN_COL_W = 40;
 export const MAX_COL_W = 480;
 export const HISTORY_LIMIT = 100;
-export const STORAGE_KEY = 'gezhi.workbook.v1';
+export const STORAGE_KEY = 'gezhi.workbook.v2';
+export const LEGACY_V1_KEY = 'gezhi.workbook.v1';
+export const STORAGE_VERSION = 2;
+export const MAX_SHEETS = 20;
+export const SHEET_NAME_MAX = 31;
 
 // ---------- 状态 ----------
-// state 是需要持久化的数据；ui 是界面状态（不进 localStorage）
+// state 是需要持久化的数据；ui 是界面状态（不进 localStorage）。
+// v2 起一个工作簿包含多张工作表：sheets = [{ id, name, cells, colWidths }]。
+// state.cells / state.colWidths 是「当前工作表」的读写入口（getter / setter），
+// 网格、工具栏、公式栏等继续读写 state.cells 即可，不必关心工作表层级。
+const EMPTY_MAP = Object.freeze({});
+export function activeSheet() {
+  return state.sheets.find((s) => s.id === state.activeSheetId) || state.sheets[0] || null;
+}
+function curSheet() {
+  return activeSheet() || { cells: EMPTY_MAP, colWidths: EMPTY_MAP };
+}
+
 export const state = reactive({
   title: '',
-  cells: {}, // { A1: { raw, style? } }，raw 为用户输入的原文，'=' 开头是公式
-  colWidths: {}, // { [列号]: 像素 }，只记录与默认值不同的列
+  sheets: [], // [{ id, name, cells: { A1: { raw, style? } }, colWidths: { [列号]: 像素 } }]
+  activeSheetId: '',
   updatedAt: 0,
+  get cells() {
+    return curSheet().cells;
+  },
+  set cells(v) {
+    const s = activeSheet();
+    if (s) s.cells = v;
+  },
+  get colWidths() {
+    return curSheet().colWidths;
+  },
+  set colWidths(v) {
+    const s = activeSheet();
+    if (s) s.colWidths = v;
+  },
 });
 
 export const ui = reactive({
@@ -118,15 +147,21 @@ function syncHistory() {
   history.canRedo = redoStack.length > 0;
 }
 
+// 撤销快照包含整个工作簿（标题、全部工作表、当前工作表）。
+// 这样在工作表 A 做的修改，切到 B 之后撤销会自动回到 A 还原，重做再回到 B。
 function snapshot() {
-  return JSON.stringify({ title: state.title, cells: state.cells, colWidths: state.colWidths });
+  return JSON.stringify({
+    title: state.title,
+    sheets: state.sheets,
+    activeSheetId: state.activeSheetId,
+  });
 }
 
 function restore(json) {
   const snap = JSON.parse(json);
   state.title = snap.title;
-  state.cells = snap.cells;
-  state.colWidths = snap.colWidths;
+  state.sheets = snap.sheets;
+  state.activeSheetId = snap.sheets.some((s) => s.id === snap.activeSheetId) ? snap.activeSheetId : (snap.sheets[0] && snap.sheets[0].id) || '';
 }
 
 // 所有会改动 state 的动作都包在 transact 里：先拍快照，结束后与快照比较，
@@ -224,6 +259,46 @@ export function sanitizeWidths(input) {
   return out;
 }
 
+// 工作表名：去掉首尾空格与控制字符，最长 31 个字符（与常见表格软件一致）
+export function sanitizeSheetName(name) {
+  return String(name ?? '')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .trim()
+    .slice(0, SHEET_NAME_MAX);
+}
+
+// 清洗存档里的工作表数组：丢弃非法项、补全缺失的 id / 名称、重名加后缀。
+// 返回的数组可能为空（调用方据此回退到示例）。
+export function sanitizeSheets(input) {
+  const out = [];
+  if (!Array.isArray(input)) return out;
+  const usedIds = new Set();
+  const usedNames = new Set();
+  for (const raw of input) {
+    if (!raw || typeof raw !== 'object') continue;
+    if (out.length >= MAX_SHEETS) break;
+    let id = typeof raw.id === 'string' && raw.id ? raw.id.slice(0, 40) : '';
+    if (!id || usedIds.has(id)) id = newSheetId();
+    usedIds.add(id);
+    const base = sanitizeSheetName(raw.name) || `工作表${out.length + 1}`;
+    const name = dedupeSheetName(base, usedNames);
+    usedNames.add(name.toLowerCase());
+    out.push({ id, name, cells: sanitizeCells(raw.cells), colWidths: sanitizeWidths(raw.colWidths) });
+  }
+  return out;
+}
+
+// 在已用名称集合里给 base 找一个不冲突的名字（不区分大小写）：重名时追加「 (2)」「 (3)」…
+function dedupeSheetName(base, usedLower) {
+  if (!usedLower.has(base.toLowerCase())) return base;
+  for (let n = 2; ; n++) {
+    const suffix = ` (${n})`;
+    const cut = base.slice(0, SHEET_NAME_MAX - suffix.length).trimEnd();
+    const candidate = cut + suffix;
+    if (!usedLower.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
 let saveTimer = null;
 
 export function scheduleSave() {
@@ -247,10 +322,10 @@ export function flushSave() {
     ls.setItem(
       STORAGE_KEY,
       JSON.stringify({
-        version: 1,
+        version: STORAGE_VERSION,
         title: state.title,
-        cells: state.cells,
-        colWidths: state.colWidths,
+        activeSheetId: state.activeSheetId,
+        sheets: state.sheets,
         updatedAt: state.updatedAt || Date.now(),
       })
     );
@@ -313,7 +388,10 @@ function seedDemo() {
     F3: { raw: '=C7/B7', style: { fmt: 'percent' } },
     F4: { raw: '=COUNT(B2:B6)', style: { fmt: 'integer' } },
   };
+  const id = newSheetId();
   state.title = '家庭预算 · 示例';
+  state.sheets = [{ id, name: '工作表1', cells: {}, colWidths: {} }];
+  state.activeSheetId = id;
   state.cells = cells;
   state.colWidths = { 0: 88, 1: 112, 2: 112, 3: 112, 4: 28, 5: 120 };
   state.updatedAt = Date.now();
@@ -333,36 +411,66 @@ function bindLifecycle() {
 }
 
 // 启动时调用：有存档就读存档并清洗，没有就放示例数据。
+// v2 存档在 STORAGE_KEY；没有 v2 时会尝试读取旧的 v1（单工作表）存档并迁移成 v2，
+// v1 键原样保留作为备份，不再写入。
 // 返回 'restored' | 'seeded' | 'reset'（存档损坏时回到示例）
 export function initWorkbook() {
   resetTransient();
-  let raw = null;
   let broken = false;
   const ls = getStorage();
-  if (ls) {
+  const readJson = (key) => {
+    if (!ls) return null;
+    let raw = null;
     try {
-      raw = ls.getItem(STORAGE_KEY);
+      raw = ls.getItem(key);
     } catch {
-      raw = null;
+      return null;
     }
-  }
-  let saved = null;
-  if (raw) {
+    if (!raw) return null;
     try {
-      saved = JSON.parse(raw);
+      return JSON.parse(raw);
     } catch {
+      broken = true;
+      return null;
+    }
+  };
+
+  let saved = null;
+  let migrated = false;
+  const v2 = readJson(STORAGE_KEY);
+  if (v2 && typeof v2 === 'object' && Array.isArray(v2.sheets)) {
+    saved = v2;
+  } else if (v2 !== null) {
+    broken = true; // v2 键存在但结构不对
+  } else if (!broken) {
+    const v1 = readJson(LEGACY_V1_KEY);
+    if (v1 && typeof v1 === 'object' && v1.cells && typeof v1.cells === 'object') {
+      const id = newSheetId();
+      saved = {
+        title: v1.title,
+        activeSheetId: id,
+        sheets: [{ id, name: '工作表1', cells: v1.cells, colWidths: v1.colWidths }],
+        updatedAt: v1.updatedAt,
+      };
+      migrated = true;
+    } else if (v1 !== null) {
       broken = true;
     }
   }
-  const ok = saved && typeof saved === 'object' && saved.cells && typeof saved.cells === 'object';
-  if (ok) {
-    state.title = typeof saved.title === 'string' && saved.title.trim() ? saved.title.trim().slice(0, 60) : '未命名表格';
-    state.cells = sanitizeCells(saved.cells);
-    state.colWidths = sanitizeWidths(saved.colWidths);
-    state.updatedAt = Number(saved.updatedAt) || Date.now();
-    ui.savedAt = state.updatedAt;
-    bindLifecycle();
-    return 'restored';
+
+  if (saved) {
+    const sheets = sanitizeSheets(saved.sheets);
+    if (sheets.length) {
+      state.title = typeof saved.title === 'string' && saved.title.trim() ? saved.title.trim().slice(0, 60) : '未命名表格';
+      state.sheets = sheets;
+      state.activeSheetId = sheets.some((s) => s.id === saved.activeSheetId) ? saved.activeSheetId : sheets[0].id;
+      state.updatedAt = Number(saved.updatedAt) || Date.now();
+      ui.savedAt = state.updatedAt;
+      bindLifecycle();
+      if (migrated) flushSave(); // 迁移结果立刻写成 v2
+      return 'restored';
+    }
+    broken = true;
   }
   seedDemo();
   bindLifecycle();
@@ -585,6 +693,81 @@ export function setTitle(title) {
   return transact(() => {
     state.title = next;
   });
+}
+
+// ---------- 工作表 ----------
+let sheetSeq = 0;
+function newSheetId() {
+  sheetSeq++;
+  return 's' + Date.now().toString(36) + sheetSeq.toString(36) + Math.random().toString(36).slice(2, 6);
+}
+
+function nextDefaultSheetName() {
+  const used = new Set(state.sheets.map((s) => s.name.toLowerCase()));
+  for (let n = 1; ; n++) {
+    const name = `工作表${n}`;
+    if (!used.has(name.toLowerCase())) return name;
+  }
+}
+
+// 切换当前工作表：界面操作，不进撤销历史；切换前提交当前草稿，选区回到 A1。
+// 撤销历史跨工作表共享（快照里带 activeSheetId），撤销别的表上的修改会自动切回去。
+export function setActiveSheet(id) {
+  if (id === state.activeSheetId) return false;
+  if (!state.sheets.some((s) => s.id === id)) return false;
+  if (ui.editing) commitEditing(0);
+  state.activeSheetId = id;
+  selectCell(0, 0);
+  return true;
+}
+
+// 新增工作表并切换过去。name 省略时自动取「工作表N」；重名（不区分大小写）自动加后缀。
+export function addSheet(name) {
+  if (state.sheets.length >= MAX_SHEETS) {
+    toast(`最多 ${MAX_SHEETS} 张工作表`);
+    return null;
+  }
+  if (ui.editing) commitEditing(0);
+  const used = new Set(state.sheets.map((s) => s.name.toLowerCase()));
+  const base = sanitizeSheetName(name) || nextDefaultSheetName();
+  const sheet = { id: newSheetId(), name: dedupeSheetName(base, used), cells: {}, colWidths: {} };
+  transact(() => {
+    state.sheets.push(sheet);
+    state.activeSheetId = sheet.id;
+  });
+  selectCell(0, 0);
+  return activeSheet();
+}
+
+// 重命名：去空格、最长 31 个字符；空名或与其他工作表重名时拒绝（返回 false，由界面还原输入框）。
+export function renameSheet(id, name) {
+  const sheet = state.sheets.find((s) => s.id === id);
+  if (!sheet) return false;
+  const next = sanitizeSheetName(name);
+  if (!next || next === sheet.name) return false;
+  const used = new Set(state.sheets.filter((s) => s.id !== id).map((s) => s.name.toLowerCase()));
+  if (used.has(next.toLowerCase())) return false;
+  return transact(() => {
+    sheet.name = next;
+  });
+}
+
+// 删除工作表：至少保留一张；删除的是当前表时切换到相邻的一侧。可撤销。
+export function deleteSheet(id) {
+  if (state.sheets.length <= 1) {
+    toast('至少保留一张工作表');
+    return false;
+  }
+  const idx = state.sheets.findIndex((s) => s.id === id);
+  if (idx < 0) return false;
+  const wasActive = state.activeSheetId === id;
+  if (wasActive && ui.editing) ui.editing = null;
+  const ok = transact(() => {
+    state.sheets.splice(idx, 1);
+    if (wasActive) state.activeSheetId = state.sheets[Math.min(idx, state.sheets.length - 1)].id;
+  });
+  if (wasActive) selectCell(0, 0);
+  return ok;
 }
 
 // ---------- 剪贴板 ----------

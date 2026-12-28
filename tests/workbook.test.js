@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
-const KEY = 'gezhi.workbook.v1';
+const KEY = 'gezhi.workbook.v2';
+const LEGACY_KEY = 'gezhi.workbook.v1';
 
 // 内存版 localStorage，模拟浏览器存储
 function makeStorage() {
@@ -42,9 +43,14 @@ describe('启动：示例工作簿与本地存档', () => {
     expect(S.ui.savedAt).toBeGreaterThan(0);
     expect(S.ui.saveError).toBe(false);
     const payload = JSON.parse(storage.getItem(KEY));
-    expect(payload.version).toBe(1);
+    expect(payload.version).toBe(2);
     expect(payload.title).toBe('家庭预算 · 示例');
-    expect(payload.cells.B2).toEqual({ raw: '3200', style: { fmt: 'currency' } });
+    expect(payload.sheets).toHaveLength(1);
+    expect(payload.sheets[0].name).toBe('工作表1');
+    expect(payload.activeSheetId).toBe(payload.sheets[0].id);
+    expect(payload.sheets[0].cells.B2).toEqual({ raw: '3200', style: { fmt: 'currency' } });
+    // 新的 v2 存档不再写旧键
+    expect(storage.getItem(LEGACY_KEY)).toBeNull();
   });
 
   it('修改数据后合计、差额与结论自动重算，结论会随数据翻转', async () => {
@@ -96,22 +102,38 @@ describe('启动：示例工作簿与本地存档', () => {
 
   it('载入存档时清洗非法数据', async () => {
     const dirty = {
-      version: 1,
+      version: 2,
       title: '  我的表  ',
-      cells: {
-        A1: { raw: 'ok' },
-        B2: { raw: 123 },
-        C3: { raw: '', style: { bold: true } },
-        D4: { raw: '', style: { color: 'red' } },
-        E5: { raw: 'x', style: { color: '#112233', align: 'justify', fmt: 'weird', italic: 'yes', underline: true } },
-        bad: { raw: 'x' },
-        Z99999: { raw: 'x' },
-        F6: { raw: 'y', style: 'oops' },
-      },
-      colWidths: { 0: 120, 1: 5, 2: 'abc', 3: 96, 4: 9999 },
+      activeSheetId: 'not-exist',
+      sheets: [
+        {
+          id: 's1',
+          name: '  数据  ',
+          cells: {
+            A1: { raw: 'ok' },
+            B2: { raw: 123 },
+            C3: { raw: '', style: { bold: true } },
+            D4: { raw: '', style: { color: 'red' } },
+            E5: { raw: 'x', style: { color: '#112233', align: 'justify', fmt: 'weird', italic: 'yes', underline: true } },
+            bad: { raw: 'x' },
+            Z99999: { raw: 'x' },
+            F6: { raw: 'y', style: 'oops' },
+          },
+          colWidths: { 0: 120, 1: 5, 2: 'abc', 3: 96, 4: 9999 },
+        },
+        'oops',
+        { name: '数据', cells: { A1: { raw: '第二张同名表' } } },
+        { id: 's1', name: '', cells: { B1: { raw: '重复 id 与空名' } } },
+      ],
     };
     const { S } = await loadStore({ [KEY]: JSON.stringify(dirty) });
     expect(S.state.title).toBe('我的表');
+    expect(S.state.sheets).toHaveLength(3);
+    expect(S.state.sheets[0].name).toBe('数据');
+    expect(S.state.sheets[1].name).toBe('数据 (2)'); // 重名自动加后缀
+    expect(S.state.sheets[2].name).toBe('工作表3'); // 空名补默认名
+    expect(S.state.sheets[2].id).not.toBe('s1'); // 重复 id 换新
+    expect(S.state.activeSheetId).toBe('s1'); // activeSheetId 无效时回退第一张
     expect(Object.keys(S.state.cells).sort()).toEqual(['A1', 'B2', 'C3', 'E5', 'F6']);
     expect(S.state.cells.B2).toEqual({ raw: '123' });
     expect(S.state.cells.C3).toEqual({ raw: '', style: { bold: true } });
@@ -119,6 +141,180 @@ describe('启动：示例工作簿与本地存档', () => {
     expect(S.state.cells.F6).toEqual({ raw: 'y' });
     expect(S.state.colWidths).toEqual({ 0: 120, 1: 40, 4: 480 });
     expect(S.results.value.B2).toEqual({ value: 123 });
+  });
+
+  it('读取旧的 v1 单表存档并迁移成 v2，旧键原样保留', async () => {
+    const v1 = {
+      version: 1,
+      title: '旧存档',
+      cells: { A1: { raw: '10' }, B1: { raw: '=A1*2' } },
+      colWidths: { 0: 140 },
+      updatedAt: 1700000000000,
+    };
+    const { S, storage } = await loadStore({ [LEGACY_KEY]: JSON.stringify(v1) });
+    expect(S.state.title).toBe('旧存档');
+    expect(S.state.sheets).toHaveLength(1);
+    expect(S.state.sheets[0].name).toBe('工作表1');
+    expect(S.state.cells.A1).toEqual({ raw: '10' });
+    expect(S.results.value.B1).toEqual({ value: 20 });
+    expect(S.colWidthAt(0)).toBe(140);
+    // 迁移结果立刻写成 v2；旧键内容保持不动
+    const v2 = JSON.parse(storage.getItem(KEY));
+    expect(v2.version).toBe(2);
+    expect(v2.sheets[0].cells.B1).toEqual({ raw: '=A1*2' });
+    expect(storage.getItem(LEGACY_KEY)).toBe(JSON.stringify(v1));
+  });
+
+  it('v2 存档损坏时回到示例，不会去读 v1 也不会白屏', async () => {
+    const { S } = await loadStore({ [KEY]: '{坏', [LEGACY_KEY]: JSON.stringify({ cells: { A1: { raw: '旧数据' } } }) });
+    expect(S.state.title).toBe('家庭预算 · 示例');
+    expect(S.state.cells.A1.raw).toBe('项目');
+  });
+});
+
+describe('多工作表：新增、切换、重命名、删除', () => {
+  it('新增工作表自动命名并切换过去，各表数据互不影响', async () => {
+    const { S } = await loadStore();
+    const first = S.state.sheets[0];
+    expect(S.addSheet().name).toBe('工作表2');
+    expect(S.addSheet().name).toBe('工作表3');
+    expect(S.state.sheets).toHaveLength(3);
+    const third = S.activeSheet();
+    expect(third.name).toBe('工作表3');
+    expect(S.state.cells).toEqual({});
+    S.setRaw(0, 0, '第三张表');
+    expect(S.state.cells.A1).toEqual({ raw: '第三张表' });
+
+    // 切回第一张：数据与选区都回到各自的状态
+    S.selectCell(5, 5);
+    S.setActiveSheet(first.id);
+    expect(S.ui.anchor).toEqual({ r: 0, c: 0 });
+    expect(S.state.cells.A1.raw).toBe('项目');
+    expect(S.results.value.B7).toEqual({ value: 5828 });
+    S.setActiveSheet(third.id);
+    expect(S.state.cells.A1).toEqual({ raw: '第三张表' });
+    expect(S.results.value.A1).toEqual({ value: '第三张表' });
+  });
+
+  it('工作表名去重（不区分大小写）、去空格并截断到 31 个字符', async () => {
+    const { S } = await loadStore();
+    expect(S.addSheet('预算').name).toBe('预算');
+    expect(S.addSheet('预算').name).toBe('预算 (2)');
+    expect(S.addSheet('  预算  ').name).toBe('预算 (3)');
+    expect(S.addSheet('Q1').name).toBe('Q1');
+    expect(S.addSheet('q1').name).toBe('q1 (2)');
+    const long = '一二三四五六七八九十'.repeat(4); // 40 个字符
+    const s = S.addSheet(long);
+    expect(s.name).toHaveLength(31);
+    expect(S.addSheet().name).toBe('工作表2');
+  });
+
+  it('切换工作表：提交当前草稿，未知 id 忽略', async () => {
+    const { S } = await loadStore();
+    const first = S.state.sheets[0];
+    const second = S.addSheet('第二张');
+    S.startEditing(0, 0, '草稿值', false);
+    expect(S.setActiveSheet(first.id)).toBe(true);
+    // 草稿提交在原来的第二张表上，切过去的第一张表不受影响
+    expect(second.cells.A1).toEqual({ raw: '草稿值' });
+    expect(S.state.cells.A1.raw).toBe('项目');
+    expect(S.ui.editing).toBeNull();
+    expect(S.setActiveSheet('nope')).toBe(false);
+    expect(S.setActiveSheet(second.id)).toBe(true);
+  });
+
+  it('重命名：去空格提交，空名、重名、未变化都返回 false', async () => {
+    const { S } = await loadStore();
+    const first = S.state.sheets[0];
+    const second = S.addSheet('第二张');
+    expect(S.renameSheet(second.id, '  预算表  ')).toBe(true);
+    expect(second.name).toBe('预算表');
+    expect(S.renameSheet(second.id, '   ')).toBe(false);
+    expect(S.renameSheet(second.id, '预算表')).toBe(false);
+    expect(S.renameSheet(first.id, '预算表')).toBe(false);
+    expect(S.renameSheet(first.id, '工作表1')).toBe(false);
+    expect(S.renameSheet('nope', 'x')).toBe(false);
+    const long = '甲'.repeat(40);
+    expect(S.renameSheet(second.id, long)).toBe(true);
+    expect(second.name).toHaveLength(31);
+    expect(S.renameSheet(first.id, '家庭预算')).toBe(true);
+    expect(first.name).toBe('家庭预算');
+  });
+
+  it('删除工作表：至少保留一张；删当前表切到相邻表；可撤销', async () => {
+    const { S } = await loadStore();
+    const first = S.state.sheets[0];
+    expect(S.deleteSheet(first.id)).toBe(false);
+    expect(S.state.sheets).toHaveLength(1);
+
+    const second = S.addSheet('第二张');
+    const third = S.addSheet('第三张');
+    S.setRaw(0, 0, '第三张的数据');
+    // 删当前（第三张）→ 切到左边的第二张
+    expect(S.deleteSheet(third.id)).toBe(true);
+    expect(S.state.sheets.map((s) => s.name)).toEqual(['工作表1', '第二张']);
+    expect(S.state.activeSheetId).toBe(second.id);
+    expect(S.state.cells).toEqual({});
+    // 撤销恢复第三张及其数据
+    S.undo();
+    expect(S.state.sheets.map((s) => s.name)).toEqual(['工作表1', '第二张', '第三张']);
+    expect(S.state.activeSheetId).toBe(third.id);
+    expect(S.state.cells.A1).toEqual({ raw: '第三张的数据' });
+    // 删非当前表：当前表不变
+    S.setActiveSheet(first.id);
+    expect(S.deleteSheet(second.id)).toBe(true);
+    expect(S.state.activeSheetId).toBe(first.id);
+    expect(S.state.sheets.map((s) => s.name)).toEqual(['工作表1', '第三张']);
+  });
+
+  it('撤销历史跨工作表共享：在别的表上撤销会切回那张表，重做再切回来', async () => {
+    const { S } = await loadStore();
+    const first = S.state.sheets[0];
+    const second = S.addSheet('第二张');
+    S.setRaw(0, 0, '表二内容');
+    S.setActiveSheet(first.id);
+    S.setRaw(1, 1, '9999'); // 改 B2
+    const editedFirst = first.id;
+    S.setActiveSheet(second.id);
+    expect(S.state.activeSheetId).toBe(second.id);
+    S.undo();
+    expect(S.state.activeSheetId).toBe(editedFirst);
+    expect(S.state.cells.B2.raw).toBe('3200');
+    S.redo();
+    expect(S.state.activeSheetId).toBe(second.id);
+    expect(S.state.cells.A1).toEqual({ raw: '表二内容' });
+  });
+
+  it('新增的撤销、重做与 v2 存档往返：所有工作表与当前表都保留', async () => {
+    const first = await loadStore();
+    const s1 = first.S.state.sheets[0].id;
+    first.S.addSheet('预算');
+    first.S.addSheet('明细');
+    first.S.setRaw(0, 0, '明细第一格');
+    first.S.setColumnWidth(0, 150);
+    first.S.setTitle('多表工作簿');
+    first.S.addSheet('第四张');
+    first.S.undo(); // 撤销新增第四张
+    expect(first.S.state.sheets.map((s) => s.name)).toEqual(['工作表1', '预算', '明细']);
+    first.S.flushSave();
+    const saved = first.storage.getItem(KEY);
+    const second = await loadStore({ [KEY]: saved });
+    expect(second.S.state.title).toBe('多表工作簿');
+    expect(second.S.state.sheets.map((s) => s.name)).toEqual(['工作表1', '预算', '明细']);
+    expect(second.S.state.activeSheetId).toBe(second.S.state.sheets[2].id);
+    expect(second.S.state.cells.A1).toEqual({ raw: '明细第一格' });
+    expect(second.S.colWidthAt(0)).toBe(150);
+    second.S.setActiveSheet(s1);
+    expect(second.S.state.cells.B2).toEqual({ raw: '3200', style: { fmt: 'currency' } });
+  });
+
+  it('最多 20 张工作表，超出时拒绝并提示', async () => {
+    const { S } = await loadStore();
+    for (let i = 2; i <= 20; i++) expect(S.addSheet()).not.toBeNull();
+    expect(S.state.sheets).toHaveLength(20);
+    expect(S.addSheet('超出的')).toBeNull();
+    expect(S.state.sheets).toHaveLength(20);
+    expect(S.ui.toast).toContain('20');
   });
 });
 
