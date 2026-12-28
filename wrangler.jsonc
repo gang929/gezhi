@@ -1,0 +1,10 @@
+{
+  // 静态资源站点：前端全部放在 public/ 下，由 Worker 的 ASSETS 提供
+  "name": "gezhi-excel",
+  "main": "src/worker.js",
+  "compatibility_date": "2025-06-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  }
+}

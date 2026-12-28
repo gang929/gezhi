@@ -1,0 +1,20 @@
+# 依赖与构建产物
+node_modules/
+dist/
+coverage/
+
+# public/ 是 vite build 的输出目录（Worker 的静态资源），不纳入版本管理
+public/
+
+# 本地环境与编辑器
+.env
+.env.*
+!.env.example
+*.local
+.DS_Store
+.idea/
+.vscode/
+*.log
+
+# 历史仓库打包文件（用于在无法直接存放 .git 的环境里恢复仓库）
+git-history/repo.tgz
