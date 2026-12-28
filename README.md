@@ -11,7 +11,7 @@
 ```sh
 npm install        # 安装依赖（package-lock.json 已锁定版本）
 npm run dev        # 开发服务器 http://localhost:5173
-npm test           # 单元测试（Vitest，5 个文件 164 项）
+npm test           # 单元测试（Vitest，5 个文件 165 项）
 npm run build      # 构建到 public/
 npm run preview    # 本地预览构建产物 http://localhost:4173
 ```
@@ -92,11 +92,11 @@ public/                  构建产物（不入库）
 
 - **CI**（`.github/workflows/ci.yml`）：推送到 `main` 或提 Pull Request 时在 Node 24 上执行 `npm ci`、`npm test`、`npm run build`，并检查 `public/index.html`、`public/assets/app.js`、`public/assets/style.css` 存在。
 - **发布**（`.github/workflows/release.yml`）：推送形如 `v0.2.0` 的标签时跑测试与构建，把 `public/` 打成 `gezhi-public.zip`，用 `gh release create` 创建 GitHub Release 并上传 zip。真正部署到 Cloudflare 还需额外配置密钥，工作流只产出可上传的静态产物。
-- 本地没有浏览器也能跑全部 164 项测试（含 18 项 happy-dom 组件测试）验证交互逻辑；真实浏览器检查项见 [docs/TEST_PLAN.md](docs/TEST_PLAN.md)。
+- 本地没有浏览器也能跑全部 165 项测试（含 19 项 happy-dom 组件测试）验证交互逻辑；真实浏览器检查项见 [docs/TEST_PLAN.md](docs/TEST_PLAN.md)。
 
 ## Git 版本管理
 
-项目目录直接由 Git 管理：`main` 分支包含 31 个提交（29 个按功能划分的功能 / 修复提交 + 顶栏组件测试与文档同步提交），提交清单见 [docs/PLAN.md](docs/PLAN.md)。日常用法和普通仓库一样：
+项目目录直接由 Git 管理：`main` 分支包含 33 个提交（按功能、修复、组件测试与文档同步划分），提交清单见 [docs/PLAN.md](docs/PLAN.md)。日常用法和普通仓库一样：
 
 ```sh
 git status
@@ -106,7 +106,7 @@ git add -A && git commit -m "说明"
 
 - 仓库里的提交身份是本地配置的 `Freecode <dev@freecode.local>`；要换成自己的，执行 `git config user.name "你的名字"` 与 `git config user.email "你的邮箱"`。
 - `.gitignore` 忽略 `node_modules/`、`public/`（构建产物，由 `npm run build` 重新生成）、`coverage/` 与 `git-history/repo.tgz`；`.git/info/exclude` 另外只在本地忽略工作区内部文件 `.freecode/`、`.freecode-source-ready`。
-- 测试数随提交演进：16 → 61 → 81 → 88 → 93（初始 13 个提交）→ 94（列宽拖拽回归）→ 104（CI 与组件测试）→ 117（多工作表）→ 135（行列插入删除引擎、store 动作与工具栏）→ 141（填充柄）→ 148（4 个新函数）→ 162（CSV / xlsx 导入导出）→ 164（顶栏文件菜单组件测试）。提交 1–6 之后纯逻辑测试即可运行；提交 12 起界面组件齐全，可完整构建。
+- 测试数随提交演进：16 → 61 → 81 → 88 → 93（初始 13 个提交）→ 94（列宽拖拽回归）→ 104（CI 与组件测试）→ 117（多工作表）→ 135（行列插入删除引擎、store 动作与工具栏）→ 141（填充柄）→ 148（4 个新函数）→ 162（CSV / xlsx 导入导出）→ 164（顶栏文件菜单组件测试）→ 165（界面修复：调色板组件测试）。提交 1–6 之后纯逻辑测试即可运行；提交 12 起界面组件齐全，可完整构建。
 
 ### 没有 .git 时的备用传递
 
@@ -126,5 +126,5 @@ bundle 只包含受版本管理的文件（`node_modules/`、`public/` 不会进
 
 - [docs/FEATURES.md](docs/FEATURES.md) — 功能列表与边界
 - [docs/PLAN.md](docs/PLAN.md) — 开发计划、提交清单、关键设计决策、后续阶段
-- [docs/TEST_PLAN.md](docs/TEST_PLAN.md) — 测试分层、164 项测试范围、浏览器验证清单与回归流程
+- [docs/TEST_PLAN.md](docs/TEST_PLAN.md) — 测试分层、165 项测试范围、浏览器验证清单与回归流程
 - [AGENTS.md](AGENTS.md) — 给后续协作者 / 智能体的项目速记

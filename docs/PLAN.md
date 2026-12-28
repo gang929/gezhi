@@ -30,7 +30,7 @@
 
 - `.git/info/exclude` 只在本地忽略工作区内部文件 `.freecode/`、`.freecode-source-ready`；`.gitignore` 忽略 `node_modules/`、`public/`、`coverage/`、`git-history/repo.tgz`。
 - 本地提交身份为 `Freecode <dev@freecode.local>`（仓库本地配置，可用 `git config user.name` / `user.email` 更换）。
-- 测试数随提交演进：16 → 61 → 81 → 88 → 93（初始 13 个提交）→ 94（列宽拖拽回归）→ 104（CI 与组件测试）→ 117（多工作表）→ 135（行列插入删除引擎、store 动作与工具栏）→ 141（填充柄）→ 148（4 个新函数）→ 162（CSV / xlsx 导入导出）→ 164（顶栏文件菜单组件测试）。
+- 测试数随提交演进：16 → 61 → 81 → 88 → 93（初始 13 个提交）→ 94（列宽拖拽回归）→ 104（CI 与组件测试）→ 117（多工作表）→ 135（行列插入删除引擎、store 动作与工具栏）→ 141（填充柄）→ 148（4 个新函数）→ 162（CSV / xlsx 导入导出）→ 164（顶栏文件菜单组件测试）→ 165（界面修复：调色板组件测试）。
 - **没有 `.git` 时**：在仍有仓库的地方 `git bundle create <file> --all` 导出 bundle，再在别处 `git clone <file> <目录>` 即可得到完整历史。详见 [README](../README.md#git-版本管理)。
 
 ## 三、提交清单（与 `git log` 一一对应）
@@ -83,7 +83,7 @@
 - **撤销粒度**：`transact()` 先拍快照，结束后比较 JSON，无变化不记历史；列宽拖拽在拖动中只改预览，松手时「还原 + 应用」合并为一条记录。
 - **行列结构的公共实现**：`insertRows/deleteRows/insertCols/deleteCols` 都走 `structuralEdit(axis, mode, at, count)`，辅助 `shiftCells / shiftAllFormulas / shiftWidths / hasCellsAtOrBeyond`。先校验（插入溢出时提示并拒绝）、再 `commitEditing(0)`、一次 `transact`；列操作同步搬 `colWidths`；插入时选区随行列移动，删除后选区收拢到 `min(at, total-1)`；空表上没有任何内容被移动的插入不产生变化、不记历史。
 - **公式引用调整与错误字面量**：`shiftFormulaRefs(formula, { axis, mode, at, count })` 在 `src/core/engine/index.js`，`tokens.js` 的 `ref` / `colon` 带位置 `s/e`；分词器识别错误字面量 `{ t: 'err' }`，parser 返回 `{ t: 'err', v }`，求值器 `case 'err'` 抛 `FormulaError(node.v)`，使 `=#REF!*2` 求值为 `#REF!` 且后续还能继续 shift 其他引用；区域整段被删 → `#REF!`。
-- **填充柄**：`fillBoundsTo(r, c)` 只在行或列一个方向上扩展（以超出选区更多的方向为准，`rowOver >= colOver` 取纵向），选区内 / 越界 / 非整数 / 超过 `MAX_FILL_CELLS=20000` 返回 `null`（此时不显示手柄）。`autoFillTo` 先提交草稿、一次 `transact`，最后把选区设为填充后并集。复制模式按源平铺 + `translateFormula` + 样式克隆，源空格用 `delete` 清空目标；等差序列要求该列（纵向，高 ≥ 2）或该行（横向，宽 ≥ 2）全为纯数字文本（`/^[+-]?(?:\d+\.?\d*|\.\d+)$/`），`formatSeriesNumber` 用 `Number(n.toPrecision(12))` 去浮点噪声，向下 / 向右用最后两个数、向上 / 向左用最前两个数，样式取靠近填充方向的源格；单数字按复制。`Grid.vue` 在选区右下角交点（`offsets[b.c2+1]`、`(b.r2+1)*ROW_H`）渲染 `.fill-handle`，拖动时 `.fill-preview` 虚线框，松手 `suppressClick=Date.now()`；入口用 `@pointerdown.stop.prevent`；触屏 `@media (pointer: coarse)` 放大到 30px / 11px。
+- **填充柄**：`fillBoundsTo(r, c)` 只在行或列一个方向上扩展（以超出选区更多的方向为准，`rowOver >= colOver` 取纵向），选区内 / 越界 / 非整数 / 超过 `MAX_FILL_CELLS=20000` 返回 `null`（此时不显示手柄）。`autoFillTo` 先提交草稿、一次 `transact`，最后把选区设为填充后并集。复制模式按源平铺 + `translateFormula` + 样式克隆，源空格用 `delete` 清空目标；等差序列要求该列（纵向，高 ≥ 2）或该行（横向，宽 ≥ 2）全为纯数字文本（`/^[+-]?(?:\d+\.?\d*|\.\d+)$/`），`formatSeriesNumber` 用 `Number(n.toPrecision(12))` 去浮点噪声，向下 / 向右用最后两个数、向上 / 向左用最前两个数，样式取靠近填充方向的源格；单数字按复制。`Grid.vue` 在选区右下角交点（`offsets[b.c2+1]`、`(b.r2+1)*ROW_H`）渲染 `.fill-handle`，拖动时 `.fill-preview` 虚线框，松手 `suppressClick=Date.now()`；入口用 `@pointerdown.stop.prevent`；柄身是 6×6 小方块（`::after`，1px 白描边）+ 14×14 透明命中区，触屏 `@media (pointer: coarse)` 放大到 28px / 9px。面板类下拉（`tb-panel` / `top-panel`）带 `w-max`，宽度取内容最大宽度；调色板用 `.swatch-panel`（`repeat(5, 26px)` 固定列宽）而不是 `grid-cols-5`，因为 `minmax(0, 1fr)` 列在绝对定位的自适应宽度面板里会折叠成 0 宽。
 - **4 个新函数**：`SUMPRODUCT`（全区域参数、维度不一致 `#VALUE!`、错误传播、文本 / 布尔 / 空白按 0）、`INDEX`（单行时第二参为列号，否则为行号且列默认 1；越界 / 0 → `#REF!`；空白 → 0）、`MATCH`（区域必须单行或单列否则 `#N/A`；默认 mode 1；0 精确不区分大小写 + 通配符；1 升序最后一个 ≤；-1 降序最后一个 ≥）、`TEXT`（`formatTextPattern` 支持 `0` / `#` 占位、千分位、小数位、百分号、前后缀；`@` 返回原文本；非数字文本原样返回；布尔 → `TRUE` / `FALSE`；未知格式回退 `String(num)`）。普通函数 33 个 + 惰性求值的 `IF` / `IFERROR` = 35 个。
 - **导入导出**：存储层只产出文本 / 字节或解析回来，不触发下载；浏览器下载放在 `TopBar.vue` 调用 `core/download.js` 的 `downloadBlob`（Blob + `URL.createObjectURL` + 临时 `<a>`）。`core/csv.js` 的 `parseCSV` 去 BOM、按前 5 个非空行引号外出现次数自动识别 `,` `;` `\t`，`toCSV` 按需加引号并用 CRLF，`exportCSV` 用显示值并在下载内容前加 BOM。`core/xlsx.js` 用 `fflate@0.8.4` 的 `zipSync / unzipSync`：导出文本用 `inlineStr`、数字写数值、公式带缓存值、样式映射到 `styles.xml`（内置 3 / 4，自定义 164 `0.##%`、165 `"¥"#,##0.00`）、列宽 `(px-5)/7`；导入共享公式 / 数组公式按缓存值作为普通值，错误值转成 `=#ERR` 公式字面量，普通公式还原为 `=公式`，列宽 `width*7+5` 并限制在 40–480。导入统一走 `appendImportedSheets(items)`：先 `commitEditing(0)`，一次 `transact` 追加并切到第一张导入的表，选区回 A1；达到 `MAX_SHEETS` 时只导入能放下的部分或拒绝并提示。
 - **示例数据**：A11 为 `=IF(D7<0,"本月超支","本月有结余")`；`F2:F4` 演示百分比与计数；差额列 `D2:D7` 为货币格式。
@@ -94,7 +94,7 @@
 ## 五、后续阶段
 
 1. **云端保存**：在 `src/worker.js` 增加 `/api/workbooks/:id`（GET / PUT），用 D1 存储，前端在 localStorage 之上做同步与冲突提示；wrangler 配置加 D1 绑定。
-2. **浏览器端 e2e**：用 Playwright 跑 `docs/TEST_PLAN.md` 第五节的清单，纳入 CI（目前交互逻辑靠 18 项 happy-dom 组件测试覆盖，真实下载、文件选择、触屏手势仍需人工确认）。
+2. **浏览器端 e2e**：用 Playwright 跑 `docs/TEST_PLAN.md` 第五节的清单，纳入 CI（目前交互逻辑靠 19 项 happy-dom 组件测试覆盖，真实下载、文件选择、触屏手势仍需人工确认）。
 3. **导入导出补全**：共享公式 / 数组公式的可重算导入、合并单元格与日期格式的映射。
 4. **编辑继续增强**：拖拽移动单元格区域、条件格式、冻结窗格、撤销历史跨刷新持久化。
 5. **协作**：在云端保存稳定后，再评估基于操作日志或 CRDT 的方案。
@@ -107,5 +107,5 @@
 - 导入 `.xlsx` 时共享公式 / 数组公式按缓存值作为普通值导入，不会随其他单元格改动重算；合并单元格、图表、图片、条件格式与日期格式会被忽略或按常规显示。
 - 导入列宽限制在 40–480px、行列限制在 2000 × 52，超出部分会被收拢或截掉（会有提示）。
 - 示例工作表第 5 列宽度 28px 低于 40px 下限，导出再导入后会收拢到 40px。
-- 无浏览器截图能力：新增界面（填充柄、行列面板、工作表标签栏、文件菜单）的观感与真实浏览器下载 / 文件选择尚未人工确认，需在预览中按测试计划第五节核对。
+- 界面布局用环境里已有的 `chromium-headless-shell` 截图核对过（顶栏文件按钮与菜单、工具栏颜色按钮与调色板、填充柄尺寸、标签栏 `+` 位置，含 375px 手机视口）；该浏览器没有中文字体，截图里中文显示为方块，字体渲染、真实下载 / 文件选择、触摸手势仍需在用户自己的浏览器里按测试计划第五节确认。
 - 云端工作区会在空闲休眠后恢复文件，但 `.git` 是否能跨休眠保留未在本轮内验证；可用 `git bundle create` 导出备份。
