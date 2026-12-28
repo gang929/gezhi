@@ -477,5 +477,101 @@ export function commitEditing(move = 0) {
 export function cancelEditing() {
   ui.editing = null;
 }
+
+// ---------- 清除 ----------
+// Delete / Backspace：清空选区内容，保留格式
+export function clearSelectionContent() {
+  const { r1, r2, c1, c2 } = selBounds.value;
+  return transact(() => {
+    for (let r = r1; r <= r2; r++) {
+      for (let c = c1; c <= c2; c++) {
+        const key = keyOf(r, c);
+        const cell = state.cells[key];
+        if (!cell) continue;
+        if (cell.style) state.cells[key] = { raw: '', style: cell.style };
+        else delete state.cells[key];
+      }
+    }
+  });
+}
+
+// 清除格式：去掉选区的样式，空内容单元格一并删掉
+export function clearSelectionFormatting() {
+  const { r1, r2, c1, c2 } = selBounds.value;
+  return transact(() => {
+    for (let r = r1; r <= r2; r++) {
+      for (let c = c1; c <= c2; c++) {
+        const key = keyOf(r, c);
+        const cell = state.cells[key];
+        if (!cell || !cell.style) continue;
+        delete cell.style;
+        if (cell.raw === '') delete state.cells[key];
+      }
+    }
+  });
+}
+
+// ---------- 样式 ----------
+export function setStyle(r, c, patch) {
+  if (!inGrid(r, c)) return false;
+  return transact(() => {
+    const key = keyOf(r, c);
+    const cell = state.cells[key];
+    const merged = { ...((cell && cell.style) || {}), ...patch };
+    for (const k of Object.keys(merged)) if (merged[k] === null || merged[k] === undefined || merged[k] === false) delete merged[k];
+    styleCell(state.cells, r, c, merged);
+  });
+}
+
+export function applyStyleToSelection(patch) {
+  const { r1, r2, c1, c2 } = selBounds.value;
+  return transact(() => {
+    for (let r = r1; r <= r2; r++) {
+      for (let c = c1; c <= c2; c++) {
+        const key = keyOf(r, c);
+        const cell = state.cells[key];
+        if (!cell) continue;
+        const merged = { ...(cell.style || {}), ...patch };
+        for (const k of Object.keys(merged)) if (merged[k] === null || merged[k] === undefined || merged[k] === false) delete merged[k];
+        styleCell(state.cells, r, c, merged);
+      }
+    }
+  });
+}
+
+// 工具栏开关：选区里所有单元格都有该样式则整体取消，否则整体加上
+export function toggleStyleOnSelection(prop) {
+  const { r1, r2, c1, c2 } = selBounds.value;
+  let all = true;
+  let any = false;
+  for (let r = r1; r <= r2; r++) {
+    for (let c = c1; c <= c2; c++) {
+      const cell = state.cells[keyOf(r, c)];
+      if (!cell || (cell.raw === '' && !cell.style)) continue;
+      any = true;
+      if (!(cell.style && cell.style[prop])) all = false;
+    }
+  }
+  const next = any && all ? null : true;
+  return applyStyleToSelection({ [prop]: next });
+}
+
+// ---------- 列宽 / 标题 ----------
+export function setColumnWidth(c, width) {
+  if (!Number.isInteger(c) || c < 0 || c >= COLS) return false;
+  const w = clamp(Math.round(width), MIN_COL_W, MAX_COL_W);
+  return transact(() => {
+    if (w === DEFAULT_COL_W) delete state.colWidths[c];
+    else state.colWidths[c] = w;
+  });
+}
+
+export function setTitle(title) {
+  const next = String(title ?? '').trim().slice(0, 60) || '未命名表格';
+  if (next === state.title) return false;
+  return transact(() => {
+    state.title = next;
+  });
+}
 // 模块加载即初始化：读取本地存档，没有就写入示例工作簿
 initWorkbook();

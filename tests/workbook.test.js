@@ -60,14 +60,18 @@ describe('启动：示例工作簿与本地存档', () => {
     expect(S.displayText('B7')).toBe('¥5,828.00');
   });
 
-  it('刷新后从 localStorage 恢复内容', async () => {
+  it('刷新后从 localStorage 恢复内容、标题与列宽', async () => {
     const first = await loadStore();
     first.S.setRaw(0, 6, '备注'); // G1
+    first.S.setTitle('2026 家庭预算');
+    first.S.setColumnWidth(6, 160);
     expect(first.S.flushSave()).toBe(true);
     const saved = first.storage.getItem(KEY);
 
     const second = await loadStore({ [KEY]: saved });
+    expect(second.S.state.title).toBe('2026 家庭预算');
     expect(second.S.state.cells.G1).toEqual({ raw: '备注' });
+    expect(second.S.colWidthAt(6)).toBe(160);
     expect(second.S.results.value.D7).toEqual({ value: -70 });
     // 刷新后选区回到 A1，历史记录清空
     expect(second.S.ui.anchor).toEqual({ r: 0, c: 0 });
@@ -308,6 +312,119 @@ describe('撤销与重做', () => {
     expect(S.history.canUndo).toBe(false);
   });
 
-
+  it('撤销列宽、样式、标题的修改', async () => {
+    const { S } = await loadStore();
+    expect(S.colWidthAt(6)).toBe(96);
+    S.setColumnWidth(6, 150);
+    S.setTitle('新标题');
+    S.selectCell(1, 0);
+    S.toggleStyleOnSelection('bold');
+    expect(S.state.cells.A2).toEqual({ raw: '房租', style: { bold: true } });
+    S.undo();
+    expect(S.state.cells.A2).toEqual({ raw: '房租' });
+    S.undo();
+    expect(S.state.title).toBe('家庭预算 · 示例');
+    S.undo();
+    expect(S.colWidthAt(6)).toBe(96);
+  });
 });
 
+describe('样式、清除与列宽、标题', () => {
+  it('加粗开关：选区全部有则去掉，否则全部加上', async () => {
+    const { S } = await loadStore();
+    S.selectCell(1, 0); // A2
+    S.toggleStyleOnSelection('bold');
+    expect(S.state.cells.A2.style).toEqual({ bold: true });
+    S.toggleStyleOnSelection('bold');
+    expect(S.state.cells.A2).toEqual({ raw: '房租' });
+
+    S.selectCell(1, 0);
+    S.ui.focus.r = 2; // A2:A3
+    S.toggleStyleOnSelection('italic');
+    expect(S.state.cells.A2.style).toEqual({ italic: true });
+    expect(S.state.cells.A3.style).toEqual({ italic: true });
+    S.selectCell(1, 0);
+    S.toggleStyleOnSelection('bold'); // 只对 A2 加粗 → A2 同时有 italic 和 bold
+    expect(S.state.cells.A2.style).toEqual({ italic: true, bold: true });
+    S.selectCell(1, 0);
+    S.ui.focus.r = 2;
+    S.toggleStyleOnSelection('bold'); // A2 有、A3 没有 → 都给加上
+    expect(S.state.cells.A3.style).toEqual({ italic: true, bold: true });
+  });
+
+  it('数字格式、颜色、对齐只写到有内容的单元格', async () => {
+    const { S } = await loadStore();
+    S.selectCell(0, 0);
+    S.ui.focus.r = 1;
+    S.ui.focus.c = 1; // A1:B2
+    S.applyStyleToSelection({ fmt: 'percent' });
+    expect(S.state.cells.A1.style.fmt).toBe('percent');
+    expect(S.state.cells.B2.style).toEqual({ fmt: 'percent' });
+    S.applyStyleToSelection({ fmt: null });
+    expect(S.state.cells.B2).toEqual({ raw: '3200' }); // 样式全部去掉后不再留空壳
+    expect(S.state.cells.A1.style).toEqual({ bold: true, fill: '#e3efe8', color: '#0e5c46', align: 'center' });
+
+    // 全选后加下划线：只给已有内容的单元格加，不会凭空造出空白单元格
+    S.selectAll();
+    const before = Object.keys(S.state.cells).length;
+    S.toggleStyleOnSelection('underline');
+    expect(S.state.cells.A1.style.underline).toBe(true);
+    expect(S.state.cells.AZ2000).toBeUndefined();
+    expect(Object.keys(S.state.cells).length).toBe(before);
+  });
+
+  it('setStyle 过滤非法样式值', async () => {
+    const { S } = await loadStore();
+    S.setStyle(9, 0, { fill: '#f2b84b', color: 'red', align: 'center', fmt: 'bogus', bold: true }); // A10 有文字
+    expect(S.state.cells.A10.style).toEqual({ bold: true, fill: '#f2b84b', align: 'center' });
+    // 空单元格不收样式
+    S.setStyle(50, 10, { fill: '#f2b84b' });
+    expect(S.state.cells.K51).toBeUndefined();
+  });
+
+  it('清除格式与清除内容各管各的', async () => {
+    const { S } = await loadStore();
+    S.selectCell(1, 1);
+    S.ui.focus.c = 2; // B2:C2
+    S.clearSelectionFormatting();
+    expect(S.state.cells.B2).toEqual({ raw: '3200' });
+    expect(S.state.cells.C2).toEqual({ raw: '3200' });
+    expect(S.state.cells.B2.style).toBeUndefined();
+
+    S.toggleStyleOnSelection('bold');
+    expect(S.state.cells.B2.style).toEqual({ bold: true });
+    S.selectCell(1, 0);
+    S.ui.focus.c = 1; // A2:B2
+    S.clearSelectionContent();
+    expect(S.state.cells.A2).toBeUndefined(); // 没有样式 → 整格删除
+    expect(S.state.cells.B2).toEqual({ raw: '', style: { bold: true } }); // 有样式 → 留壳
+    expect(S.selStats.value.count).toBe(0);
+  });
+
+  it('调整列宽：限制范围、默认宽度不记录、可撤销', async () => {
+    const { S } = await loadStore();
+    S.setColumnWidth(6, 150);
+    expect(S.colWidthAt(6)).toBe(150);
+    S.setColumnWidth(6, 160.4);
+    expect(S.colWidthAt(6)).toBe(160);
+    S.setColumnWidth(6, 5);
+    expect(S.colWidthAt(6)).toBe(40);
+    S.setColumnWidth(6, 9999);
+    expect(S.colWidthAt(6)).toBe(480);
+    S.setColumnWidth(6, 96);
+    expect(6 in S.state.colWidths).toBe(false);
+    expect(S.colWidthAt(6)).toBe(96);
+    expect(S.setColumnWidth(52, 100)).toBe(false);
+    S.undo();
+    expect(S.colWidthAt(6)).toBe(480);
+  });
+
+  it('重命名：去掉首尾空格，空标题回退为“未命名表格”', async () => {
+    const { S } = await loadStore();
+    expect(S.setTitle('  2026 年度预算  ')).toBe(true);
+    expect(S.state.title).toBe('2026 年度预算');
+    expect(S.setTitle('2026 年度预算')).toBe(false);
+    S.setTitle('   ');
+    expect(S.state.title).toBe('未命名表格');
+  });
+});
