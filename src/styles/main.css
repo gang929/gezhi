@@ -328,11 +328,25 @@ button {
   height: 22px;
   padding-left: 8px;
   border-left: 1px solid var(--line);
+  border-radius: 0 6px 6px 0;
   font-family: Georgia, "Times New Roman", serif;
   font-style: italic;
   font-size: 14px;
   color: var(--ink-3);
+  cursor: pointer;
   user-select: none;
+  transition: color 0.12s ease, background-color 0.12s ease;
+}
+
+.fx-mark:hover {
+  background: var(--paper-2);
+  color: var(--ink);
+}
+
+.fx-mark:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: -2px;
+  color: var(--ink);
 }
 
 .fx-mark i {

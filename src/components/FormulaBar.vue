@@ -83,7 +83,7 @@ function onNameKey(e) {
 }
 
 // ---------- 公式输入 ----------
-const formulaFocused = ref(false);
+const formulaInput = ref(null);
 const editingHere = computed(() => !!(ui.editing && ui.editing.r === ui.anchor.r && ui.editing.c === ui.anchor.c));
 const cellRaw = computed(() => (activeCell.value && activeCell.value.raw) || '');
 
@@ -128,6 +128,19 @@ function onFormulaKey(e) {
 function onFormulaBlur() {
   if (editingHere.value) commitEditing(0);
 }
+
+// 点击 fx：把光标送到公式栏编辑区并保持在编辑状态（与直接点进输入框等效）。
+// 如果此时表格内的行内编辑器正在编辑当前格，聚焦公式栏会让它失焦并提交草稿，
+// 所以要在聚焦之后重新以「当前格原文」开始一次编辑，光标落在末尾。
+function onFxClick() {
+  const input = formulaInput.value;
+  if (input) input.focus({ preventScroll: true });
+  if (!editingHere.value) startEditing(ui.anchor.r, ui.anchor.c, undefined, false);
+  nextTick(() => {
+    const el = formulaInput.value;
+    if (el) el.setSelectionRange(el.value.length, el.value.length);
+  });
+}
 </script>
 
 <template>
@@ -145,8 +158,18 @@ function onFormulaBlur() {
       @blur="onNameBlur"
       @keydown="onNameKey"
     />
-    <span class="fx-mark" aria-hidden="true"><i>fx</i></span>
+    <button
+      type="button"
+      class="fx-mark"
+      title="在公式栏编辑当前单元格"
+      aria-label="在公式栏编辑当前单元格"
+      @mousedown.prevent
+      @click="onFxClick"
+    >
+      <i>fx</i>
+    </button>
     <input
+      ref="formulaInput"
       class="formula-input"
       :value="formulaValue"
       placeholder="在此输入内容或公式，以 = 开头，如 =SUM(B2:B6)"
