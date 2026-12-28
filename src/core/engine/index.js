@@ -1,6 +1,6 @@
 // 公式引擎 · 第 4 层：求值器（记忆化 + 循环引用检测）、整表计算、相对引用平移
 import { colName, colIndex, keyOf } from '../utils.js';
-import { FormulaError, ERR, errVal, isErrVal, isRange, parseFormula } from './tokens.js';
+import { FormulaError, ERR, errVal, isErrVal, isRange, parseFormula, tokenize } from './tokens.js';
 import { toNum, toText, toBool, compare, scalarOf } from './values.js';
 import { FUNCTIONS } from './functions.js';
 
@@ -180,6 +180,90 @@ export function evaluateWorkbook(cells, rows, cols) {
     }
   }
   return results;
+}
+
+// 插入 / 删除行列后调整公式里的引用。op = { axis: 'row' | 'col', mode: 'insert' | 'delete', at, count }
+// - 插入：插入点及之后的引用整体后移 count 位；区间包含插入点时随之扩大；
+// - 删除：落在被删范围内的单格引用变成 #REF!；区间收缩，整个被删掉时变成 #REF!；
+// - 绝对引用（$）同样跟着移动（与 Excel 一致），$ 标记保留；字符串字面量不受影响；
+// - 公式本身解析失败时原样返回，不做改动。
+export function shiftFormulaRefs(formula, op) {
+  if (typeof formula !== 'string' || formula[0] !== '=') return formula;
+  const body = formula.slice(1);
+  let tokens;
+  try {
+    tokens = tokenize(body);
+  } catch {
+    return formula;
+  }
+  const end = op.at + op.count;
+
+  const shiftPoint = (r, c) => {
+    if (op.axis === 'row') {
+      if (op.mode === 'insert') return { r: r >= op.at ? r + op.count : r, c };
+      if (r >= op.at && r < end) return null;
+      return { r: r >= end ? r - op.count : r, c };
+    }
+    if (op.mode === 'insert') return { r, c: c >= op.at ? c + op.count : c };
+    if (c >= op.at && c < end) return null;
+    return { r, c: c >= end ? c - op.count : c };
+  };
+
+  // 一维区间 [a1, a2]（已按从小到大排好）在插入 / 删除后的新范围；整体被删时返回 null
+  const shiftSpan = (a1, a2) => {
+    if (op.mode === 'insert') return [a1 >= op.at ? a1 + op.count : a1, a2 >= op.at ? a2 + op.count : a2];
+    if (a1 >= op.at && a2 < end) return null;
+    const low = a1 < op.at ? a1 : a1 < end ? op.at : a1 - op.count;
+    const high = a2 < op.at ? a2 : a2 < end ? op.at - 1 : a2 - op.count;
+    return high < low ? null : [low, high];
+  };
+
+  const fmtRef = (r, c, absC, absR) => (absC ? '$' : '') + colName(c) + (absR ? '$' : '') + (r + 1);
+
+  const edits = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.t !== 'ref') continue;
+    const mid = tokens[i + 1];
+    const to = tokens[i + 2];
+    if (mid && mid.t === 'colon' && to && to.t === 'ref') {
+      // 相邻的 ref : ref 组成一个区域；跨轴的区间不受影响
+      let r1 = Math.min(t.r, to.r);
+      let r2 = Math.max(t.r, to.r);
+      let c1 = Math.min(t.c, to.c);
+      let c2 = Math.max(t.c, to.c);
+      const span = shiftSpan(op.axis === 'row' ? r1 : c1, op.axis === 'row' ? r2 : c2);
+      if (!span) {
+        edits.push({ s: t.s, e: to.e, text: ERR.REF });
+      } else {
+        if (op.axis === 'row') {
+          r1 = span[0];
+          r2 = span[1];
+        } else {
+          c1 = span[0];
+          c2 = span[1];
+        }
+        const text = fmtRef(r1, c1, t.absC, t.absR) + ':' + fmtRef(r2, c2, to.absC, to.absR);
+        if (text !== body.slice(t.s, to.e)) edits.push({ s: t.s, e: to.e, text });
+      }
+      i += 2; // 跳过 colon 与第二个 ref
+      continue;
+    }
+    const p = shiftPoint(t.r, t.c);
+    if (!p) {
+      edits.push({ s: t.s, e: t.e, text: ERR.REF });
+    } else if (p.r !== t.r || p.c !== t.c) {
+      edits.push({ s: t.s, e: t.e, text: fmtRef(p.r, p.c, t.absC, t.absR) });
+    }
+  }
+  if (!edits.length) return formula;
+  let out = '';
+  let pos = 0;
+  for (const ed of edits) {
+    out += body.slice(pos, ed.s) + ed.text;
+    pos = ed.e;
+  }
+  return '=' + out + body.slice(pos);
 }
 
 // 复制粘贴时，按偏移量平移公式中的相对引用（字符串字面量里的内容不动）

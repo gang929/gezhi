@@ -68,8 +68,9 @@ export function tokenize(src) {
       i += m[0].length;
       continue;
     }
-    // 引用 / 函数名 / 标识符
+    // 引用 / 函数名 / 标识符（引用记录原文起止位置 s / e，供插入删除行列时改写公式用）
     if (/[A-Za-z_$]/.test(ch)) {
+      const start = i;
       const m = /^[A-Za-z_$][A-Za-z0-9_$.]*/.exec(src.slice(i));
       const word = m[0];
       i += word.length;
@@ -80,7 +81,7 @@ export function tokenize(src) {
           const row = Number(ref[4]) - 1;
           const col = colIndex(ref[2]);
           if (row >= 0 && col >= 0) {
-            tokens.push({ t: 'ref', r: row, c: col, absR: ref[3] === '$', absC: ref[1] === '$' });
+            tokens.push({ t: 'ref', r: row, c: col, absR: ref[3] === '$', absC: ref[1] === '$', s: start, e: i });
             continue;
           }
         }
@@ -120,7 +121,7 @@ export function tokenize(src) {
       continue;
     }
     if (ch === ':') {
-      tokens.push({ t: 'colon' });
+      tokens.push({ t: 'colon', s: i, e: i + 1 });
       i++;
       continue;
     }
