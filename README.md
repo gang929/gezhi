@@ -59,9 +59,9 @@ src/
   components/            TopBar / Toolbar / FormulaBar / Grid / StatusBar / Icon
 tests/                   utils.test.js、engine.test.js、workbook.test.js
 docs/                    FEATURES.md、PLAN.md、TEST_PLAN.md
-scripts/                 restore-git.sh、restore-git.cmd（恢复 Git 历史）
-git-history/             gezhi.bundle、history.txt、repo.tgz、build-history.py（工作区交付物，repo.tgz 不入库）
+scripts/                 restore-git.sh、restore-git.cmd（没有 .git 时从 bundle 恢复仓库的备用脚本）
 public/                  构建产物（不入库）
+.git/                    Git 仓库：main 分支，直接管理本目录
 ```
 
 ## 数据格式
@@ -77,47 +77,43 @@ public/                  构建产物（不入库）
 - Cloudflare Worker：`wrangler.jsonc` 已配置 `assets.directory = ./public` 与 `ASSETS` 绑定，`src/worker.js` 将请求交给静态资源；后续云端保存接口（`/api/...` + D1）加在这里。
 - 在 Freecode 工作区中可通过预览面板直接查看；需要公开链接时使用发布功能（发布要求应用能在 Worker 上运行，本项目当前形态满足）。
 
-## 恢复 Git 历史
+## Git 版本管理
 
-工作区不能持久化 `.git`，仓库历史以 bundle 形式放在 `git-history/gezhi.bundle`（全部提交在 `main` 分支，提交清单见 `git-history/history.txt` 与 [docs/PLAN.md](docs/PLAN.md)）。
-
-**方式一：恢复脚本（推荐，在工程根目录执行）**
+项目目录直接由 Git 管理：`main` 分支包含 13 个按功能划分的提交，提交清单见 [docs/PLAN.md](docs/PLAN.md)。日常用法和普通仓库一样：
 
 ```sh
-# macOS / Linux
-sh scripts/restore-git.sh
-# 或指定 bundle 与目标目录
-sh scripts/restore-git.sh path/to/gezhi.bundle path/to/target
+git status
+git log --stat --oneline
+git add -A && git commit -m "说明"
+```
+
+- 仓库里的提交身份是本地配置的 `Freecode <dev@freecode.local>`；要换成自己的，执行 `git config user.name "你的名字"` 与 `git config user.email "你的邮箱"`。
+- `.gitignore` 忽略 `node_modules/`、`public/`（构建产物，由 `npm run build` 重新生成）、`coverage/` 与 `git-history/repo.tgz`；`.git/info/exclude` 另外只在本地忽略工作区内部文件 `.freecode/`、`.freecode-source-ready`。
+- 提交 1–6 之后，纯逻辑部分的测试逐步通过（16 → 61 → 81 → 88 → 93 项）；提交 12 起界面组件齐全，可完整构建并通过全部 93 项测试。
+
+### 没有 .git 时的备用恢复
+
+如果拿到的是不带 `.git` 的工程副本，可以先用 Git bundle 传递历史，再用恢复脚本（`scripts/restore-git.sh` / `scripts/restore-git.cmd`）载入：
+
+```sh
+# 在仍有 .git 的仓库里导出 bundle
+git bundle create ../gezhi.bundle --all
+
+# 在不带 .git 的工程目录里恢复（目录里不能已有 .git）
+sh scripts/restore-git.sh ../gezhi.bundle .
 ```
 
 ```bat
 :: Windows
-scripts\restore-git.cmd
-:: 或指定 bundle 与目标目录
-scripts\restore-git.cmd path\to\gezhi.bundle path\to\target
+git bundle create ..\gezhi.bundle --all
+scripts\restore-git.cmd ..\gezhi.bundle .
 ```
 
-脚本先在目标目录 `git init` 并指定 `HEAD` 指向 `main`，再用 `git bundle verify` 校验 bundle（该命令需要在仓库内运行），然后把 bundle 的全部分支抓取到临时引用 `refs/remotes/bundle/*`，把其中的 `main` 写到 `refs/heads/main`，`git reset --hard main` 展开工作树并清理临时引用，最后打印提交列表。注意：
+脚本会先在目标目录 `git init`，再用 `git bundle verify` 校验 bundle（该命令需要在仓库内运行），把 bundle 的分支抓取到临时引用 `refs/remotes/bundle/*` 后把其中的 `main` 写到 `refs/heads/main`，`git reset --hard main` 展开工作树并清理临时引用，最后打印提交列表。注意：
 
-- 目标目录（默认工程根目录）里如果已经有 `.git`，脚本会停止，不会覆盖现有仓库。
-- 恢复会用 bundle 里的内容覆盖工作区中同名的受版本管理文件（`node_modules/`、`public/` 等被忽略的文件不受影响）。
-- 脚本不依赖 `git init -b`，Git 2.23 及以上都能运行；bundle 校验失败时会把刚创建的 `.git` 删掉。
-
-**方式二：直接克隆 bundle**
-
-```sh
-git clone git-history/gezhi.bundle gezhi
-cd gezhi
-npm install
-npm test
-npm run build
-```
-
-**方式三：解包完整工作树**
-
-`git-history/repo.tgz`（如随工作区提供）内含 `_repo/` 目录与 `.git`，解压后 `cd _repo` 即可得到可直接使用的仓库。
-
-**重建历史**：改动源码后若要从头重建上述交付物，在工程根目录执行 `python3 git-history/build-history.py`（需要 Git、Node 与已安装的 `node_modules`）。脚本会按 13 个阶段提交、逐阶段跑测试与构建，并在导出后用 `restore-git.sh` 实际恢复一遍做校验。
+- 目标目录里如果已经有 `.git`，脚本会直接停止，不会覆盖现有仓库。
+- 恢复会用 bundle 里的内容覆盖同名的受版本管理文件（`node_modules/`、`public/` 等被忽略的文件不受影响）。
+- 不传参数时默认读取 `git-history/gezhi.bundle`（该交付文件已随清理移除，需要时按上面的命令重新导出）；脚本不依赖 `git init -b`，Git 2.23 及以上都能运行，校验失败时会删掉刚创建的 `.git`。
 
 ## 文档索引
 

@@ -6,21 +6,19 @@
 | --- | --- | --- |
 | 0 | v1：Vue 3 + 纯 JS 模块 + 手写 `public/`，跑通全部功能 | 已完成（已被 v2 取代） |
 | 1 | 用 Vite + Vue 3 SFC + UnoCSS 重构工程，业务逻辑与界面分离 | 已完成 |
-| 2 | 用 Git 管理工程：从空项目按功能逐项提交 | 已完成（13 个提交，见下） |
+| 2 | 用 Git 管理工程：从空项目按功能逐项提交，项目目录直接由 `.git` 管理 | 已完成（13 个提交，见下） |
 | 3 | 浏览器回归验证与响应式打磨 | 进行中：首屏已验证，交互项待跑 |
 | 4 | 云端保存（Worker API + D1）、多工作表、导入导出 | 后续阶段 |
 
-## 二、为什么用 bundle 交付 Git 历史
+## 二、Git 版本管理
 
-当前工作区不能持久化 `.git` 目录，所以仓库历史在 Linux 环境中构建后导出为三样东西，放在 `git-history/`：
+项目目录直接由 `.git` 管理：分支 `main`，提交清单与下表一一对应，`git status` 默认干净，一条命令即可回到任意阶段（`git checkout <提交>` 或 `git switch -c 试验 <提交>`）。
 
-| 文件 | 用途 |
-| --- | --- |
-| `gezhi.bundle` | Git bundle，包含 `main` 分支的全部提交，可直接 `git clone` 或 `git fetch` |
-| `history.txt` | `git log --stat --oneline` 的文本记录，方便快速审阅 |
-| `repo.tgz` | 打包好的完整工作树（含 `.git`），在本地解包即可得到仓库（此文件不进版本库） |
-
-本地恢复用 `scripts/restore-git.sh`（macOS / Linux）或 `scripts/restore-git.cmd`（Windows），详见 [README](../README.md#恢复-git-历史)。
+- 历史最初在临时目录里从空仓库按阶段构建：每个阶段提交后都会在仓库副本上跑测试并核对通过数（16 → 61 → 81 → 88 → 93），提交 13 再跑一遍 `vite build`。构建完成后导出为 Git bundle，再载入当前目录（`git init` → `git bundle verify` → 抓取到 `refs/remotes/bundle/*` → 把 `main` 指过去 → `git reset --hard main`）。现在 `.git` 就在工程目录里，直接 `git log` / `git add` / `git commit` 即可，不再需要 bundle。
+- 构建时用的交付物（`git-history/` 下的 bundle、`history.txt`、`repo.tgz` 与构建脚本）在确认 `.git` 可用后已清理，不再保留。
+- `.git/info/exclude` 只在本地忽略工作区内部文件 `.freecode/`、`.freecode-source-ready`；`.gitignore` 忽略 `node_modules/`、`public/`、`coverage/`。
+- 本地提交身份为 `Freecode <dev@freecode.local>`（仓库本地配置，可用 `git config user.name` / `user.email` 更换）。
+- **备用恢复**：`scripts/restore-git.sh`（macOS / Linux）与 `scripts/restore-git.cmd`（Windows）保留在仓库里，用于「只有工程文件、没有 `.git`」的情况——先在仍有仓库的地方 `git bundle create <file> --all` 导出 bundle，再在不带 `.git` 的目录里 `sh scripts/restore-git.sh <bundle> <目标目录>`。详见 [README](../README.md#git-版本管理)。
 
 ## 三、提交清单（与 `git log` 一一对应）
 
@@ -42,7 +40,7 @@
 | 12 | `feat(ui): 状态栏与轻提示` | `src/components/StatusBar.vue` | 可完整构建，93 项通过 |
 | 13 | `docs: 功能列表、开发计划、测试计划、README 与 Git 恢复脚本` | `docs/*`、`README.md`、`AGENTS.md`、`scripts/restore-git.*` | 93 项 + 构建通过 |
 
-> 提交 4–6 的 `workbook.js` / `workbook.test.js` 子集是按功能区块从最终文件切分出来的：`workbook.js` 中「清除 → 样式 → 列宽 / 标题 → 剪贴板」四段按顺序追加；测试文件按 `describe` 区块追加。切分脚本是构建历史时一次性使用的工具（`git-history/build-history.py`），不进版本库。
+> 提交 4–6 的 `workbook.js` / `workbook.test.js` 子集是按功能区块从最终文件切分出来的：`workbook.js` 中「清除 → 样式 → 列宽 / 标题 → 剪贴板」四段按顺序追加；测试文件按 `describe` 区块追加。切分脚本只是构建历史时一次性使用的工具，没有纳入版本库。
 
 ## 四、关键设计决策
 
@@ -64,11 +62,11 @@
 3. **导入导出**：`.csv` 与 `.xlsx`（SheetJS 或自写最小 OOXML 读取）。
 4. **编辑增强**：插入 / 删除行列、填充柄、更完整的函数库（`SUMPRODUCT`、`INDEX/MATCH`、`TEXT` 等）。
 5. **协作**：在云端保存稳定后，再评估基于操作日志或 CRDT 的方案。
-6. **工程化**：把「按阶段提交并跑测试」的构建脚本产品化，加入 CI（`npm test` + `npm run build`）。
+6. **工程化**：加入 CI（`npm test` + `npm run build`）与按标签发布流程。
 
 ## 六、已知风险与限制
 
 - 公式中不含绝对引用时，复制到边界会得到 `#REF!`，与 Excel 一致；但本版不支持撤销对公式平移的单独回退。
 - `TODAY` / `NOW` 的结果会随整表重算时刷新，但不会定时自动刷新。
 - 外部文本粘贴只按制表符和换行切分，不识别 Excel 的 HTML/RTF 剪贴板格式。
-- 当前工作区不能保存 `.git`，每次恢复仓库需依赖 `gezhi.bundle` 与恢复脚本。
+- 云端工作区会在空闲休眠后恢复文件，但 `.git` 是否能跨休眠保留未在本轮内验证；如果 `.git` 丢失，用 `git bundle create` 导出的 bundle 加恢复脚本即可找回全部提交（或直接携带整个含 `.git` 的目录）。
