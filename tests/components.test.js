@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // 组件级测试：真实挂载 Vue 组件（happy-dom 提供 DOM），验证点击 / 输入 / 焦点等交互。
 // 每个用例开始前换一份内存版 localStorage 并重新初始化 store，相当于刷新一次页面。
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import * as S from '../src/stores/workbook.js';
@@ -412,5 +412,101 @@ describe('组件：顶栏', () => {
     const status = wrapper.find('.save-status');
     expect(status.exists()).toBe(true);
     expect(status.text()).toContain('已保存到本机');
+  });
+
+  it('文件菜单：展开显示导入导出项，Esc 与点外部收起；导出 CSV / .xlsx 触发下载', async () => {
+    const downloads = [];
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn((blob) => {
+      downloads.push({ type: blob.type });
+      return 'blob:test';
+    });
+    URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () {
+      downloads[downloads.length - 1].name = this.download;
+    });
+    try {
+      const { wrapper } = mountComp(TopBar);
+      const btn = wrapper.find('button.file-btn');
+      expect(btn.exists()).toBe(true);
+      expect(wrapper.find('.top-panel').exists()).toBe(false);
+      await btn.trigger('click');
+      expect(wrapper.find('.top-panel').exists()).toBe(true);
+      const items = wrapper.findAll('.top-panel .fmt-item');
+      expect(items.length).toBe(4);
+      expect(items[0].text()).toContain('导入 CSV');
+      expect(items[1].text()).toContain('导入 Excel');
+      expect(items[2].text()).toContain('导出当前工作表 CSV');
+      expect(items[3].text()).toContain('导出工作簿 .xlsx');
+
+      // 导出当前工作表 CSV：触发下载、收起菜单、给出提示
+      await items[2].trigger('click');
+      await nextTick();
+      expect(wrapper.find('.top-panel').exists()).toBe(false);
+      expect(downloads[0].name).toBe('家庭预算 · 示例-工作表1.csv');
+      expect(downloads[0].type).toContain('text/csv');
+      expect(S.ui.toast).toContain('已导出');
+
+      // 导出整个工作簿 .xlsx
+      await btn.trigger('click');
+      await wrapper.findAll('.top-panel .fmt-item')[3].trigger('click');
+      await nextTick();
+      expect(downloads[1].name).toBe('家庭预算 · 示例.xlsx');
+      expect(downloads[1].type).toContain('spreadsheetml.sheet');
+      expect(S.ui.toast).toContain('已导出');
+
+      // Esc 收起
+      await btn.trigger('click');
+      expect(wrapper.find('.top-panel').exists()).toBe(true);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await nextTick();
+      expect(wrapper.find('.top-panel').exists()).toBe(false);
+
+      // 点菜单外部收起
+      await btn.trigger('click');
+      expect(wrapper.find('.top-panel').exists()).toBe(true);
+      const outside = new Event('pointerdown', { bubbles: true });
+      document.body.dispatchEvent(outside);
+      await nextTick();
+      expect(wrapper.find('.top-panel').exists()).toBe(false);
+    } finally {
+      clickSpy.mockRestore();
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
+  });
+
+  it('文件菜单：选择 CSV / .xlsx 文件后导入为新的工作表并切换过去', async () => {
+    const { wrapper } = mountComp(TopBar);
+    await wrapper.find('button.file-btn').trigger('click');
+    const csvInput = wrapper.find('input[data-testid="csv-input"]');
+    expect(csvInput.exists()).toBe(true);
+    const csvFile = new File(['名称,数量\n苹果,3\n香蕉,=1+2\n'], '水果.csv', { type: 'text/csv' });
+    Object.defineProperty(csvInput.element, 'files', { value: [csvFile], configurable: true });
+    await csvInput.trigger('change');
+    await new Promise((r) => setTimeout(r, 0));
+    await nextTick();
+    expect(S.state.sheets.length).toBe(2);
+    expect(S.state.sheets[1].name).toBe('水果');
+    expect(S.state.activeSheetId).toBe(S.state.sheets[1].id);
+    expect(S.state.cells.A2).toEqual({ raw: '苹果' });
+    expect(S.results.value.B3).toEqual({ value: 3 });
+    expect(S.ui.toast).toContain('已导入 CSV');
+
+    // 再用导出的 .xlsx 走一遍导入：追加一张重名加后缀的工作表
+    const xlsx = S.exportXLSX();
+    const xlsxInput = wrapper.find('input[data-testid="xlsx-input"]');
+    expect(xlsxInput.exists()).toBe(true);
+    const before = S.state.sheets.length;
+    const file = new File([xlsx.bytes], '回来.xlsx');
+    Object.defineProperty(xlsxInput.element, 'files', { value: [file], configurable: true });
+    await xlsxInput.trigger('change');
+    await new Promise((r) => setTimeout(r, 0));
+    await nextTick();
+    expect(S.state.sheets.length).toBe(before + 2);
+    expect(S.state.sheets[before].name).toBe('工作表1 (2)');
+    expect(S.state.activeSheetId).toBe(S.state.sheets[before].id);
+    expect(S.ui.toast).toContain('已导入 2 张工作表');
   });
 });
