@@ -1,0 +1,280 @@
+<script setup>
+// 工具栏：撤销重做、数字格式、字形、文字颜色、填充色、对齐、清除格式
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import {
+  ui,
+  activeCell,
+  activeKey,
+  results,
+  history,
+  undo,
+  redo,
+  toggleStyleOnSelection,
+  applyStyleToSelection,
+  clearSelectionFormatting,
+} from '../stores/workbook.js';
+import { displayOf } from '../core/utils.js';
+import { focusGrid } from '../core/bridge.js';
+import Icon from './Icon.vue';
+
+const FORMATS = [
+  { id: 'general', label: '常规', sample: '' },
+  { id: 'number', label: '数值', sample: '1,234.00' },
+  { id: 'integer', label: '整数', sample: '1,235' },
+  { id: 'percent', label: '百分比', sample: '12.3%' },
+  { id: 'currency', label: '货币', sample: '¥1,234.00' },
+];
+const fmtLabel = (id) => (FORMATS.find((f) => f.id === id) || FORMATS[0]).label;
+
+const TEXT_COLORS = ['#1b2a23', '#0e5c46', '#14795c', '#1d4ed8', '#0e7490', '#7c3aed', '#b42318', '#b45309', '#56655c'];
+const FILL_COLORS = ['#f2b84b', '#e3efe8', '#d5e8de', '#fdf3d8', '#fde8d7', '#fbe3e3', '#e6e0f8', '#dbeafe', '#f3f5f1', '#e9ede7', '#ffffff'];
+
+const style = computed(() => (activeCell.value && activeCell.value.style) || {});
+const fmt = computed(() => style.value.fmt || 'general');
+
+// 单元格默认对齐：数字靠右，文本靠左，逻辑值与错误居中
+const naturalAlign = computed(() => {
+  const out = displayOf(results.value[activeKey.value], fmt.value);
+  if (out.kind === 'number') return 'right';
+  if (out.kind === 'bool' || out.kind === 'error') return 'center';
+  return 'left';
+});
+const align = computed(() => style.value.align || naturalAlign.value);
+
+const textColor = computed(() => style.value.color || '#1b2a23');
+const fillColor = computed(() => style.value.fill || '#ffffff');
+
+const openPanel = ref(null); // 'fmt' | 'color' | 'fill' | null
+const rootEl = ref(null);
+
+function togglePanel(name) {
+  openPanel.value = openPanel.value === name ? null : name;
+}
+
+function pickFormat(id) {
+  applyStyleToSelection({ fmt: id === 'general' ? null : id });
+  openPanel.value = null;
+  focusGrid();
+}
+
+function pickColor(kind, hex) {
+  applyStyleToSelection({ [kind]: hex });
+  openPanel.value = null;
+  focusGrid();
+}
+
+function setAlign(value) {
+  applyStyleToSelection({ align: value === naturalAlign.value ? null : value });
+  focusGrid();
+}
+
+function toggleBold() {
+  toggleStyleOnSelection('bold');
+  focusGrid();
+}
+function toggleItalic() {
+  toggleStyleOnSelection('italic');
+  focusGrid();
+}
+function toggleUnderline() {
+  toggleStyleOnSelection('underline');
+  focusGrid();
+}
+function doUndo() {
+  if (ui.editing) ui.editing = null;
+  undo();
+  focusGrid();
+}
+function doRedo() {
+  if (ui.editing) ui.editing = null;
+  redo();
+  focusGrid();
+}
+function doClearFormat() {
+  clearSelectionFormatting();
+  focusGrid();
+}
+
+// 点到工具栏以外的地方、或按下 Esc，就收起面板
+function onDocPointerDown(e) {
+  if (openPanel.value && rootEl.value && !rootEl.value.contains(e.target)) openPanel.value = null;
+}
+function onDocKey(e) {
+  if (e.key === 'Escape' && openPanel.value) {
+    openPanel.value = null;
+    focusGrid();
+  }
+}
+onMounted(() => {
+  window.addEventListener('pointerdown', onDocPointerDown, true);
+  window.addEventListener('keydown', onDocKey);
+});
+onUnmounted(() => {
+  window.removeEventListener('pointerdown', onDocPointerDown, true);
+  window.removeEventListener('keydown', onDocKey);
+});
+
+// 切换选区时收起打开的面板，避免面板里的“当前格式”对不上
+watch(activeKey, () => {
+  openPanel.value = null;
+});
+</script>
+
+<template>
+  <div ref="rootEl" class="toolbar" role="toolbar" aria-label="格式工具栏">
+    <!-- 撤销 / 重做 -->
+    <button type="button" class="icon-btn" title="撤销 (Ctrl+Z)" aria-label="撤销" :disabled="!history.canUndo" @mousedown.prevent @click="doUndo">
+      <Icon name="undo" />
+    </button>
+    <button type="button" class="icon-btn" title="重做 (Ctrl+Shift+Z)" aria-label="重做" :disabled="!history.canRedo" @mousedown.prevent @click="doRedo">
+      <Icon name="redo" />
+    </button>
+
+    <span class="tb-sep" aria-hidden="true"></span>
+
+    <!-- 数字格式 -->
+    <div class="relative">
+      <button
+        type="button"
+        class="fmt-btn"
+        :class="{ 'is-open': openPanel === 'fmt' }"
+        title="数字格式"
+        aria-haspopup="listbox"
+        :aria-expanded="openPanel === 'fmt'"
+        @mousedown.prevent
+        @click="togglePanel('fmt')"
+      >
+        <span>{{ fmtLabel(fmt) }}</span>
+        <Icon name="chevronDown" :size="14" :stroke="2" />
+      </button>
+      <div v-if="openPanel === 'fmt'" class="tb-panel min-w-220px" role="listbox" aria-label="数字格式">
+        <button
+          v-for="f in FORMATS"
+          :key="f.id"
+          type="button"
+          class="fmt-item"
+          :class="{ 'is-on': fmt === f.id }"
+          role="option"
+          :aria-selected="fmt === f.id"
+          @mousedown.prevent
+          @click="pickFormat(f.id)"
+        >
+          <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="fmt === f.id" name="check" :size="15" :stroke="2.2" /></span>
+          <span class="flex-1 text-left">{{ f.label }}</span>
+          <span v-if="f.sample" class="font-mono text-12px text-ink-3 tabular-nums">{{ f.sample }}</span>
+        </button>
+      </div>
+    </div>
+
+    <span class="tb-sep" aria-hidden="true"></span>
+
+    <!-- 字形 -->
+    <button type="button" class="icon-btn" :class="{ 'icon-btn-on': style.bold }" title="加粗 (Ctrl+B)" aria-label="加粗" :aria-pressed="!!style.bold" @mousedown.prevent @click="toggleBold">
+      <Icon name="bold" :stroke="2.2" />
+    </button>
+    <button type="button" class="icon-btn" :class="{ 'icon-btn-on': style.italic }" title="斜体 (Ctrl+I)" aria-label="斜体" :aria-pressed="!!style.italic" @mousedown.prevent @click="toggleItalic">
+      <Icon name="italic" />
+    </button>
+    <button type="button" class="icon-btn" :class="{ 'icon-btn-on': style.underline }" title="下划线 (Ctrl+U)" aria-label="下划线" :aria-pressed="!!style.underline" @mousedown.prevent @click="toggleUnderline">
+      <Icon name="underline" />
+    </button>
+
+    <span class="tb-sep" aria-hidden="true"></span>
+
+    <!-- 文字颜色 -->
+    <div class="relative">
+      <button
+        type="button"
+        class="icon-btn"
+        :class="{ 'is-open': openPanel === 'color' }"
+        title="文字颜色"
+        aria-label="文字颜色"
+        aria-haspopup="true"
+        :aria-expanded="openPanel === 'color'"
+        @mousedown.prevent
+        @click="togglePanel('color')"
+      >
+        <span class="relative inline-flex flex-col items-center justify-center leading-none">
+          <span class="font-display text-[15px] font-bold -mb-1.5">A</span>
+          <i class="block w-15px h-3px rounded-1px" :style="{ background: textColor }"></i>
+        </span>
+      </button>
+      <div v-if="openPanel === 'color'" class="tb-panel grid-cols-5" role="group" aria-label="文字颜色">
+        <button
+          v-for="c in TEXT_COLORS"
+          :key="c"
+          type="button"
+          class="swatch"
+          :style="{ background: c }"
+          :title="c"
+          :aria-label="'文字颜色 ' + c"
+          @mousedown.prevent
+          @click="pickColor('color', c === '#1b2a23' ? null : c)"
+        >
+          <Icon v-if="style.color === c || (!style.color && c === '#1b2a23')" name="check" :size="15" :stroke="2.4" :style="{ color: c === '#ffffff' || c === '#f2b84b' ? '#1b2a23' : '#fff' }" />
+        </button>
+        <button type="button" class="swatch swatch-none" title="默认颜色" aria-label="默认文字颜色" @mousedown.prevent @click="pickColor('color', null)">
+          <Icon name="close" :size="15" :stroke="2.2" />
+        </button>
+      </div>
+    </div>
+
+    <!-- 填充颜色 -->
+    <div class="relative">
+      <button
+        type="button"
+        class="icon-btn"
+        :class="{ 'is-open': openPanel === 'fill' }"
+        title="填充颜色"
+        aria-label="填充颜色"
+        aria-haspopup="true"
+        :aria-expanded="openPanel === 'fill'"
+        @mousedown.prevent
+        @click="togglePanel('fill')"
+      >
+        <span class="relative inline-flex flex-col items-center justify-center leading-none">
+          <Icon name="paint" :size="16" />
+          <i class="block w-15px h-3px rounded-1px mt-1 border border-[rgba(20,40,30,0.18)]" :style="{ background: fillColor }"></i>
+        </span>
+      </button>
+      <div v-if="openPanel === 'fill'" class="tb-panel grid-cols-5" role="group" aria-label="填充颜色">
+        <button
+          v-for="c in FILL_COLORS"
+          :key="c"
+          type="button"
+          class="swatch"
+          :style="{ background: c }"
+          :title="c"
+          :aria-label="'填充颜色 ' + c"
+          @mousedown.prevent
+          @click="pickColor('fill', c === '#ffffff' ? null : c)"
+        >
+          <Icon v-if="style.fill === c || (!style.fill && c === '#ffffff')" name="check" :size="15" :stroke="2.4" :style="{ color: c === '#ffffff' ? '#0e5c46' : '#1b2a23' }" />
+        </button>
+        <button type="button" class="swatch swatch-none" title="无填充" aria-label="无填充" @mousedown.prevent @click="pickColor('fill', null)">
+          <Icon name="close" :size="15" :stroke="2.2" />
+        </button>
+      </div>
+    </div>
+
+    <span class="tb-sep" aria-hidden="true"></span>
+
+    <!-- 对齐 -->
+    <button type="button" class="icon-btn" :class="{ 'icon-btn-on': align === 'left' }" title="左对齐" aria-label="左对齐" :aria-pressed="align === 'left'" @mousedown.prevent @click="setAlign('left')">
+      <Icon name="alignLeft" />
+    </button>
+    <button type="button" class="icon-btn" :class="{ 'icon-btn-on': align === 'center' }" title="居中" aria-label="居中" :aria-pressed="align === 'center'" @mousedown.prevent @click="setAlign('center')">
+      <Icon name="alignCenter" />
+    </button>
+    <button type="button" class="icon-btn" :class="{ 'icon-btn-on': align === 'right' }" title="右对齐" aria-label="右对齐" :aria-pressed="align === 'right'" @mousedown.prevent @click="setAlign('right')">
+      <Icon name="alignRight" />
+    </button>
+
+    <span class="tb-sep" aria-hidden="true"></span>
+
+    <!-- 清除格式 -->
+    <button type="button" class="icon-btn" title="清除格式" aria-label="清除格式" @mousedown.prevent @click="doClearFormat">
+      <Icon name="eraser" />
+    </button>
+  </div>
+</template>
