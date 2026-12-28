@@ -6,19 +6,32 @@
 | --- | --- | --- |
 | 0 | v1：Vue 3 + 纯 JS 模块 + 手写 `public/`，跑通全部功能 | 已完成（已被 v2 取代） |
 | 1 | 用 Vite + Vue 3 SFC + UnoCSS 重构工程，业务逻辑与界面分离 | 已完成 |
-| 2 | 用 Git 管理工程：从空项目按功能逐项提交，项目目录直接由 `.git` 管理 | 已完成（13 个提交，见下） |
-| 3 | 浏览器回归验证与响应式打磨 | 进行中：首屏已验证，交互项待跑 |
-| 4 | 云端保存（Worker API + D1）、多工作表、导入导出 | 后续阶段 |
+| 2 | 用 Git 管理工程：从空项目按功能逐项提交，项目目录直接由 `.git` 管理 | 已完成（初始 13 个提交） |
+| 3 | 浏览器回归验证与响应式打磨 | 进行中：首屏已验证，交互项待跑；无浏览器环境，交互逻辑靠 happy-dom 组件测试覆盖 |
+| 4 | 迭代计划（6 → 4 → 3 → 2）：工程化 → 多工作表 → 编辑增强 → 导入导出 | 已完成（见下表与提交清单） |
+| 5 | 云端保存（Worker API + D1）与多人协作 | 后续阶段 |
+
+### 本轮迭代（4）完成情况
+
+| 序号 | 计划项 | 完成内容 | 对应提交 |
+| --- | --- | --- | --- |
+| 6 | 工程化 | GitHub Actions CI（test + build）与 `v*` 标签发布工作流；引入 `@vue/test-utils` + happy-dom 做组件级测试；`engines.node >= 20.19.0`；新依赖 `fflate@0.8.4`（供 xlsx 使用） | `ee30201` |
+| 4 | 多工作表 | `state.sheets` + `activeSheetId`，存档升 v2 并兼容迁移 v1；`SheetTabs.vue` 标签栏（新增 / 切换 / 重命名 / 删除）；最多 20 张 | `75dff42` |
+| 3 | 插入 / 删除行列 | `shiftFormulaRefs` 引擎引用调整（含错误字面量支持）；store 的 `insertRows/deleteRows/insertCols/deleteCols`；工具栏行列面板与 7 个新图标 | `bd03586`、`675577e` |
+| 3 | 填充柄 | `fillBoundsTo/autoFillTo`（复制 / 公式平移 / 等差序列 / 上限 20000 格）；`Grid.vue` 手柄、虚线预览框与拖拽，触屏放大 | `104ad4e` |
+| 3 | 4 个新函数 | `SUMPRODUCT`、`INDEX`、`MATCH`、`TEXT`（含 `formatTextPattern`） | `515a8cd` |
+| 2 | CSV 导入导出 | `core/csv.js`（自动识别分隔符、去 BOM、引号转义）；`exportCSV`（当前表显示值、带 BOM）/ `importCSV`（新建工作表、`=` 开头按公式、一次撤销） | `8654e6a`（与 xlsx 同一提交） |
+| 2 | `.xlsx` 导入导出 | `core/xlsx.js`（fflate）：`buildXLSX` 多表 + 样式 + 列宽 + 公式与缓存值；`readXLSX` 共享字符串 / 共享公式按缓存值 / 样式与数字格式映射 / 列宽；store 的 `exportXLSX` / `importXLSX`；`TopBar.vue`「文件」菜单 | `8654e6a` |
+| 文档 | 统一更新 | README、FEATURES、TEST_PLAN、PLAN、AGENTS 同步到 v2 存档、新功能与最新测试数；补顶栏「文件」菜单组件测试 | 见 `git log`（`docs:` 提交） |
 
 ## 二、Git 版本管理
 
 项目目录直接由 `.git` 管理：分支 `main`，提交清单与下表一一对应，`git status` 默认干净，一条命令即可回到任意阶段（`git checkout <提交>` 或 `git switch -c 试验 <提交>`）。
 
-- 历史最初在临时目录里从空仓库按阶段构建：每个阶段提交后都会在仓库副本上跑测试并核对通过数（16 → 61 → 81 → 88 → 93），提交 13 再跑一遍 `vite build`（构建时共 93 项；之后修复补了 1 项列宽拖拽回归用例，现为 94 项）。构建完成后导出为 Git bundle，再载入当前目录（`git init` → `git bundle verify` → 抓取到 `refs/remotes/bundle/*` → 把 `main` 指过去 → `git reset --hard main`）。现在 `.git` 就在工程目录里，直接 `git log` / `git add` / `git commit` 即可，不再需要 bundle。
-- 构建时用的交付物（`git-history/` 下的 bundle、`history.txt`、`repo.tgz` 与构建脚本）在确认 `.git` 可用后已清理，不再保留。
-- `.git/info/exclude` 只在本地忽略工作区内部文件 `.freecode/`、`.freecode-source-ready`；`.gitignore` 忽略 `node_modules/`、`public/`、`coverage/`。
+- `.git/info/exclude` 只在本地忽略工作区内部文件 `.freecode/`、`.freecode-source-ready`；`.gitignore` 忽略 `node_modules/`、`public/`、`coverage/`、`git-history/repo.tgz`。
 - 本地提交身份为 `Freecode <dev@freecode.local>`（仓库本地配置，可用 `git config user.name` / `user.email` 更换）。
-- **没有 `.git` 时**：在仍有仓库的地方 `git bundle create <file> --all` 导出 bundle，再在别处 `git clone <file> <目录>` 即可得到完整历史。早期用过的恢复脚本（`scripts/restore-git.*`）与 `scripts/` 目录已不再需要，已移除。详见 [README](../README.md#git-版本管理)。
+- 测试数随提交演进：16 → 61 → 81 → 88 → 93（初始 13 个提交）→ 94（列宽拖拽回归）→ 104（CI 与组件测试）→ 117（多工作表）→ 135（行列插入删除引擎、store 动作与工具栏）→ 141（填充柄）→ 148（4 个新函数）→ 162（CSV / xlsx 导入导出）→ 164（顶栏文件菜单组件测试）。
+- **没有 `.git` 时**：在仍有仓库的地方 `git bundle create <file> --all` 导出 bundle，再在别处 `git clone <file> <目录>` 即可得到完整历史。详见 [README](../README.md#git-版本管理)。
 
 ## 三、提交清单（与 `git log` 一一对应）
 
@@ -39,34 +52,60 @@
 | 11 | `feat(ui): 虚拟滚动网格：选区、键盘导航、行内编辑、拖选与列宽拖拽` | `src/components/Grid.vue` | — |
 | 12 | `feat(ui): 状态栏与轻提示` | `src/components/StatusBar.vue` | 可完整构建，93 项通过 |
 | 13 | `docs: 功能列表、开发计划、测试计划、README 与 Git 恢复脚本` | `docs/*`、`README.md`、`AGENTS.md`、`scripts/restore-git.*` | 93 项 + 构建通过 |
+| 14 | `docs: 改为直接由 .git 管理工程的说明` | 移除恢复脚本前的文档调整 | 93 项 |
+| 15 | `chore: 移除已不需要的 Git 恢复脚本并更新文档` | 删除 `scripts/`、更新 README / PLAN | 93 项 |
+| 16 | `fix(ui): 补全按钮重置样式，去掉工具栏图标按钮的默认边框` | `main.css` 的 `button` 重置 | 93 项 |
+| 17 | `fix(ui): 补齐全局 box-sizing，修正单元格内容与选区框错位` | `main.css` 全局 `box-sizing: border-box` | 93 项 |
+| 18 | `fix(ui): 修正选中格颜色，活动单元格不再叠白色蒙层` | `.active-box` 只描边、`.sel-box` 淡绿底 | 93 项 |
+| 19 | `fix(ui): 列宽拖拽撤销合并、列宽热区误选列与外部粘贴判断` | `previewColumnWidth`、`.col-resize @click.stop`、`clip.sysText`；测试补 1 项 | 94 项 |
+| 20 | `fix(ui): 渲染可见区域内的空单元格，修复无值单元格无法选中` | 去掉跳过空单元格的 `continue`，渲染 `.cell.cell-empty` | 94 项 |
+| 21 | `fix(ui): fx 改为可点击按钮，点击后聚焦公式栏进入编辑` | `fx-mark` 按钮与聚焦逻辑 | 94 项 |
+| 22 | `docs: 按实现校对功能清单与测试计划` | `docs/*` | 94 项 |
+| 23 | `chore(ci): 加入 GitHub Actions 与组件级测试` | `.github/workflows/{ci,release}.yml`、`tests/components.test.js`（@vue/test-utils + happy-dom）、`tests/helpers.js`、`engines.node`、vitest Vue 插件 | 104 项 |
+| 24 | `feat(sheets): 多工作表：存档升到 v2、兼容迁移 v1，新增底部标签栏` | `state.sheets` / `activeSheetId`、`SheetTabs.vue`、存档 v2 与 v1 迁移、显示清洗；测试 +13 | 117 项 |
+| 25 | `feat(engine): 新增 shiftFormulaRefs，插入/删除行列时调整公式引用` | `shiftFormulaRefs`、token 位置信息、区域端点归一化 | 117 项 |
+| 26 | `feat(grid): 插入与删除行列，公式引用随之调整` | store `insertRows/deleteRows/insertCols/deleteCols`、错误字面量支持、工具栏行列面板与 7 个图标；测试 +18 | 135 项 |
+| 27 | `feat(grid): 填充柄：拖动复制、等差序列与填充预览框` | `fillBoundsTo/autoFillTo`、Grid 手柄 / 预览 / 拖拽、触屏样式；测试 +6 | 141 项 |
+| 28 | `feat(engine): 新增 SUMPRODUCT、INDEX、MATCH、TEXT 四个函数` | `formatTextPattern` 与 4 个函数；测试 +7 | 148 项 |
+| 29 | `feat(io): CSV 与 .xlsx 导入导出（顶栏文件菜单）` | `core/csv.js`、`core/xlsx.js`、`core/download.js`、store 导入导出动作、`TopBar.vue`「文件」菜单；`tests/io.test.js` 14 项 | 162 项 |
 
-> 提交 4–6 的 `workbook.js` / `workbook.test.js` 子集是按功能区块从最终文件切分出来的：`workbook.js` 中「清除 → 样式 → 列宽 / 标题 → 剪贴板」四段按顺序追加；测试文件按 `describe` 区块追加。切分脚本只是构建历史时一次性使用的工具，没有纳入版本库。
+> 编号 25 / 26 两条是同一功能的两步（先引擎、再 store 与界面）。提交 29 之后的文档与顶栏组件测试补在后续 `docs:` 提交里，`git log --oneline` 为准确清单。
 
 ## 四、关键设计决策
 
-- **状态集中在 `src/stores/workbook.js`**：`state`（持久化数据：`title`、`cells`、`colWidths`、`updatedAt`）与 `ui`（界面状态：选区、编辑草稿、保存状态、提示、剪贴板标记）分离；`results` 是 `computed`，单元格内容一变整表重算（2000×52 的稀疏表，只对存在的单元格求值）。
+- **状态集中在 `src/stores/workbook.js`**：`state`（持久化数据：`title`、`sheets`、`activeSheetId`、`updatedAt`）与 `ui`（界面状态：选区、编辑草稿、保存状态、提示、剪贴板标记）分离；`results` 是 `computed`，单元格内容一变整表重算（2000×52 的稀疏表，只对存在的单元格求值）。
+- **多工作表模型**：`state.sheets = [{ id, name, cells, colWidths }]`；`state.cells` / `state.colWidths` 是读写「当前工作表」的 getter / setter，组件继续读写它们即可；`activeSheet()` 返回当前表对象。撤销快照包含 `title / sheets / activeSheetId`，切换工作表不是历史步骤（切换前 `commitEditing(0)`、选区回 A1）。`MAX_SHEETS=20`、`SHEET_NAME_MAX=31`，重名自动加「 (2)」后缀。
+- **存档 v2 与 v1 迁移**：写入键 `gezhi.workbook.v2`（`{ version: 2, title, activeSheetId, sheets, updatedAt }`）；只有 v2 键不存在时才读旧键 `gezhi.workbook.v1`，迁移成单表「工作表1」并立即 `flushSave()`，旧键原样保留不再写；v2 键存在但损坏 → 回退示例，不读 v1。
 - **编辑来源用 `ui.editing.focus` 区分**：行内编辑器（`F2`、双击、直接打字）传 `focus=true` 自动聚焦；公式栏调用 `startEditing(…, false)` 不抢焦点。
 - **粘贴规则**：`pasteInternal(r, c)` 只在「单格复制且当前是多格选区」时填满选区；公式偏移按源原点 `data.r1 / data.c1` 计算；`pasteExternalText` 同理，单个值填满多格选区。剪切与粘贴各记一步撤销。
 - **Tab 不循环**：区域选区上按 `Tab` / `Enter` / 方向键先收拢为单格再移动（v1 的选区循环已去掉，避免活动单元格变化导致选区收缩）。
 - **样式只作用于已有内容或已有样式的单元格**：全选后加粗不会创建十万个空单元格；清空内容保留样式，样式也清掉后整格删除。
 - **撤销粒度**：`transact()` 先拍快照，结束后比较 JSON，无变化不记历史；列宽拖拽在拖动中只改预览，松手时「还原 + 应用」合并为一条记录。
-- **示例数据**：A11 为 `=IF(D7<0,"本月超支","本月有结余")`（修正了 v1 误引用 D2 的问题）；新增 `F2:F4` 演示百分比与计数；差额列 `D2:D7` 为货币格式。
+- **行列结构的公共实现**：`insertRows/deleteRows/insertCols/deleteCols` 都走 `structuralEdit(axis, mode, at, count)`，辅助 `shiftCells / shiftAllFormulas / shiftWidths / hasCellsAtOrBeyond`。先校验（插入溢出时提示并拒绝）、再 `commitEditing(0)`、一次 `transact`；列操作同步搬 `colWidths`；插入时选区随行列移动，删除后选区收拢到 `min(at, total-1)`；空表上没有任何内容被移动的插入不产生变化、不记历史。
+- **公式引用调整与错误字面量**：`shiftFormulaRefs(formula, { axis, mode, at, count })` 在 `src/core/engine/index.js`，`tokens.js` 的 `ref` / `colon` 带位置 `s/e`；分词器识别错误字面量 `{ t: 'err' }`，parser 返回 `{ t: 'err', v }`，求值器 `case 'err'` 抛 `FormulaError(node.v)`，使 `=#REF!*2` 求值为 `#REF!` 且后续还能继续 shift 其他引用；区域整段被删 → `#REF!`。
+- **填充柄**：`fillBoundsTo(r, c)` 只在行或列一个方向上扩展（以超出选区更多的方向为准，`rowOver >= colOver` 取纵向），选区内 / 越界 / 非整数 / 超过 `MAX_FILL_CELLS=20000` 返回 `null`（此时不显示手柄）。`autoFillTo` 先提交草稿、一次 `transact`，最后把选区设为填充后并集。复制模式按源平铺 + `translateFormula` + 样式克隆，源空格用 `delete` 清空目标；等差序列要求该列（纵向，高 ≥ 2）或该行（横向，宽 ≥ 2）全为纯数字文本（`/^[+-]?(?:\d+\.?\d*|\.\d+)$/`），`formatSeriesNumber` 用 `Number(n.toPrecision(12))` 去浮点噪声，向下 / 向右用最后两个数、向上 / 向左用最前两个数，样式取靠近填充方向的源格；单数字按复制。`Grid.vue` 在选区右下角交点（`offsets[b.c2+1]`、`(b.r2+1)*ROW_H`）渲染 `.fill-handle`，拖动时 `.fill-preview` 虚线框，松手 `suppressClick=Date.now()`；入口用 `@pointerdown.stop.prevent`；触屏 `@media (pointer: coarse)` 放大到 30px / 11px。
+- **4 个新函数**：`SUMPRODUCT`（全区域参数、维度不一致 `#VALUE!`、错误传播、文本 / 布尔 / 空白按 0）、`INDEX`（单行时第二参为列号，否则为行号且列默认 1；越界 / 0 → `#REF!`；空白 → 0）、`MATCH`（区域必须单行或单列否则 `#N/A`；默认 mode 1；0 精确不区分大小写 + 通配符；1 升序最后一个 ≤；-1 降序最后一个 ≥）、`TEXT`（`formatTextPattern` 支持 `0` / `#` 占位、千分位、小数位、百分号、前后缀；`@` 返回原文本；非数字文本原样返回；布尔 → `TRUE` / `FALSE`；未知格式回退 `String(num)`）。普通函数 33 个 + 惰性求值的 `IF` / `IFERROR` = 35 个。
+- **导入导出**：存储层只产出文本 / 字节或解析回来，不触发下载；浏览器下载放在 `TopBar.vue` 调用 `core/download.js` 的 `downloadBlob`（Blob + `URL.createObjectURL` + 临时 `<a>`）。`core/csv.js` 的 `parseCSV` 去 BOM、按前 5 个非空行引号外出现次数自动识别 `,` `;` `\t`，`toCSV` 按需加引号并用 CRLF，`exportCSV` 用显示值并在下载内容前加 BOM。`core/xlsx.js` 用 `fflate@0.8.4` 的 `zipSync / unzipSync`：导出文本用 `inlineStr`、数字写数值、公式带缓存值、样式映射到 `styles.xml`（内置 3 / 4，自定义 164 `0.##%`、165 `"¥"#,##0.00`）、列宽 `(px-5)/7`；导入共享公式 / 数组公式按缓存值作为普通值，错误值转成 `=#ERR` 公式字面量，普通公式还原为 `=公式`，列宽 `width*7+5` 并限制在 40–480。导入统一走 `appendImportedSheets(items)`：先 `commitEditing(0)`，一次 `transact` 追加并切到第一张导入的表，选区回 A1；达到 `MAX_SHEETS` 时只导入能放下的部分或拒绝并提示。
+- **示例数据**：A11 为 `=IF(D7<0,"本月超支","本月有结余")`；`F2:F4` 演示百分比与计数；差额列 `D2:D7` 为货币格式。
 - **构建输出**：`vite build` 直接输出到 `public/`（`index.html`、`assets/app.js`、`assets/style.css`），`public/` 在 `.gitignore` 中不入库；Worker（`src/worker.js`）只负责用 `ASSETS` 提供静态资源，后续 `/api/...` 加在这里。
 - **CSS 顺序**：`main.js` 先引入 `main.css` 再引入 `virtual:uno.css`，同优先级时 UnoCSS 工具类可以覆盖组件默认样式。
-- **网格尺寸常量**：`workbook.js` 的 `ROW_H` / `COL_HEADER_H` / `ROW_HEADER_W` 与 `main.css` 的 CSS 变量 `--row-h` / `--col-head-h` / `--row-head-w` 对应，改一处要同步另一处。
+- **网格尺寸常量**：`workbook.js` 的 `ROW_H` / `COL_HEADER_H` / `ROW_HEADER_W` / `DEFAULT_COL_W` / `MIN_COL_W` / `MAX_COL_W` 与 `main.css` 的 CSS 变量 `--row-h` / `--col-head-h` / `--row-head-w` 对应，改一处要同步另一处；`core/xlsx.js` 里也内联了一份同样的尺寸 / 列宽常量（避免与 store 循环依赖），改常量时三处同步。
 
 ## 五、后续阶段
 
 1. **云端保存**：在 `src/worker.js` 增加 `/api/workbooks/:id`（GET / PUT），用 D1 存储，前端在 localStorage 之上做同步与冲突提示；wrangler 配置加 D1 绑定。
-2. **多工作表**：`state.sheets` 数组 + `activeSheetId`，存档版本号升到 v2 并兼容读取 v1。
-3. **导入导出**：`.csv` 与 `.xlsx`（SheetJS 或自写最小 OOXML 读取）。
-4. **编辑增强**：插入 / 删除行列、填充柄、更完整的函数库（`SUMPRODUCT`、`INDEX/MATCH`、`TEXT` 等）。
+2. **浏览器端 e2e**：用 Playwright 跑 `docs/TEST_PLAN.md` 第五节的清单，纳入 CI（目前交互逻辑靠 18 项 happy-dom 组件测试覆盖，真实下载、文件选择、触屏手势仍需人工确认）。
+3. **导入导出补全**：共享公式 / 数组公式的可重算导入、合并单元格与日期格式的映射。
+4. **编辑继续增强**：拖拽移动单元格区域、条件格式、冻结窗格、撤销历史跨刷新持久化。
 5. **协作**：在云端保存稳定后，再评估基于操作日志或 CRDT 的方案。
-6. **工程化**：加入 CI（`npm test` + `npm run build`）与按标签发布流程。
 
 ## 六、已知风险与限制
 
 - 公式中不含绝对引用时，复制到边界会得到 `#REF!`，与 Excel 一致；但本版不支持撤销对公式平移的单独回退。
 - `TODAY` / `NOW` 的结果会随整表重算时刷新，但不会定时自动刷新。
 - 外部文本粘贴只按制表符和换行切分，不识别 Excel 的 HTML/RTF 剪贴板格式。
-- 云端工作区会在空闲休眠后恢复文件，但 `.git` 是否能跨休眠保留未在本轮内验证；如果 `.git` 丢失，之前若用 `git bundle create` 导出过 bundle，可用 `git clone <bundle> <目录>` 找回全部提交，否则需要携带整个含 `.git` 的目录。
+- 导入 `.xlsx` 时共享公式 / 数组公式按缓存值作为普通值导入，不会随其他单元格改动重算；合并单元格、图表、图片、条件格式与日期格式会被忽略或按常规显示。
+- 导入列宽限制在 40–480px、行列限制在 2000 × 52，超出部分会被收拢或截掉（会有提示）。
+- 示例工作表第 5 列宽度 28px 低于 40px 下限，导出再导入后会收拢到 40px。
+- 无浏览器截图能力：新增界面（填充柄、行列面板、工作表标签栏、文件菜单）的观感与真实浏览器下载 / 文件选择尚未人工确认，需在预览中按测试计划第五节核对。
+- 云端工作区会在空闲休眠后恢复文件，但 `.git` 是否能跨休眠保留未在本轮内验证；可用 `git bundle create` 导出备份。
