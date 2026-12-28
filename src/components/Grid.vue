@@ -104,7 +104,8 @@ const cells = computed(() => {
       const style = (cell && cell.style) || null;
       const out = displayOf(res[key], style && style.fmt);
       const hasFill = !!(style && style.fill);
-      if (out.text === '' && !hasFill) continue;
+      // 空单元格也要渲染（只限可见区域 + 缓冲）：单元格的网格线画在 .cell 上，
+      // 点选、拖选、双击编辑也靠 .cell 元素命中；跳过空单元格会导致空白处选不中。
       list.push({
         key,
         r,
