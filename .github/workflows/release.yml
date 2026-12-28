@@ -1,0 +1,32 @@
+name: Release
+
+# 推送形如 v0.2.0 的标签时：跑测试、构建，并把 public/ 打包挂到 GitHub Release。
+# 真正的线上部署（Cloudflare Worker）需要额外配置 CLOUDFLARE_API_TOKEN 等密钥，
+# 见 README「部署」一节；这里只产出可直接上传的静态产物 zip。
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: 构建并发布
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: 打包 public/
+        run: cd public && zip -qr ../gezhi-public.zip . && cd ..
+      - name: 创建 GitHub Release 并上传产物
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" gezhi-public.zip --title "$GITHUB_REF_NAME" --generate-notes

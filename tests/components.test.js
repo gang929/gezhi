@@ -1,0 +1,231 @@
+// @vitest-environment happy-dom
+// 组件级测试：真实挂载 Vue 组件（happy-dom 提供 DOM），验证点击 / 输入 / 焦点等交互。
+// 每个用例开始前换一份内存版 localStorage 并重新初始化 store，相当于刷新一次页面。
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { mount } from '@vue/test-utils';
+import { nextTick } from 'vue';
+import * as S from '../src/stores/workbook.js';
+import FormulaBar from '../src/components/FormulaBar.vue';
+import Grid from '../src/components/Grid.vue';
+import Toolbar from '../src/components/Toolbar.vue';
+import TopBar from '../src/components/TopBar.vue';
+
+function makeStorage() {
+  const map = new Map();
+  return {
+    map,
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => void map.set(k, String(v)),
+    removeItem: (k) => void map.delete(k),
+    clear: () => map.clear(),
+  };
+}
+
+const mounted = [];
+
+function mountComp(comp, saved) {
+  const storage = makeStorage();
+  for (const [k, v] of Object.entries(saved || {})) storage.setItem(k, v);
+  Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true, writable: true });
+  S.initWorkbook();
+  const wrapper = mount(comp, { attachTo: document.body });
+  mounted.push(wrapper);
+  return { wrapper, storage };
+}
+
+beforeEach(() => {
+  document.body.innerHTML = '';
+  // happy-dom 的布局尺寸都是 0，网格挂载时会按 0×0 只渲染 2 列；
+  // 这里给滚动容器一个固定视口（800×500），让可见区域与真实浏览器接近。
+  for (const [prop, value] of [
+    ['clientWidth', 800],
+    ['clientHeight', 500],
+  ]) {
+    Object.defineProperty(HTMLElement.prototype, prop, { configurable: true, get: () => value });
+  }
+});
+
+afterEach(() => {
+  while (mounted.length) mounted.pop().unmount();
+  document.body.innerHTML = '';
+});
+
+describe('组件：公式栏', () => {
+  it('点 fx 按钮：光标进入公式栏输入框并开始编辑，光标落在末尾', async () => {
+    const { wrapper } = mountComp(FormulaBar);
+    const btn = wrapper.find('button.fx-mark');
+    expect(btn.exists()).toBe(true);
+    expect(btn.attributes('type')).toBe('button');
+    await btn.trigger('click');
+    await nextTick();
+    const input = wrapper.find('input.formula-input').element;
+    expect(document.activeElement).toBe(input);
+    expect(S.ui.editing).toMatchObject({ r: 0, c: 0, draft: '项目', focus: false });
+    expect(input.selectionStart).toBe(input.value.length);
+    expect(input.selectionEnd).toBe(input.value.length);
+  });
+
+  it('公式栏里输入公式并回车：写入结果、选区下移、焦点回到网格', async () => {
+    const { wrapper } = mountComp(FormulaBar);
+    S.selectCell(19, 5); // F20
+    await nextTick();
+    const input = wrapper.find('input.formula-input');
+    expect(input.element.value).toBe('');
+    await input.setValue('=1+2');
+    expect(S.ui.editing).toMatchObject({ r: 19, c: 5, draft: '=1+2' });
+    await input.trigger('keydown', { key: 'Enter' });
+    await nextTick();
+    expect(S.state.cells.F20).toEqual({ raw: '=1+2' });
+    expect(S.results.value.F20).toEqual({ value: 3 });
+    expect(S.ui.anchor).toEqual({ r: 20, c: 5 });
+    expect(S.ui.editing).toBeNull();
+  });
+
+  it('公式栏里按 Esc 取消编辑，不写入草稿', async () => {
+    const { wrapper } = mountComp(FormulaBar);
+    S.selectCell(0, 0);
+    await nextTick();
+    const input = wrapper.find('input.formula-input');
+    await input.setValue('改坏了');
+    await input.trigger('keydown', { key: 'Escape' });
+    await nextTick();
+    expect(S.state.cells.A1.raw).toBe('项目');
+    expect(S.ui.editing).toBeNull();
+  });
+});
+
+describe('组件：网格', () => {
+  // 在 happy-dom 里触发指针事件（部分版本没有 PointerEvent 构造函数，手动补属性）
+  function firePointer(el, type, props = {}) {
+    const ev = new Event(type, { bubbles: true, cancelable: true });
+    for (const [k, v] of Object.entries({ button: 0, pointerType: 'mouse', clientX: 20, clientY: 20, ...props })) {
+      Object.defineProperty(ev, k, { value: v });
+    }
+    el.dispatchEvent(ev);
+    return ev;
+  }
+
+  it('空白单元格也渲染在 DOM 中，并且可以点选', async () => {
+    const { wrapper } = mountComp(Grid);
+    await nextTick(); // 等 onMounted 里的 measure() 触发重渲染完成
+    const cells = wrapper.findAll('.cell');
+    expect(cells.length).toBeGreaterThan(0);
+    const empty = wrapper.findAll('.cell.cell-empty').find((w) => !w.text());
+    expect(empty).toBeTruthy();
+    const r = Number(empty.attributes('data-r'));
+    const c = Number(empty.attributes('data-c'));
+    const { colName } = await import('../src/core/utils.js');
+    expect(S.state.cells[colName(c) + (r + 1)]).toBeUndefined();
+    firePointer(empty.element, 'pointerdown');
+    window.dispatchEvent(new Event('pointerup'));
+    await nextTick();
+    expect(S.ui.anchor).toEqual({ r, c });
+    expect(S.ui.focus).toEqual({ r, c });
+  });
+
+  it('双击空白单元格进入行内编辑，输入后回车写入并下移', async () => {
+    const { wrapper } = mountComp(Grid);
+    await nextTick();
+    // 选一个可见的空单元格（示例表 G1，即第 0 行第 6 列）
+    const target = wrapper.find('.cell[data-r="0"][data-c="6"]');
+    expect(target.exists()).toBe(true);
+    const r = Number(target.attributes('data-r'));
+    const c = Number(target.attributes('data-c'));
+    S.selectCell(r, c);
+    await nextTick();
+    // 双击：click 事件的 detail 为 2
+    target.element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 2 }));
+    await nextTick();
+    expect(S.ui.editing).toMatchObject({ r, c, draft: '', focus: true });
+    const editor = wrapper.find('input.cell-editor');
+    expect(editor.exists()).toBe(true);
+    await editor.setValue('你好');
+    await editor.trigger('keydown', { key: 'Enter' });
+    await nextTick();
+    const { colName } = await import('../src/core/utils.js');
+    const key = colName(c) + (r + 1);
+    expect(S.state.cells[key]).toEqual({ raw: '你好' });
+    expect(S.ui.editing).toBeNull();
+  });
+
+  it('点击非活动单元格会切换选区；编辑区已打开时点击别处先提交草稿', async () => {
+    const { wrapper } = mountComp(Grid);
+    await nextTick();
+    const b2 = wrapper.find('.cell[data-r="1"][data-c="1"]');
+    firePointer(b2.element, 'pointerdown');
+    window.dispatchEvent(new Event('pointerup'));
+    await nextTick();
+    expect(S.ui.anchor).toEqual({ r: 1, c: 1 });
+    // 开始行内编辑并改草稿，再点别的格子
+    S.startEditing(1, 1, '9999', true);
+    await nextTick();
+    const a3 = wrapper.find('.cell[data-r="2"][data-c="0"]');
+    firePointer(a3.element, 'pointerdown');
+    window.dispatchEvent(new Event('pointerup'));
+    await nextTick();
+    expect(S.state.cells.B2.raw).toBe('9999');
+    expect(S.ui.anchor).toEqual({ r: 2, c: 0 });
+  });
+});
+
+describe('组件：工具栏', () => {
+  it('加粗按钮切换当前格样式，撤销 / 重做按钮启用状态随之变化', async () => {
+    const { wrapper } = mountComp(Toolbar);
+    S.selectCell(1, 0); // A2（示例表里 A1 表头本来就是粗体，选一个非粗体格）
+    await nextTick();
+    const bold = wrapper.find('button[title^="加粗"]');
+    const undoBtn = wrapper.find('button[title^="撤销"]');
+    const redoBtn = wrapper.find('button[title^="重做"]');
+    expect(undoBtn.attributes('disabled')).toBeDefined();
+    await bold.trigger('click');
+    await nextTick();
+    expect(S.state.cells.A2.style.bold).toBe(true);
+    expect(undoBtn.attributes('disabled')).toBeUndefined();
+    await undoBtn.trigger('click');
+    await nextTick();
+    expect(S.state.cells.A2).toEqual({ raw: '房租' });
+    expect(redoBtn.attributes('disabled')).toBeUndefined();
+  });
+
+  it('数字格式面板：选择「百分比」写入样式并收起面板', async () => {
+    const { wrapper } = mountComp(Toolbar);
+    S.selectCell(2, 2); // C3
+    await nextTick();
+    await wrapper.find('button[title="数字格式"]').trigger('click');
+    await nextTick();
+    const items = wrapper.findAll('.fmt-item');
+    const pct = items.find((b) => b.text().includes('百分比'));
+    await pct.trigger('click');
+    await nextTick();
+    expect(S.state.cells.C3.style.fmt).toBe('percent');
+    expect(wrapper.find('.tb-panel').exists()).toBe(false);
+  });
+});
+
+describe('组件：顶栏', () => {
+  it('改标题后回车提交；清空失焦恢复原名', async () => {
+    const { wrapper } = mountComp(TopBar);
+    const input = wrapper.find('input.title-input');
+    await input.setValue('2026 家庭预算');
+    input.element.focus(); // 真实场景里用户是在聚焦的输入框里按回车，回车后失焦提交
+    await input.trigger('keydown', { key: 'Enter' });
+    await nextTick();
+    expect(S.state.title).toBe('2026 家庭预算');
+    expect(input.element.value).toBe('2026 家庭预算');
+
+    await input.setValue('   ');
+    await input.trigger('blur');
+    await nextTick();
+    expect(S.state.title).toBe('2026 家庭预算');
+    expect(input.element.value).toBe('2026 家庭预算');
+  });
+
+  it('保存状态胶囊显示「已保存到本机」', async () => {
+    const { wrapper } = mountComp(TopBar);
+    S.flushSave();
+    await nextTick();
+    const status = wrapper.find('.save-status');
+    expect(status.exists()).toBe(true);
+    expect(status.text()).toContain('已保存到本机');
+  });
+});
