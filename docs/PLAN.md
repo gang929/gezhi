@@ -18,7 +18,7 @@
 - 构建时用的交付物（`git-history/` 下的 bundle、`history.txt`、`repo.tgz` 与构建脚本）在确认 `.git` 可用后已清理，不再保留。
 - `.git/info/exclude` 只在本地忽略工作区内部文件 `.freecode/`、`.freecode-source-ready`；`.gitignore` 忽略 `node_modules/`、`public/`、`coverage/`。
 - 本地提交身份为 `Freecode <dev@freecode.local>`（仓库本地配置，可用 `git config user.name` / `user.email` 更换）。
-- **备用恢复**：`scripts/restore-git.sh`（macOS / Linux）与 `scripts/restore-git.cmd`（Windows）保留在仓库里，用于「只有工程文件、没有 `.git`」的情况——先在仍有仓库的地方 `git bundle create <file> --all` 导出 bundle，再在不带 `.git` 的目录里 `sh scripts/restore-git.sh <bundle> <目标目录>`。详见 [README](../README.md#git-版本管理)。
+- **没有 `.git` 时**：在仍有仓库的地方 `git bundle create <file> --all` 导出 bundle，再在别处 `git clone <file> <目录>` 即可得到完整历史。早期用过的恢复脚本（`scripts/restore-git.*`）与 `scripts/` 目录已不再需要，已移除。详见 [README](../README.md#git-版本管理)。
 
 ## 三、提交清单（与 `git log` 一一对应）
 
@@ -69,4 +69,4 @@
 - 公式中不含绝对引用时，复制到边界会得到 `#REF!`，与 Excel 一致；但本版不支持撤销对公式平移的单独回退。
 - `TODAY` / `NOW` 的结果会随整表重算时刷新，但不会定时自动刷新。
 - 外部文本粘贴只按制表符和换行切分，不识别 Excel 的 HTML/RTF 剪贴板格式。
-- 云端工作区会在空闲休眠后恢复文件，但 `.git` 是否能跨休眠保留未在本轮内验证；如果 `.git` 丢失，用 `git bundle create` 导出的 bundle 加恢复脚本即可找回全部提交（或直接携带整个含 `.git` 的目录）。
+- 云端工作区会在空闲休眠后恢复文件，但 `.git` 是否能跨休眠保留未在本轮内验证；如果 `.git` 丢失，之前若用 `git bundle create` 导出过 bundle，可用 `git clone <bundle> <目录>` 找回全部提交，否则需要携带整个含 `.git` 的目录。

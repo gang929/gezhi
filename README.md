@@ -59,7 +59,6 @@ src/
   components/            TopBar / Toolbar / FormulaBar / Grid / StatusBar / Icon
 tests/                   utils.test.js、engine.test.js、workbook.test.js
 docs/                    FEATURES.md、PLAN.md、TEST_PLAN.md
-scripts/                 restore-git.sh、restore-git.cmd（没有 .git 时从 bundle 恢复仓库的备用脚本）
 public/                  构建产物（不入库）
 .git/                    Git 仓库：main 分支，直接管理本目录
 ```
@@ -91,29 +90,19 @@ git add -A && git commit -m "说明"
 - `.gitignore` 忽略 `node_modules/`、`public/`（构建产物，由 `npm run build` 重新生成）、`coverage/` 与 `git-history/repo.tgz`；`.git/info/exclude` 另外只在本地忽略工作区内部文件 `.freecode/`、`.freecode-source-ready`。
 - 提交 1–6 之后，纯逻辑部分的测试逐步通过（16 → 61 → 81 → 88 → 93 项）；提交 12 起界面组件齐全，可完整构建并通过全部 93 项测试。
 
-### 没有 .git 时的备用恢复
+### 没有 .git 时的备用传递
 
-如果拿到的是不带 `.git` 的工程副本，可以先用 Git bundle 传递历史，再用恢复脚本（`scripts/restore-git.sh` / `scripts/restore-git.cmd`）载入：
+如果拿到的是不带 `.git` 的工程副本，用 Git 自带的 bundle 就能传递完整历史，不需要额外脚本：
 
 ```sh
-# 在仍有 .git 的仓库里导出 bundle
+# 在仍有 .git 的仓库里导出 bundle（包含 main 分支的全部提交）
 git bundle create ../gezhi.bundle --all
 
-# 在不带 .git 的工程目录里恢复（目录里不能已有 .git）
-sh scripts/restore-git.sh ../gezhi.bundle .
+# 在别处克隆出带完整历史的仓库
+git clone ../gezhi.bundle gezhi
 ```
 
-```bat
-:: Windows
-git bundle create ..\gezhi.bundle --all
-scripts\restore-git.cmd ..\gezhi.bundle .
-```
-
-脚本会先在目标目录 `git init`，再用 `git bundle verify` 校验 bundle（该命令需要在仓库内运行），把 bundle 的分支抓取到临时引用 `refs/remotes/bundle/*` 后把其中的 `main` 写到 `refs/heads/main`，`git reset --hard main` 展开工作树并清理临时引用，最后打印提交列表。注意：
-
-- 目标目录里如果已经有 `.git`，脚本会直接停止，不会覆盖现有仓库。
-- 恢复会用 bundle 里的内容覆盖同名的受版本管理文件（`node_modules/`、`public/` 等被忽略的文件不受影响）。
-- 不传参数时默认读取 `git-history/gezhi.bundle`（该交付文件已随清理移除，需要时按上面的命令重新导出）；脚本不依赖 `git init -b`，Git 2.23 及以上都能运行，校验失败时会删掉刚创建的 `.git`。
+bundle 只包含受版本管理的文件（`node_modules/`、`public/` 不会进去），克隆后执行 `npm install && npm run build` 即可恢复运行与预览。已有一个不带 `.git` 的工程目录时，也可以删除该目录后用 `git clone` 得到的副本替换。Windows 下把路径换成相应的相对路径（如 `..\gezhi.bundle`）即可。
 
 ## 文档索引
 
