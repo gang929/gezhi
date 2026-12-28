@@ -58,6 +58,7 @@
 | `hidden` 工具类压不过 `.stat` 的 `display` | `main.js` 先引入 `main.css` 再引入 `virtual:uno.css` | 手动（窄屏） |
 | 工具栏图标按钮带浏览器默认边框（UnoCSS 不带 preflight，`button` 重置不完整） | `main.css` 的 `button` 规则补上 `margin` / `padding` / `border` / `background` / `appearance` 重置 | 手动（工具栏外观） |
 | 单元格内容、行号列号与选区框错位（缺全局 `box-sizing: border-box`，单元格实际宽高比 `ROW_H` / 列宽大） | `main.css` 增加 `*, *::before, *::after { box-sizing: border-box }` | 手动（点选 / 拖选，核对选区框与格子边界重合） |
+| 选中格子颜色发灰：活动单元格叠加层带 62% 白色底，压在文字与填充色上方 | `.active-box` 去掉背景色只保留 2px 描边；`.sel-box` 统一用淡绿底（7% 主色） | 手动（选中深色表头 / 带填充色的格子，文字与底色保持原色） |
 
 ## 四、构建验证
 
