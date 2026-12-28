@@ -3,6 +3,8 @@
 import { reactive, computed } from 'vue';
 import { keyOf, parseKey, clamp, displayOf, parseDelimited, toTSV } from '../core/utils.js';
 import { evaluateWorkbook, translateFormula, shiftFormulaRefs } from '../core/engine/index.js';
+import { parseCSV, toCSV, withBOM, safeFileName, sheetNameFromFile } from '../core/csv.js';
+import { buildXLSX, readXLSX } from '../core/xlsx.js';
 
 // ---------- 常量：网格尺寸。Grid.vue 的行列标题尺寸直接从 CSS 变量读取，改这里即可 ----------
 export const ROWS = 2000;
@@ -1123,6 +1125,141 @@ export function autoFillTo(r, c) {
   ui.focus.r = f.r2;
   ui.focus.c = f.c2;
   return true;
+}
+
+// ---------- 导入导出（CSV / .xlsx） ----------
+// 存储层只负责把数据变成文本 / 字节或解析回来，不触发浏览器下载（下载由界面层用 Blob 完成）。
+
+// 一张工作表从左上角到「最右下有内容的格子」之间的显示值矩阵（CSV 导出用显示文本，如 ¥5,828.00、98.8%）。
+function sheetDisplayMatrix(sheet) {
+  const cells = sheet.cells || {};
+  const res = sheet.id === state.activeSheetId ? results.value : evaluateWorkbook(cells, ROWS, COLS);
+  let maxR = -1;
+  let maxC = -1;
+  for (const key of Object.keys(cells)) {
+    const pos = parseKey(key);
+    if (!pos) continue;
+    const cell = cells[key];
+    if (!cell || cell.raw === '' || cell.raw === undefined || cell.raw === null) continue;
+    if (pos.r > maxR) maxR = pos.r;
+    if (pos.c > maxC) maxC = pos.c;
+  }
+  if (maxR < 0) return [];
+  const out = [];
+  for (let r = 0; r <= maxR; r++) {
+    const row = [];
+    for (let c = 0; c <= maxC; c++) {
+      const cell = cells[keyOf(r, c)];
+      row.push(displayOf(res[keyOf(r, c)], cell && cell.style && cell.style.fmt).text);
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+// 导出当前工作表（或指定的表）为 CSV：{ filename, content }，content 带 BOM（方便 Excel 识别 UTF-8 中文）。
+// 表里没有任何内容时返回空内容的 CSV。
+export function exportCSV(sheetId) {
+  const sheet = sheetId ? state.sheets.find((s) => s.id === sheetId) : activeSheet();
+  if (!sheet) return null;
+  const text = toCSV(sheetDisplayMatrix(sheet));
+  const filename = `${safeFileName(state.title, '格纸工作簿')}-${safeFileName(sheet.name, '工作表')}.csv`;
+  return { filename, content: withBOM(text) };
+}
+
+// 导出整个工作簿为 .xlsx：{ filename, bytes }。公式带上当前计算结果的缓存值。
+export function exportXLSX() {
+  const sheets = state.sheets.map((s) => ({
+    name: s.name,
+    cells: s.cells,
+    colWidths: s.colWidths,
+    results: s.id === state.activeSheetId ? results.value : evaluateWorkbook(s.cells, ROWS, COLS),
+  }));
+  const bytes = buildXLSX(sheets);
+  return { filename: `${safeFileName(state.title, '格纸工作簿')}.xlsx`, bytes };
+}
+
+// 把导入得到的工作表追加到工作簿末尾并切换到第一张导入的表；整次导入只记一条撤销历史。
+// 超过 MAX_SHEETS 时只取能放下的部分，一张也放不下时提示并返回空数组。
+function appendImportedSheets(items) {
+  if (!items.length) return [];
+  if (ui.editing) commitEditing(0);
+  const room = MAX_SHEETS - state.sheets.length;
+  if (room <= 0) {
+    toast(`最多 ${MAX_SHEETS} 张工作表，请先删除一些工作表再导入`, 2600);
+    return [];
+  }
+  const picked = items.slice(0, room);
+  const used = new Set(state.sheets.map((s) => s.name.toLowerCase()));
+  const added = picked.map((it, i) => {
+    const base = sanitizeSheetName(it.name) || `导入的工作表${i + 1}`;
+    const name = dedupeSheetName(base, used);
+    used.add(name.toLowerCase());
+    return { id: newSheetId(), name, cells: it.cells || {}, colWidths: it.colWidths || {} };
+  });
+  transact(() => {
+    state.sheets.push(...added);
+    state.activeSheetId = added[0].id;
+  });
+  selectCell(0, 0);
+  if (items.length > room) toast(`最多 ${MAX_SHEETS} 张工作表，只导入了前 ${room} 张`, 3200);
+  return added;
+}
+
+// 导入 CSV 文本：不覆盖现有数据，新建一张以文件名命名的工作表并切换过去。
+// 字段内容保持文本原样（数字仍是数字文本，由公式引擎按数字计算）；以 = 开头的字段按公式写入。
+// 超出 2000 行 / 52 列的部分截掉并提示；没有可导入内容时返回 null。
+export function importCSV(text, fileName = '导入.csv') {
+  const matrix = parseCSV(text);
+  let truncated = false;
+  const rows = matrix.slice(0, ROWS);
+  if (matrix.length > ROWS) truncated = true;
+  const cells = {};
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r] || [];
+    if (row.length > COLS) truncated = true;
+    const lim = Math.min(row.length, COLS);
+    for (let c = 0; c < lim; c++) {
+      const raw = row[c];
+      if (raw === '' || raw === null || raw === undefined) continue;
+      putCell(cells, r, c, raw, null);
+    }
+  }
+  if (Object.keys(cells).length === 0) {
+    toast('CSV 文件里没有可导入的内容');
+    return null;
+  }
+  const added = appendImportedSheets([{ name: sheetNameFromFile(fileName), cells, colWidths: {} }]);
+  if (!added.length) return null;
+  if (truncated) toast(`已导入到「${added[0].name}」，超出表格范围（${ROWS} 行 / ${COLS} 列）的内容已截掉`, 3600);
+  else toast(`已导入 CSV，新增工作表「${added[0].name}」`);
+  return added[0];
+}
+
+// 导入 .xlsx（Uint8Array / ArrayBuffer）：把工作簿里的工作表全部追加为新工作表（重名自动加后缀），
+// 整次导入只记一条撤销历史。文件不是有效的 .xlsx 或没有工作表时提示并返回 null。
+export function importXLSX(bytes, fileName = '导入.xlsx') {
+  let book;
+  try {
+    book = readXLSX(bytes);
+  } catch (e) {
+    toast((e && e.message) || '读取 .xlsx 失败', 3200);
+    return null;
+  }
+  if (!book.sheets.length) {
+    toast('这个 .xlsx 里没有可导入的工作表');
+    return null;
+  }
+  const items = book.sheets.map((s) => ({
+    name: s.name,
+    cells: sanitizeCells(s.cells),
+    colWidths: sanitizeWidths(s.colWidths),
+  }));
+  const added = appendImportedSheets(items);
+  if (!added.length) return null;
+  const label = added.length === 1 ? `已导入工作表「${added[0].name}」` : `已导入 ${added.length} 张工作表（${added.map((s) => s.name).join('、')}）`;
+  if (items.length <= added.length) toast(label, 2600);
+  return added[0];
 }
 
 // 模块加载即初始化：读取本地存档，没有就写入示例工作簿

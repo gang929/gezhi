@@ -157,6 +157,23 @@ button {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
+/* 顶栏的「文件」按钮：图标 + 文字，比纯图标按钮稍宽 */
+.topbar .icon-btn.is-open {
+  background: var(--paper-3);
+  color: var(--ink);
+}
+
+.file-btn {
+  gap: 4px;
+  width: auto;
+  padding: 0 8px;
+}
+
+.file-btn-label {
+  font-size: 13px;
+  font-weight: 500;
+}
+
 .save-status {
   display: inline-flex;
   align-items: center;

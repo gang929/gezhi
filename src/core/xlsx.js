@@ -1,0 +1,538 @@
+// .xlsx（Office Open XML 工作簿）读写，纯逻辑不依赖 DOM，zip 编解码用 fflate。
+//
+// 导出（buildXLSX）：把工作簿的全部工作表写成一个标准 .xlsx：
+//   - 文本用 inlineStr，数字写成数值，公式写 <f> 并带上当前缓存结果（Excel 打开时还会重算）；
+//   - 样式（粗体/斜体/下划线/文字颜色/填充/对齐/数字格式）映射到 styles.xml；
+//   - 非默认列宽写进 <cols>；工作表名原样保留。
+// 导入（readXLSX）：读取工作簿里的全部工作表，尽量还原：
+//   - 共享字符串 / inlineStr / 布尔 / 错误值（转成 =#DIV/0! 这样的公式字面量保留错误显示）；
+//   - 公式：普通公式还原成 =公式文本；共享公式（shared）/数组公式没有各自的公式文本，按缓存值作为普通值导入；
+//   - 样式：字体、填充、水平对齐、内置与常见自定义数字格式映射回格纸的 fmt；
+//   - 列宽按 Excel 的「字符数 × 7 + 5」换算成像素，限制在格纸允许的范围内。
+// 只覆盖格纸用得到的子集（不支持合并单元格、图表、图片、条件格式等，导入时忽略）。
+import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
+import { keyOf, parseKey, clamp } from './utils.js';
+
+// 与 stores/workbook.js 的网格尺寸 / 列宽常量保持一致（这里不直接引用 store，避免循环依赖）
+const ROWS = 2000;
+const COLS = 52;
+const MIN_COL_W = 40;
+const DEFAULT_COL_W = 96;
+const MAX_COL_W = 480;
+
+const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+const NS_MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+const NS_REL_DOC = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const NS_REL_PKG = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const NS_CT = 'http://schemas.openxmlformats.org/package/2006/content-types';
+
+// ---------- XML 小工具 ----------
+
+const cleanXmlText = (s) =>
+  String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '');
+
+const escXml = (s) =>
+  cleanXmlText(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+const codePointChar = (n) => {
+  if (!Number.isFinite(n) || n < 0 || n > 0x10ffff) return '';
+  try {
+    return String.fromCodePoint(n);
+  } catch {
+    return '';
+  }
+};
+
+const unescXml = (s) =>
+  String(s ?? '')
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => codePointChar(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => codePointChar(Number(d)))
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+
+// 解析开始标签（或任意只含属性的片段）里的属性
+function attrs(tag) {
+  const out = {};
+  const re = /([\w:.-]+)\s*=\s*"([^"]*)"/g;
+  let m;
+  while ((m = re.exec(tag))) out[m[1]] = unescXml(m[2]);
+  return out;
+}
+
+// #rrggbb → FFrrggbb；已经是 ARGB 时原样转大写
+const toArgb = (hex) => {
+  const h = String(hex || '').replace('#', '').toLowerCase();
+  return 'FF' + h.padStart(6, '0').slice(-6).toUpperCase();
+};
+
+// Excel 的颜色值（ARGB / RGB）→ #rrggbb；自动色、主题色、全透明色返回空串
+function argbToHex(rgb) {
+  const s = String(rgb || '').replace('#', '').toLowerCase();
+  if (!/^[0-9a-f]{6}$|^[0-9a-f]{8}$/.test(s)) return '';
+  if (s.length === 8) {
+    const alpha = s.slice(0, 2);
+    if (alpha === '00') return '';
+    return '#' + s.slice(2);
+  }
+  return '#' + s;
+}
+
+// ---------- 导出：样式表 ----------
+
+// 数字格式导出映射：内置 id 3 = #,##0，4 = #,##0.00；百分比和货币用自定义格式（164 起）
+const FMT_EXPORT = {
+  number: { id: 4 },
+  integer: { id: 3 },
+  percent: { id: 164, code: '0.##%' },
+  currency: { id: 165, code: '"¥"#,##0.00' },
+};
+const CUSTOM_NUM_FMTS = [
+  [164, '0.##%'],
+  [165, '"¥"#,##0.00'],
+];
+
+function buildXfOf(sheets) {
+  const fonts = [{ bold: false, italic: false, underline: false, color: '' }];
+  const fontMap = new Map([[fontKey(fonts[0]), 0]]);
+  const fills = ['', '']; // 0 = none，1 = gray125（Excel 要求的占位填充）
+  const fillMap = new Map();
+  const xfs = [{ numFmtId: 0, fontId: 0, fillId: 0, align: '' }];
+  const xfMap = new Map([[styleKey(null), 0]]);
+
+  const xfOf = (style) => {
+    if (!style) return 0;
+    const key = styleKey(style);
+    if (xfMap.has(key)) return xfMap.get(key);
+    const font = { bold: !!style.bold, italic: !!style.italic, underline: !!style.underline, color: style.color || '' };
+    const fk = fontKey(font);
+    let fontId = fontMap.get(fk);
+    if (fontId === undefined) {
+      fontId = fonts.length;
+      fonts.push(font);
+      fontMap.set(fk, fontId);
+    }
+    let fillId = 0;
+    if (style.fill) {
+      const hex = String(style.fill).toLowerCase();
+      if (fillMap.has(hex)) fillId = fillMap.get(hex);
+      else {
+        fillId = fills.length;
+        fills.push(hex);
+        fillMap.set(hex, fillId);
+      }
+    }
+    const numFmtId = (FMT_EXPORT[style.fmt] || { id: 0 }).id;
+    const id = xfs.length;
+    xfs.push({ numFmtId, fontId, fillId, align: style.align || '' });
+    xfMap.set(key, id);
+    return id;
+  };
+  // 遍历完单元格后由 stylesXml 读取最终用到的字体 / 填充 / 格式列表
+  xfOf.__state = { fonts, fills, xfs };
+  return xfOf;
+}
+
+function fontKey(f) {
+  return `${f.bold ? 1 : 0}${f.italic ? 1 : 0}${f.underline ? 1 : 0}|${f.color || ''}`;
+}
+
+function styleKey(style) {
+  if (!style) return '';
+  return [style.fmt || '', style.bold ? 1 : 0, style.italic ? 1 : 0, style.underline ? 1 : 0, style.color || '', style.fill || '', style.align || ''].join('|');
+}
+
+// 收集所有用到的样式后生成 styles.xml（xfOf 在遍历单元格时被调用，必须先生成完表格再调用本函数）
+function stylesXml(xfOf) {
+  const state = xfOf.__state;
+  const { fonts, fills, xfs } = state;
+  const numFmts =
+    `<numFmts count="${CUSTOM_NUM_FMTS.length}">` +
+    CUSTOM_NUM_FMTS.map(([id, code]) => `<numFmt numFmtId="${id}" formatCode="${escXml(code)}"/>`).join('') +
+    '</numFmts>';
+  const fontsXml =
+    `<fonts count="${fonts.length}">` +
+    fonts
+      .map(
+        (f) =>
+          `<font>${f.bold ? '<b/>' : ''}${f.italic ? '<i/>' : ''}${f.underline ? '<u/>' : ''}<sz val="11"/>` +
+          `${f.color ? `<color rgb="${toArgb(f.color)}"/>` : ''}<name val="Calibri"/><family val="2"/></font>`
+      )
+      .join('') +
+    '</fonts>';
+  const fillsXml =
+    `<fills count="${fills.length}">` +
+    fills
+      .map((hex, i) => {
+        if (i === 0) return '<fill><patternFill patternType="none"/></fill>';
+        if (i === 1) return '<fill><patternFill patternType="gray125"/></fill>';
+        return `<fill><patternFill patternType="solid"><fgColor rgb="${toArgb(hex)}"/><bgColor indexed="64"/></patternFill></fill>`;
+      })
+      .join('') +
+    '</fills>';
+  const bordersXml = '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>';
+  const xfsXml =
+    `<cellXfs count="${xfs.length}">` +
+    xfs
+      .map((x) => {
+        const a = [`numFmtId="${x.numFmtId}"`, `fontId="${x.fontId}"`, `fillId="${x.fillId}"`, 'borderId="0"', 'xfId="0"'];
+        if (x.numFmtId) a.push('applyNumberFormat="1"');
+        if (x.fontId) a.push('applyFont="1"');
+        if (x.fillId) a.push('applyFill="1"');
+        if (x.align) a.push('applyAlignment="1"');
+        return x.align ? `<xf ${a.join(' ')}><alignment horizontal="${x.align}"/></xf>` : `<xf ${a.join(' ')}/>`;
+      })
+      .join('') +
+    '</cellXfs>';
+  return (
+    `${XML_HEAD}<styleSheet xmlns="${NS_MAIN}">${numFmts}${fontsXml}${fillsXml}${bordersXml}` +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    `${xfsXml}<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
+    '<dxfs count="0"/><tableStyles count="0" defaultTableStyle="TableStyleMedium2" defaultPivotStyle="PivotStyleLight16"/></styleSheet>'
+  );
+}
+
+// ---------- 导出：工作表 ----------
+
+// 原样写成数字的原始文本：不带前导零、不是 + 开头（"001"、"+1" 保持文本）
+const PLAIN_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+
+function colsXml(colWidths) {
+  const entries = Object.keys(colWidths || {})
+    .map(Number)
+    .filter((c) => Number.isInteger(c) && c >= 0 && c < COLS)
+    .sort((a, b) => a - b);
+  if (!entries.length) return '';
+  const items = entries
+    .map((c) => {
+      const px = Number(colWidths[c]);
+      const width = Math.max(1, Math.round(((px - 5) / 7) * 100) / 100);
+      return `<col min="${c + 1}" max="${c + 1}" width="${width}" customWidth="1"/>`;
+    })
+    .join('');
+  return `<cols>${items}</cols>`;
+}
+
+function cellXml(cell, result, s) {
+  const ref = keyOf(cell.r, cell.c);
+  const sAttr = s ? ` s="${s}"` : '';
+  const raw = cell.raw;
+  if (raw[0] === '=') {
+    const f = `<f>${escXml(raw.slice(1))}</f>`;
+    if (result && result.error) return `<c r="${ref}"${sAttr} t="e">${f}<v>${escXml(result.error)}</v></c>`;
+    if (result && typeof result.value === 'string') return `<c r="${ref}"${sAttr} t="str">${f}<v>${escXml(result.value)}</v></c>`;
+    if (result && typeof result.value === 'boolean') return `<c r="${ref}"${sAttr} t="b">${f}<v>${result.value ? 1 : 0}</v></c>`;
+    if (result && typeof result.value === 'number' && Number.isFinite(result.value)) {
+      return `<c r="${ref}"${sAttr}>${f}<v>${result.value}</v></c>`;
+    }
+    return `<c r="${ref}"${sAttr}>${f}</c>`;
+  }
+  if (raw === '') return `<c r="${ref}"${sAttr}/>`;
+  if (PLAIN_NUMBER.test(raw)) return `<c r="${ref}"${sAttr}><v>${raw}</v></c>`;
+  return `<c r="${ref}"${sAttr} t="inlineStr"><is><t xml:space="preserve">${escXml(raw)}</t></is></c>`;
+}
+
+function sheetXml(sheet, xfOf) {
+  const cells = sheet.cells || {};
+  const results = sheet.results || {};
+  const byRow = new Map();
+  for (const key of Object.keys(cells)) {
+    const pos = parseKey(key);
+    if (!pos || pos.r < 0 || pos.r >= ROWS || pos.c < 0 || pos.c >= COLS) continue;
+    const cell = cells[key];
+    if (!cell) continue;
+    const raw = cell.raw === undefined || cell.raw === null ? '' : String(cell.raw);
+    if (raw === '' && !cell.style) continue;
+    if (!byRow.has(pos.r)) byRow.set(pos.r, []);
+    byRow.get(pos.r).push({ r: pos.r, c: pos.c, raw, style: cell.style });
+  }
+  const rows = [...byRow.keys()]
+    .sort((a, b) => a - b)
+    .map((r) => {
+      const items = byRow
+        .get(r)
+        .sort((a, b) => a.c - b.c)
+        .map((cell) => cellXml(cell, results[keyOf(cell.r, cell.c)], xfOf(cell.style)))
+        .join('');
+      return `<row r="${r + 1}">${items}</row>`;
+    })
+    .join('');
+  return `${XML_HEAD}<worksheet xmlns="${NS_MAIN}">${colsXml(sheet.colWidths)}<sheetData>${rows}</sheetData></worksheet>`;
+}
+
+// sheets: [{ name, cells, colWidths, results }]，results 是该表的求值结果（公式缓存值用）
+export function buildXLSX(sheets) {
+  if (!Array.isArray(sheets) || !sheets.length) throw new Error('没有可导出的工作表');
+  const xfOf = buildXfOf(sheets);
+  const sheetFiles = sheets.map((sheet, i) => ({ path: `xl/worksheets/sheet${i + 1}.xml`, sheet, i }));
+  // 先让所有工作表的单元格登记样式，再生成 styles.xml
+  const contents = new Map(sheetFiles.map(({ path, sheet }) => [path, sheetXml(sheet, xfOf)]));
+  const styles = stylesXml(xfOf);
+
+  const ctOverrides =
+    `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
+    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+    sheetFiles
+      .map(
+        ({ i }) =>
+          `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+      )
+      .join('');
+  const contentTypes =
+    `${XML_HEAD}<Types xmlns="${NS_CT}">` +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+    `<Default Extension="xml" ContentType="application/xml"/>${ctOverrides}</Types>`;
+  const rootRels =
+    `${XML_HEAD}<Relationships xmlns="${NS_REL_PKG}">` +
+    `<Relationship Id="rId1" Type="${NS_REL_DOC}/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
+  const sheetsTags = sheets
+    .map((s, i) => `<sheet name="${escXml(String(s.name || `工作表${i + 1}`).slice(0, 31))}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`)
+    .join('');
+  const workbookXml =
+    `${XML_HEAD}<workbook xmlns="${NS_MAIN}" xmlns:r="${NS_REL_DOC}">` +
+    `<sheets>${sheetsTags}</sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`;
+  const wbRels =
+    `${XML_HEAD}<Relationships xmlns="${NS_REL_PKG}">` +
+    sheetFiles
+      .map(
+        ({ i }) =>
+          `<Relationship Id="rId${i + 1}" Type="${NS_REL_DOC}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`
+      )
+      .join('') +
+    `<Relationship Id="rId${sheets.length + 1}" Type="${NS_REL_DOC}/styles" Target="styles.xml"/></Relationships>`;
+
+  const files = {
+    '[Content_Types].xml': strToU8(contentTypes),
+    '_rels/.rels': strToU8(rootRels),
+    'xl/workbook.xml': strToU8(workbookXml),
+    'xl/_rels/workbook.xml.rels': strToU8(wbRels),
+    'xl/styles.xml': strToU8(styles),
+  };
+  for (const [path, xml] of contents) files[path] = strToU8(xml);
+  return zipSync(files, { level: 6 });
+}
+
+// ---------- 导入：解析 ----------
+
+function parseSharedStrings(xml) {
+  const out = [];
+  if (!xml) return out;
+  for (const m of xml.matchAll(/<si\b[^>]*\/>|<si\b[^>]*>([\s\S]*?)<\/si>/g)) out.push(richText(m[1] || ''));
+  return out;
+}
+
+// <si> / <is> 里的文本：拼接所有 <t> 片段，忽略拼音标注 <rPh>
+function richText(inner) {
+  const clean = inner.replace(/<rPh\b[\s\S]*?<\/rPh>/g, '');
+  let s = '';
+  for (const t of clean.matchAll(/<t\b[^>]*\/>|<t\b[^>]*>([\s\S]*?)<\/t>/g)) s += t[1] ? unescXml(t[1]) : '';
+  return s;
+}
+
+// 数字格式代码 → 格纸的 fmt（number / integer / percent / currency）；不支持的返回 null（按常规显示）
+function fmtFromCode(code) {
+  const c = String(code).split(';')[0]; // 只看正数段
+  if (/[%％]/.test(c)) return 'percent';
+  if (/[¥￥$€£]/.test(c)) return 'currency';
+  // 去掉引号字面量、转义字符、[颜色]/[条件] 之类的方括号段
+  const plain = c
+    .replace(/"[^"]*"/g, '')
+    .replace(/\\./g, '')
+    .replace(/\[[^\]]*\]/g, '');
+  if (!/[0#?]/.test(plain)) return null;
+  if (/[ymdhs]/i.test(plain)) return null; // 日期时间格式不还原
+  if (/\.0/.test(plain)) return 'number';
+  return 'integer';
+}
+
+function fmtFromNumFmt(id, code) {
+  if (code !== undefined && code !== '') return fmtFromCode(code);
+  switch (id) {
+    case 1:
+    case 3:
+      return 'integer';
+    case 2:
+    case 4:
+      return 'number';
+    case 9:
+    case 10:
+      return 'percent';
+    default:
+      return null;
+  }
+}
+
+function parseStyles(xml) {
+  const styles = { xfs: [], fonts: [], fills: [], numFmts: {} };
+  if (!xml) return styles;
+  for (const m of xml.matchAll(/<numFmt\b[^>]*\/?>/g)) {
+    const a = attrs(m[0]);
+    if (a.numFmtId !== undefined) styles.numFmts[Number(a.numFmtId)] = a.formatCode || '';
+  }
+  const fontsBlock = /<fonts\b[^>]*>([\s\S]*?)<\/fonts>/.exec(xml);
+  if (fontsBlock) {
+    for (const m of fontsBlock[1].matchAll(/<font\b[^>]*\/>|<font\b[^>]*>([\s\S]*?)<\/font>/g)) {
+      const inner = m[1] || '';
+      const on = (tag) => new RegExp(`<${tag}\\b(?![^>]*val="(?:0|false|none)")[^>]*/?>`).test(inner);
+      let color = '';
+      const c = /<color\b[^>]*\/?>/.exec(inner);
+      if (c) color = argbToHex(attrs(c[0]).rgb);
+      styles.fonts.push({ bold: on('b'), italic: on('i'), underline: on('u'), color });
+    }
+  }
+  const fillsBlock = /<fills\b[^>]*>([\s\S]*?)<\/fills>/.exec(xml);
+  if (fillsBlock) {
+    for (const m of fillsBlock[1].matchAll(/<fill\b[^>]*\/>|<fill\b[^>]*>([\s\S]*?)<\/fill>/g)) {
+      const inner = m[1] || '';
+      let color = '';
+      if (/patternType="solid"/.test(inner)) {
+        const fg = /<fgColor\b[^>]*\/?>/.exec(inner);
+        if (fg) color = argbToHex(attrs(fg[0]).rgb);
+      }
+      styles.fills.push(color);
+    }
+  }
+  const xfsBlock = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(xml);
+  if (xfsBlock) {
+    for (const m of xfsBlock[1].matchAll(/<xf\b[^>]*\/>|<xf\b[^>]*>([\s\S]*?)<\/xf>/g)) {
+      const a = attrs(m[0]);
+      const font = styles.fonts[Number(a.fontId) || 0] || {};
+      const style = {};
+      if (font.bold) style.bold = true;
+      if (font.italic) style.italic = true;
+      if (font.underline) style.underline = true;
+      if (font.color) style.color = font.color;
+      const fill = styles.fills[Number(a.fillId) || 0];
+      if (fill) style.fill = fill;
+      if (a.horizontal === 'left' || a.horizontal === 'center' || a.horizontal === 'right') style.align = a.horizontal;
+      const numFmtId = Number(a.numFmtId) || 0;
+      const fmt = fmtFromNumFmt(numFmtId, styles.numFmts[numFmtId]);
+      if (fmt) style.fmt = fmt;
+      styles.xfs.push(Object.keys(style).length ? style : null);
+    }
+  }
+  return styles;
+}
+
+// 单元格里的缓存值（没有独立公式文本时使用）
+function cachedValue(innerXml, t, shared) {
+  if (t === 'inlineStr') {
+    const is = /<is\b[^>]*>([\s\S]*?)<\/is>/.exec(innerXml);
+    return is ? richText(is[1]) : '';
+  }
+  const v = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(innerXml);
+  const text = v ? unescXml(v[1]) : '';
+  if (t === 's') return shared[Number(text)] ?? '';
+  if (t === 'str') return text;
+  if (t === 'b') return text === '1' || String(text).toLowerCase() === 'true' ? 'TRUE' : 'FALSE';
+  if (t === 'e') return text ? '=' + text : ''; // 错误值用公式字面量保留错误显示
+  return text;
+}
+
+function parseSheet(xml, shared, styles) {
+  const cells = {};
+  const colWidths = {};
+
+  const colsBlock = /<cols\b[^>]*>([\s\S]*?)<\/cols>/.exec(xml);
+  if (colsBlock) {
+    for (const m of colsBlock[1].matchAll(/<col\b[^>]*\/>/g)) {
+      const a = attrs(m[0]);
+      if (a.width === undefined || a.customWidth === '0' || a.customWidth === 'false') continue;
+      const width = Number(a.width);
+      if (!Number.isFinite(width) || width <= 0) continue;
+      const px = clamp(Math.round(width * 7 + 5), MIN_COL_W, MAX_COL_W);
+      if (px === DEFAULT_COL_W) continue;
+      const min = Math.max(1, Number(a.min) || 1);
+      const max = Math.min(COLS, Number(a.max) || min);
+      for (let c = min; c <= max; c++) colWidths[c - 1] = px;
+    }
+  }
+
+  const sheetData = /<sheetData\b[^>]*>([\s\S]*?)<\/sheetData>/.exec(xml);
+  const body = sheetData ? sheetData[1] : '';
+  let lastRow = -1;
+  for (const rm of body.matchAll(/<row\b[^>]*\/>|<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+    const openTag = rm[0].slice(0, rm[0].indexOf('>') + 1);
+    const ra = attrs(openTag);
+    const rowIdx = ra.r ? Number(ra.r) - 1 : lastRow + 1;
+    lastRow = Number.isFinite(rowIdx) ? rowIdx : lastRow + 1;
+    const inner = rm[1] || '';
+    let lastCol = -1;
+    for (const cm of inner.matchAll(/<c\b[^>]*\/>|<c\b[^>]*>([\s\S]*?)<\/c>/g)) {
+      const cOpen = cm[0].slice(0, cm[0].indexOf('>') + 1);
+      const ca = attrs(cOpen);
+      let r = lastRow;
+      let c;
+      if (ca.r) {
+        const pos = parseKey(String(ca.r).toUpperCase());
+        if (pos) {
+          r = pos.r;
+          c = pos.c;
+        }
+      }
+      if (c === undefined) c = lastCol + 1;
+      lastCol = c;
+      if (!Number.isInteger(r) || !Number.isInteger(c) || r < 0 || c < 0 || r >= ROWS || c >= COLS) continue;
+      const innerXml = cm[1] || '';
+      const style = (styles.xfs[Number(ca.s) || 0] && { ...styles.xfs[Number(ca.s) || 0] }) || null;
+      const t = ca.t || '';
+      const fMatch = /<f\b([^>]*?)(?:\/>|>([\s\S]*?)<\/f>)/.exec(innerXml);
+      let raw;
+      if (fMatch) {
+        const fa = attrs('<f ' + (fMatch[1] || '') + '/>');
+        const ftext = fMatch[2] ? unescXml(fMatch[2]) : '';
+        // 普通公式还原成公式；共享公式 / 数组公式没有各自的公式文本，按缓存值作为普通值导入
+        raw = !fa.t && ftext ? '=' + ftext : cachedValue(innerXml, t, shared);
+      } else {
+        raw = cachedValue(innerXml, t, shared);
+      }
+      if (raw === '' && !style) continue;
+      const cell = { raw: String(raw) };
+      if (style) cell.style = style;
+      cells[keyOf(r, c)] = cell;
+    }
+  }
+  return { cells, colWidths };
+}
+
+// bytes: Uint8Array（或 ArrayBuffer）→ { sheets: [{ name, cells, colWidths }] }；格式不对时抛 Error
+export function readXLSX(bytes) {
+  let files;
+  try {
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    files = unzipSync(u8);
+  } catch {
+    throw new Error('无法读取文件：不是有效的 .xlsx（压缩包损坏或文件格式不同）');
+  }
+  const textOf = (path) => {
+    const lower = path.toLowerCase();
+    const hit = Object.keys(files).find((k) => k.toLowerCase() === lower);
+    return hit ? strFromU8(files[hit]) : null;
+  };
+  const wbXml = textOf('xl/workbook.xml');
+  if (!wbXml) throw new Error('无法读取文件：缺少 xl/workbook.xml，可能不是 Excel 工作簿');
+
+  const rels = {};
+  const relsXml = textOf('xl/_rels/workbook.xml.rels') || '';
+  for (const m of relsXml.matchAll(/<Relationship\b[^>]*\/?>/g)) {
+    const a = attrs(m[0]);
+    if (a.Id && a.Target) rels[a.Id] = a.Target;
+  }
+  const shared = parseSharedStrings(textOf('xl/sharedStrings.xml') || '');
+  const styles = parseStyles(textOf('xl/styles.xml') || '');
+
+  const sheets = [];
+  for (const m of wbXml.matchAll(/<sheet\b[^>]*\/?>/g)) {
+    const a = attrs(m[0]);
+    const rid = a['r:id'] || a.id;
+    if (!a.name || !rid || !rels[rid]) continue;
+    const target = rels[rid].replace(/\\/g, '/').replace(/^\/+/, '').replace(/^xl\//i, '');
+    const xml = textOf('xl/' + target);
+    if (xml === null) continue; // 图表页等不是工作表的内容跳过
+    const parsed = parseSheet(xml, shared, styles);
+    sheets.push({ name: a.name, cells: parsed.cells, colWidths: parsed.colWidths });
+  }
+  return { sheets };
+}

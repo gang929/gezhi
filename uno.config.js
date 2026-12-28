@@ -26,6 +26,8 @@ export default defineConfig({
     'tb-sep': 'w-1px h-20px mx-7px bg-line shrink-0',
     'tb-panel':
       'absolute top-[calc(100%+8px)] left-0 z-60 grid gap-6px p-9px bg-white border border-line rounded-12px shadow-[0_12px_32px_rgba(20,40,30,0.16),0_2px_6px_rgba(20,40,30,0.08)]',
+    'top-panel':
+      'absolute top-[calc(100%+8px)] right-0 z-60 grid gap-6px p-9px bg-white border border-line rounded-12px shadow-[0_12px_32px_rgba(20,40,30,0.16),0_2px_6px_rgba(20,40,30,0.08)]',
     swatch:
       'w-26px h-26px flex items-center justify-center border border-[rgba(20,40,30,0.14)] rounded-7px text-white cursor-pointer transition duration-100 hover:-translate-y-1px hover:shadow-[0_3px_8px_rgba(20,40,30,0.2)]',
   },

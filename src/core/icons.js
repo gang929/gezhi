@@ -24,4 +24,7 @@ export const iconPaths = {
   colLeft: '<rect x="10" y="4" width="10" height="16" rx="2"/><path d="M3 12h4M5 10v4"/>',
   colRight: '<rect x="4" y="4" width="10" height="16" rx="2"/><path d="M17 12h4M19 10v4"/>',
   colDelete: '<rect x="7" y="4" width="10" height="16" rx="2"/><path d="m9.5 9.5 5 5M14.5 9.5l-5 5"/>',
+  file: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/>',
+  upload: '<path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 20h16"/>',
+  download: '<path d="M12 4v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/>',
 };
