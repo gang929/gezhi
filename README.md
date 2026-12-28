@@ -11,7 +11,7 @@
 ```sh
 npm install        # 安装依赖（package-lock.json 已锁定版本）
 npm run dev        # 开发服务器 http://localhost:5173
-npm test           # 单元测试（Vitest，3 个文件 93 项）
+npm test           # 单元测试（Vitest，3 个文件 94 项）
 npm run build      # 构建到 public/
 npm run preview    # 本地预览构建产物 http://localhost:4173
 ```
@@ -88,7 +88,7 @@ git add -A && git commit -m "说明"
 
 - 仓库里的提交身份是本地配置的 `Freecode <dev@freecode.local>`；要换成自己的，执行 `git config user.name "你的名字"` 与 `git config user.email "你的邮箱"`。
 - `.gitignore` 忽略 `node_modules/`、`public/`（构建产物，由 `npm run build` 重新生成）、`coverage/` 与 `git-history/repo.tgz`；`.git/info/exclude` 另外只在本地忽略工作区内部文件 `.freecode/`、`.freecode-source-ready`。
-- 提交 1–6 之后，纯逻辑部分的测试逐步通过（16 → 61 → 81 → 88 → 93 项）；提交 12 起界面组件齐全，可完整构建并通过全部 93 项测试。
+- 提交 1–6 之后，纯逻辑部分的测试逐步通过（16 → 61 → 81 → 88 → 93 项）；提交 12 起界面组件齐全，可完整构建并通过全部 93 项测试（后续修复又补了 1 项列宽拖拽回归用例，现为 94 项）。
 
 ### 没有 .git 时的备用传递
 
@@ -108,5 +108,5 @@ bundle 只包含受版本管理的文件（`node_modules/`、`public/` 不会进
 
 - [docs/FEATURES.md](docs/FEATURES.md) — 功能列表与第一版边界
 - [docs/PLAN.md](docs/PLAN.md) — 开发计划、提交清单、关键设计决策、后续阶段
-- [docs/TEST_PLAN.md](docs/TEST_PLAN.md) — 测试分层、93 项单元测试范围、浏览器验证清单与回归流程
+- [docs/TEST_PLAN.md](docs/TEST_PLAN.md) — 测试分层、94 项单元测试范围、浏览器验证清单与回归流程
 - [AGENTS.md](AGENTS.md) — 给后续协作者 / 智能体的项目速记

@@ -14,7 +14,7 @@
 
 项目目录直接由 `.git` 管理：分支 `main`，提交清单与下表一一对应，`git status` 默认干净，一条命令即可回到任意阶段（`git checkout <提交>` 或 `git switch -c 试验 <提交>`）。
 
-- 历史最初在临时目录里从空仓库按阶段构建：每个阶段提交后都会在仓库副本上跑测试并核对通过数（16 → 61 → 81 → 88 → 93），提交 13 再跑一遍 `vite build`。构建完成后导出为 Git bundle，再载入当前目录（`git init` → `git bundle verify` → 抓取到 `refs/remotes/bundle/*` → 把 `main` 指过去 → `git reset --hard main`）。现在 `.git` 就在工程目录里，直接 `git log` / `git add` / `git commit` 即可，不再需要 bundle。
+- 历史最初在临时目录里从空仓库按阶段构建：每个阶段提交后都会在仓库副本上跑测试并核对通过数（16 → 61 → 81 → 88 → 93），提交 13 再跑一遍 `vite build`（构建时共 93 项；之后修复补了 1 项列宽拖拽回归用例，现为 94 项）。构建完成后导出为 Git bundle，再载入当前目录（`git init` → `git bundle verify` → 抓取到 `refs/remotes/bundle/*` → 把 `main` 指过去 → `git reset --hard main`）。现在 `.git` 就在工程目录里，直接 `git log` / `git add` / `git commit` 即可，不再需要 bundle。
 - 构建时用的交付物（`git-history/` 下的 bundle、`history.txt`、`repo.tgz` 与构建脚本）在确认 `.git` 可用后已清理，不再保留。
 - `.git/info/exclude` 只在本地忽略工作区内部文件 `.freecode/`、`.freecode-source-ready`；`.gitignore` 忽略 `node_modules/`、`public/`、`coverage/`。
 - 本地提交身份为 `Freecode <dev@freecode.local>`（仓库本地配置，可用 `git config user.name` / `user.email` 更换）。
