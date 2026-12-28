@@ -247,6 +247,31 @@ describe('组件：工具栏', () => {
     expect(wrapper.find('.tb-panel').exists()).toBe(false);
   });
 
+  it('调色板：文字颜色 10 格、填充颜色 12 格，选项写入样式并收起面板', async () => {
+    const { wrapper } = mountComp(Toolbar);
+    S.selectCell(0, 1); // B1（表头，已有内容）
+    await nextTick();
+    await wrapper.find('button[title="文字颜色"]').trigger('click');
+    await nextTick();
+    const textPanel = wrapper.find('.tb-panel.swatch-panel');
+    expect(textPanel.exists()).toBe(true);
+    expect(textPanel.findAll('.swatch')).toHaveLength(10); // 9 色 + 默认颜色
+    await textPanel.find('button[aria-label="文字颜色 #b42318"]').trigger('click');
+    await nextTick();
+    expect(S.state.cells.B1.style.color).toBe('#b42318');
+    expect(wrapper.find('.tb-panel').exists()).toBe(false);
+
+    await wrapper.find('button[title="填充颜色"]').trigger('click');
+    await nextTick();
+    const fillPanel = wrapper.find('.tb-panel.swatch-panel');
+    expect(fillPanel.exists()).toBe(true);
+    expect(fillPanel.findAll('.swatch')).toHaveLength(12); // 11 色 + 无填充
+    await fillPanel.find('button[aria-label="填充颜色 #f2b84b"]').trigger('click');
+    await nextTick();
+    expect(S.state.cells.B1.style.fill).toBe('#f2b84b');
+    expect(wrapper.find('.tb-panel').exists()).toBe(false);
+  });
+
   it('行列面板：按选区行数显示，在上方插入行后面板收起、数据下移、公式随之调整', async () => {
     const { wrapper } = mountComp(Toolbar);
     S.selectCell(1, 0); // A2
@@ -320,6 +345,10 @@ describe('组件：工作表标签栏', () => {
     const { wrapper } = mountComp(SheetTabs);
     expect(wrapper.findAll('.sheet-tab')).toHaveLength(1);
     expect(wrapper.find('.sheet-tab.is-active').text()).toContain('工作表1');
+    // 「+」紧跟在工作表名字后面：在横向滚动容器内，且是最后一个子元素
+    const scroller = wrapper.find('.sheet-tabs-scroll');
+    expect(scroller.find('.sheet-add').exists()).toBe(true);
+    expect(scroller.element.lastElementChild.classList.contains('sheet-add')).toBe(true);
     await wrapper.find('.sheet-add').trigger('click');
     await nextTick();
     const tabs = wrapper.findAll('.sheet-tab');

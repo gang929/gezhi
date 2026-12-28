@@ -263,12 +263,12 @@ watch(activeKey, () => {
         @mousedown.prevent
         @click="togglePanel('color')"
       >
-        <span class="relative inline-flex flex-col items-center justify-center leading-none">
-          <span class="font-display text-[15px] font-bold -mb-1.5">A</span>
-          <i class="block w-15px h-3px rounded-1px" :style="{ background: textColor }"></i>
+        <span class="glyph" aria-hidden="true">
+          <span class="glyph-a">A</span>
+          <i class="glyph-bar" :style="{ background: textColor }"></i>
         </span>
       </button>
-      <div v-if="openPanel === 'color'" class="tb-panel grid-cols-5" role="group" aria-label="文字颜色">
+      <div v-if="openPanel === 'color'" class="tb-panel swatch-panel" role="group" aria-label="文字颜色">
         <button
           v-for="c in TEXT_COLORS"
           :key="c"
@@ -301,12 +301,12 @@ watch(activeKey, () => {
         @mousedown.prevent
         @click="togglePanel('fill')"
       >
-        <span class="relative inline-flex flex-col items-center justify-center leading-none">
-          <Icon name="paint" :size="16" />
-          <i class="block w-15px h-3px rounded-1px mt-1 border border-[rgba(20,40,30,0.18)]" :style="{ background: fillColor }"></i>
+        <span class="glyph" aria-hidden="true">
+          <span class="glyph-icon"><Icon name="paint" :size="16" /></span>
+          <i class="glyph-bar glyph-bar-outline" :style="{ background: fillColor }"></i>
         </span>
       </button>
-      <div v-if="openPanel === 'fill'" class="tb-panel grid-cols-5" role="group" aria-label="填充颜色">
+      <div v-if="openPanel === 'fill'" class="tb-panel swatch-panel" role="group" aria-label="填充颜色">
         <button
           v-for="c in FILL_COLORS"
           :key="c"

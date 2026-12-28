@@ -108,16 +108,17 @@ function onDelete(s, e) {
           <Icon name="close" :size="11" :stroke="2.4" />
         </button>
       </div>
+      <!-- 「+」紧跟在工作表名字后面（Excel 习惯），标签多时随标签一起横向滚动 -->
+      <button
+        type="button"
+        class="sheet-add"
+        title="新增工作表"
+        aria-label="新增工作表"
+        :disabled="state.sheets.length >= MAX_SHEETS"
+        @click="onAdd"
+      >
+        <Icon name="plus" :size="15" :stroke="2" />
+      </button>
     </div>
-    <button
-      type="button"
-      class="sheet-add"
-      title="新增工作表"
-      aria-label="新增工作表"
-      :disabled="state.sheets.length >= MAX_SHEETS"
-      @click="onAdd"
-    >
-      <Icon name="plus" :size="15" :stroke="2" />
-    </button>
   </div>
 </template>
