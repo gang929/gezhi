@@ -329,6 +329,90 @@ describe('撤销与重做', () => {
   });
 });
 
+describe('剪贴板：复制、剪切、粘贴与公式平移', () => {
+  it('复制单格公式并粘贴到别处，相对引用按偏移平移，样式一并带过去', async () => {
+    const { S } = await loadStore();
+    S.selectCell(1, 3); // D2 = C2-B2
+    S.copySelection(false);
+    expect(S.ui.clipboardActive).toBe(true);
+    expect(S.ui.toast).toContain('已复制 1×1');
+    expect(S.clip.data.r1).toBe(1);
+    expect(S.clip.data.c1).toBe(3);
+
+    // 粘贴到 D9，并先选中多格 D9:D11 → 单格复制会填满整个选区
+    S.selectCell(8, 3);
+    S.ui.focus.r = 10;
+    S.pasteInternal(8, 3);
+    expect(S.state.cells.D9.raw).toBe('=C9-B9');
+    expect(S.state.cells.D10.raw).toBe('=C10-B10');
+    expect(S.state.cells.D11.raw).toBe('=C11-B11');
+    expect(S.state.cells.D9.style).toEqual({ fmt: 'currency' });
+    expect(S.results.value.D9).toEqual({ value: 0 });
+    expect(S.displayText('D9')).toBe('¥0.00');
+  });
+
+  it('复制多格区域按原大小粘贴，内容与样式完整', async () => {
+    const { S } = await loadStore();
+    S.selectCell(0, 0);
+    S.ui.focus.r = 1;
+    S.ui.focus.c = 1; // A1:B2
+    S.copySelection(false);
+    expect(S.ui.toast).toContain('已复制 2×2');
+    expect(S.clip.data.cells[0][0]).toEqual({ raw: '项目', style: { bold: true, fill: '#e3efe8', color: '#0e5c46', align: 'center' } });
+
+    S.pasteInternal(14, 0); // A15
+    expect(S.state.cells.A15.raw).toBe('项目');
+    expect(S.state.cells.B15.raw).toBe('预算 (¥)');
+    expect(S.state.cells.A16.raw).toBe('房租');
+    expect(S.state.cells.B16).toEqual({ raw: '3200', style: { fmt: 'currency' } });
+    expect(S.results.value.B16).toEqual({ value: 3200 });
+    // 原位置不受影响
+    expect(S.state.cells.A1.raw).toBe('项目');
+  });
+
+  it('剪切：复制后清空原位置，粘贴到新位置', async () => {
+    const { S } = await loadStore();
+    S.selectCell(1, 0); // A2 = 房租
+    S.copySelection(true);
+    expect(S.ui.toast).toContain('已剪切 1×1');
+    expect(S.state.cells.A2).toBeUndefined();
+    S.pasteInternal(11, 2); // C12
+    expect(S.state.cells.C12).toEqual({ raw: '房租' });
+    // 剪切和粘贴各是一步操作：第一次撤销撤掉粘贴，第二次撤销恢复被剪走的内容
+    S.undo();
+    expect(S.state.cells.C12).toBeUndefined();
+    expect(S.state.cells.A2).toBeUndefined();
+    S.undo();
+    expect(S.state.cells.A2).toEqual({ raw: '房租' });
+    expect(S.state.cells.C12).toBeUndefined();
+  });
+
+  it('外部文本粘贴：制表符与换行拆成行列', async () => {
+    const { S } = await loadStore();
+    S.pasteExternalText(29, 0, 'a\tb\n1\t2');
+    expect(S.state.cells.A30).toEqual({ raw: 'a' });
+    expect(S.state.cells.B30).toEqual({ raw: 'b' });
+    expect(S.state.cells.A31).toEqual({ raw: '1' });
+    expect(S.state.cells.B31).toEqual({ raw: '2' });
+    expect(S.results.value.A31).toEqual({ value: 1 });
+
+    // 单个值粘贴到多格选区 → 填满选区
+    S.selectCell(19, 2); // C20
+    S.ui.focus.r = 21; // C22
+    S.pasteExternalText(19, 2, '5');
+    expect([S.state.cells.C20, S.state.cells.C21, S.state.cells.C22]).toEqual([{ raw: '5' }, { raw: '5' }, { raw: '5' }]);
+  });
+
+  it('粘贴会覆盖目标单元格的旧样式；没有剪贴板内容时什么也不做', async () => {
+    const { S } = await loadStore();
+    expect(S.pasteInternal(0, 0)).toBe(false);
+    S.pasteExternalText(0, 0, '新表头');
+    expect(S.state.cells.A1).toEqual({ raw: '新表头' });
+    S.pasteInternal(0, 0); // 仍无内部剪贴板
+    expect(S.state.cells.A1).toEqual({ raw: '新表头' });
+  });
+});
+
 describe('样式、清除与列宽、标题', () => {
   it('加粗开关：选区全部有则去掉，否则全部加上', async () => {
     const { S } = await loadStore();

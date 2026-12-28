@@ -573,5 +573,104 @@ export function setTitle(title) {
     state.title = next;
   });
 }
+
+// ---------- 剪贴板 ----------
+// 内部剪贴板：保存原始内容和起点的绝对坐标，粘贴时按偏移量平移公式。
+// 同时把显示文本写入系统剪贴板，方便粘到别的程序里。
+export function copySelection(cut = false) {
+  const { r1, r2, c1, c2 } = selBounds.value;
+  const matrix = [];
+  const text = [];
+  for (let r = r1; r <= r2; r++) {
+    const row = [];
+    const line = [];
+    for (let c = c1; c <= c2; c++) {
+      const cell = state.cells[keyOf(r, c)];
+      row.push(cell ? clone(cell) : null);
+      line.push(displayText(keyOf(r, c)));
+    }
+    matrix.push(row);
+    text.push(line);
+  }
+  clip.data = { r1, c1, r2, c2, cells: matrix };
+  ui.clipboardActive = true;
+  // 异步写系统剪贴板；不支持或被拒绝时静默忽略，内部粘贴仍然可用
+  try {
+    if (globalThis.navigator && globalThis.navigator.clipboard && typeof globalThis.navigator.clipboard.writeText === 'function') {
+      globalThis.navigator.clipboard.writeText(toTSV(text)).catch(() => {});
+    }
+  } catch {
+    /* 忽略 */
+  }
+  const w = c2 - c1 + 1;
+  const h = r2 - r1 + 1;
+  toast(cut ? `已剪切 ${w}×${h}` : `已复制 ${w}×${h}`);
+  if (cut) clearSelectionContent();
+  return true;
+}
+
+// 当前选区是否覆盖多格
+function isMultiSelection() {
+  const b = selBounds.value;
+  return b.r1 !== b.r2 || b.c1 !== b.c2;
+}
+
+// 内部粘贴：把剪贴板内容写到 (r, c) 起始的位置。
+// 单格复制且当前是多格选区时，填满整个选区（重复那一个格）；其余情况从 (r, c) 开始按原大小粘贴。
+// 公式里的相对引用按“源单元格 → 目标单元格”的行列偏移平移。
+export function pasteInternal(r, c) {
+  const data = clip.data;
+  if (!data || !inGrid(r, c)) return false;
+  const rowsN = data.cells.length;
+  const colsN = data.cells[0].length;
+  const b = selBounds.value;
+  const fill = rowsN === 1 && colsN === 1 && isMultiSelection();
+  const r1 = fill ? b.r1 : r;
+  const c1 = fill ? b.c1 : c;
+  const r2 = fill ? b.r2 : r + rowsN - 1;
+  const c2 = fill ? b.c2 : c + colsN - 1;
+  return transact(() => {
+    for (let rr = r1; rr <= Math.min(r2, ROWS - 1); rr++) {
+      for (let cc = c1; cc <= Math.min(c2, COLS - 1); cc++) {
+        const src = data.cells[(rr - r1) % rowsN][(cc - c1) % colsN];
+        const key = keyOf(rr, cc);
+        if (!src || (src.raw === '' && !src.style)) {
+          delete state.cells[key];
+          continue;
+        }
+        const raw = translateFormula(src.raw, rr - data.r1, cc - data.c1);
+        const next = { raw };
+        if (src.style) next.style = clone(src.style);
+        state.cells[key] = next;
+      }
+    }
+  });
+}
+
+// 外部文本粘贴（制表符 / 换行分隔，也支持 "带引号的分隔符"）。
+// 单个值粘贴到多格选区时填满选区，否则从 (r, c) 开始按文本的行列展开。
+export function pasteExternalText(r, c, text) {
+  if (!inGrid(r, c)) return false;
+  const rows = parseDelimited(text, '\t');
+  if (!rows.length) return false;
+  const rowsN = rows.length;
+  const colsN = rows[0].length;
+  const b = selBounds.value;
+  const fill = rowsN === 1 && colsN === 1 && isMultiSelection();
+  const r1 = fill ? b.r1 : r;
+  const c1 = fill ? b.c1 : c;
+  const r2 = fill ? b.r2 : r + rowsN - 1;
+  const c2 = fill ? b.c2 : c + colsN - 1;
+  return transact(() => {
+    for (let rr = r1; rr <= Math.min(r2, ROWS - 1); rr++) {
+      const src = rows[(rr - r1) % rowsN];
+      for (let cc = c1; cc <= Math.min(c2, COLS - 1); cc++) {
+        const raw = src[(cc - c1) % src.length];
+        putCell(state.cells, rr, cc, raw, null);
+      }
+    }
+  });
+}
+
 // 模块加载即初始化：读取本地存档，没有就写入示例工作簿
 initWorkbook();
