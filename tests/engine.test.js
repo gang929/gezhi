@@ -251,7 +251,7 @@ describe('查找与条件统计', () => {
 
 describe('错误处理', () => {
   it('未知函数与未知名称报 #NAME?', () => {
-    expect(evalFormulas(['=SUMPRODUCT(1,2)', '=FOO(A1)', '=bar'], data)).toEqual(['#NAME?', '#NAME?', '#NAME?']);
+    expect(evalFormulas(['=NOTAFUNC(1,2)', '=FOO(A1)', '=bar'], data)).toEqual(['#NAME?', '#NAME?', '#NAME?']);
   });
 
   it('语法错误报 #VALUE!', () => {
@@ -411,5 +411,119 @@ describe('shiftFormulaRefs：插入 / 删除行列时调整公式引用', () => 
     expect(shiftFormulaRefs('=SUM(#REF!,B2:B3)', delRow(1))).toBe('=SUM(#REF!,B2:B2)');
     expect(one('=#REF!*2', {})).toBe('#REF!');
     expect(one('=IFERROR(#REF!,99)', {})).toBe(99);
+  });
+});
+
+describe('SUMPRODUCT / INDEX / MATCH / TEXT', () => {
+  const table = {
+    A1: { raw: '苹果' },
+    B1: { raw: '10' },
+    C1: { raw: '2' },
+    A2: { raw: '香蕉' },
+    B2: { raw: '20' },
+    C2: { raw: '3' },
+    A3: { raw: '苹果' },
+    B3: { raw: '30' },
+    C3: { raw: '4' },
+    D1: { raw: '=1/0' },
+    F1: { raw: 'Apple' },
+    F2: { raw: 'Banana' },
+    G1: { raw: '10' },
+    G2: { raw: '20' },
+    G3: { raw: '30' },
+    G4: { raw: '40' },
+    H1: { raw: '50' },
+    H2: { raw: '40' },
+    H3: { raw: '30' },
+    H4: { raw: '20' },
+    K1: { raw: '5' },
+    L1: { raw: '15' },
+    M1: { raw: '25' },
+  };
+
+  it('SUMPRODUCT：对应位置相乘再求和，单独一个区域就是求和', () => {
+    expect(one('=SUMPRODUCT(B1:B3,C1:C3)', table)).toBe(200); // 10*2 + 20*3 + 30*4
+    expect(one('=SUMPRODUCT(B1:B3)', table)).toBe(60);
+    expect(one('=SUMPRODUCT(B1:C1,B1:C1)', table)).toBe(104); // 10² + 2²
+    // 文本、布尔、空白按 0 处理
+    expect(one('=SUMPRODUCT(A1:A2,B1:B2)', table)).toBe(0);
+    expect(one('=SUMPRODUCT(B1:B3,C1:C3,{1})', table)).toBe('#VALUE!');
+  });
+
+  it('SUMPRODUCT：维度不一致报 #VALUE!，区域里的错误值向上传播，非区域参数报错', () => {
+    expect(one('=SUMPRODUCT(B1:B3,C1:C2)', table)).toBe('#VALUE!');
+    expect(one('=SUMPRODUCT(B1:C1,B1:B2)', table)).toBe('#VALUE!');
+    expect(one('=SUMPRODUCT(D1:D1,B1:B1)', table)).toBe('#DIV/0!');
+    expect(one('=SUMPRODUCT(5,5)', table)).toBe('#VALUE!');
+    expect(one('=SUMPRODUCT()', table)).toBe('#VALUE!');
+  });
+
+  it('INDEX：二维、单列、单行取值；空白返回 0；越界报 #REF!', () => {
+    expect(one('=INDEX(B1:C3,2,2)', table)).toBe(3);
+    expect(one('=INDEX(B1:C3,3,1)', table)).toBe(30);
+    expect(one('=INDEX(B1:B3,2)', table)).toBe(20);
+    expect(one('=INDEX(B1:C1,2)', table)).toBe(2); // 单行时第二个参数是列号
+    expect(one('=INDEX(B1:C3,2)', table)).toBe(20); // 多列省略列号默认取第 1 列
+    expect(one('=INDEX(E1:E2,2)', table)).toBe(0); // 空白格 → 0
+    expect(one('=INDEX(B1:C3,4,1)', table)).toBe('#REF!');
+    expect(one('=INDEX(B1:C3,1,3)', table)).toBe('#REF!');
+    expect(one('=INDEX(B1:C3,0,1)', table)).toBe('#REF!');
+    expect(one('=INDEX(B1:C3,1.9,1)', table)).toBe(10); // 小数截断为整数
+    expect(one('=INDEX(5,1)', table)).toBe('#VALUE!');
+  });
+
+  it('MATCH：0 精确匹配（不区分大小写、支持通配符），找不到报 #N/A', () => {
+    expect(one('=MATCH("香蕉",A1:A3,0)', table)).toBe(2);
+    expect(one('=MATCH("苹果",A1:A3,0)', table)).toBe(1);
+    expect(one('=MATCH("apple",F1:F2,0)', table)).toBe(1);
+    expect(one('=MATCH("香*",A1:A3,0)', table)).toBe(2);
+    expect(one('=MATCH("香?",A1:A3,0)', table)).toBe(2);
+    expect(one('=MATCH("*果",A1:A3,0)', table)).toBe(1);
+    expect(one('=MATCH("苹?果",A1:A3,0)', table)).toBe('#N/A'); // ? 只匹配恰好一个字符
+    expect(one('=MATCH(20,B1:B3,0)', table)).toBe(2);
+    expect(one('=MATCH(15,K1:M1,0)', table)).toBe(2); // 横向区域
+    expect(one('=MATCH("西瓜",A1:A3,0)', table)).toBe('#N/A');
+    expect(one('=MATCH(99,B1:B3,0)', table)).toBe('#N/A');
+  });
+
+  it('MATCH：1 升序近似（默认）、-1 降序近似；多维区域报 #N/A', () => {
+    expect(one('=MATCH(25,G1:G4,1)', table)).toBe(2);
+    expect(one('=MATCH(25,G1:G4)', table)).toBe(2); // 省略第三参数默认 1
+    expect(one('=MATCH(30,G1:G4,1)', table)).toBe(3);
+    expect(one('=MATCH(40,G1:G4,1)', table)).toBe(4);
+    expect(one('=MATCH(5,G1:G4,1)', table)).toBe('#N/A'); // 比最小值还小
+    expect(one('=MATCH(35,H1:H4,-1)', table)).toBe(2); // 降序：最小的大于等于 35 的是 40
+    expect(one('=MATCH(50,H1:H4,-1)', table)).toBe(1);
+    expect(one('=MATCH(20,H1:H4,-1)', table)).toBe(4);
+    expect(one('=MATCH(60,H1:H4,-1)', table)).toBe('#N/A');
+    expect(one('=MATCH("苹果",A1:B2,0)', table)).toBe('#N/A'); // 查找区域必须是一行或一列
+    expect(one('=MATCH(10,B1:B3,5)', table)).toBe('#N/A'); // 不支持的匹配方式
+  });
+
+  it('TEXT：小数位、千分位、百分比、前后缀与补零', () => {
+    expect(one('=TEXT(1234.5,"0.00")', table)).toBe('1234.50');
+    expect(one('=TEXT(1234.5,"#,##0")', table)).toBe('1,235');
+    expect(one('=TEXT(1234.5,"#,##0.00")', table)).toBe('1,234.50');
+    expect(one('=TEXT(1234567.891,"#,##0.00")', table)).toBe('1,234,567.89');
+    expect(one('=TEXT(0.988,"0.0%")', table)).toBe('98.8%');
+    expect(one('=TEXT(0.988,"0%")', table)).toBe('99%');
+    expect(one('=TEXT(-1234.5,"¥#,##0.00")', table)).toBe('-¥1,234.50');
+    expect(one('=TEXT(12,"000")', table)).toBe('012');
+    expect(one('=TEXT(5,"0.##")', table)).toBe('5');
+    expect(one('=TEXT(1.5,"0.##")', table)).toBe('1.5');
+    expect(one('=TEXT(1.234,"0.##")', table)).toBe('1.23');
+    expect(one('=TEXT(-0.001,"0.00")', table)).toBe('0.00');
+    expect(one('=TEXT(12,"0"&"元")', table)).toBe('12元');
+  });
+
+  it('TEXT：文本原样返回、数字文本按数字格式化、布尔与错误值与未知格式', () => {
+    expect(one('=TEXT("你好","0.00")', table)).toBe('你好');
+    expect(one('=TEXT("123","0.00")', table)).toBe('123.00');
+    expect(one('=TEXT(TRUE,"0.00")', table)).toBe('TRUE');
+    expect(one('=TEXT(E1,"0.00")', table)).toBe('0.00'); // 空白按 0
+    expect(one('=TEXT(5,"@")', table)).toBe('5');
+    expect(one('=TEXT(1234.5,"General")', table)).toBe('1234.5');
+    expect(one('=TEXT(1/0,"0.00")', table)).toBe('#DIV/0!');
+    expect(one('=TEXT(1.5,"#,##0.00")&" 元"', table)).toBe('1.50 元');
   });
 });

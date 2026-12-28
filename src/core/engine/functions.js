@@ -83,6 +83,42 @@ export function makeMatcher(crit) {
   };
 }
 
+// TEXT 函数用：把数字按简单的 Excel 数字格式转成文本。
+// 支持数字占位 0 / #、千分位逗号、小数位、百分号、前后缀字面量（如 ¥、"元"）；
+// 不认识的格式返回 null，由调用方回退到普通数字文本。
+export function formatTextPattern(num, pattern) {
+  let pat = String(pattern ?? '').trim();
+  let pct = 0;
+  while (pat.endsWith('%')) {
+    pct++;
+    pat = pat.slice(0, -1).trimEnd();
+  }
+  const m = /[#0][#0,]*(?:\.[#0]+)?/.exec(pat);
+  if (!m) return null;
+  const numPat = m[0];
+  const prefix = pat.slice(0, m.index).replace(/"/g, '');
+  const suffix = pat.slice(m.index + numPat.length).replace(/"/g, '') + '%'.repeat(pct);
+  const value = num * Math.pow(100, pct);
+  const [intPat, fracPat = ''] = numPat.split('.');
+  const group = intPat.includes(',');
+  const minInt = (intPat.match(/0/g) || []).length;
+  const fracZeros = (fracPat.match(/0/g) || []).length;
+  const fracMax = fracPat.length;
+  const text = Math.abs(value).toFixed(fracMax);
+  const neg = value < 0 && Number(text) !== 0;
+  let [intPart, fracPart = ''] = text.split('.');
+  if (fracPart.length > fracZeros) {
+    // 去掉 # 对应的尾随 0，至少保留 0 占位的小数位
+    let end = fracPart.length;
+    while (end > fracZeros && fracPart[end - 1] === '0') end--;
+    fracPart = fracPart.slice(0, end);
+  }
+  if (minInt > 0) intPart = intPart.padStart(minInt, '0');
+  if (group) intPart = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const body = fracPart ? `${intPart}.${fracPart}` : intPart;
+  return (neg ? '-' : '') + prefix + body + suffix;
+}
+
 export const FUNCTIONS = {
   SUM: (args) => collectNumbers(args).reduce((a, b) => a + b, 0),
   AVERAGE: (args) => {
@@ -212,6 +248,109 @@ export const FUNCTIONS = {
       }
     }
     return total;
+  },
+  SUMPRODUCT: (args) => {
+    if (!args.length) throw new FormulaError(ERR.VALUE);
+    const ranges = args.map((a) => {
+      if (!isRange(a)) throw new FormulaError(ERR.VALUE);
+      return a;
+    });
+    const h = ranges[0].rows.length;
+    const w = ranges[0].rows[0].length;
+    for (const r of ranges) {
+      if (r.rows.length !== h || r.rows[0].length !== w) throw new FormulaError(ERR.VALUE);
+    }
+    let total = 0;
+    for (let i = 0; i < h; i++) {
+      for (let j = 0; j < w; j++) {
+        let prod = 1;
+        for (const r of ranges) {
+          const v = r.rows[i][j];
+          if (isErrVal(v)) throw new FormulaError(v.error);
+          prod *= typeof v === 'number' ? v : 0; // 文本、布尔、空白按 0 参与乘积
+        }
+        total += prod;
+      }
+    }
+    return total;
+  },
+  INDEX: (args) => {
+    const range = args[0];
+    if (!isRange(range)) throw new FormulaError(ERR.VALUE);
+    if (args.length < 2) throw new FormulaError(ERR.VALUE);
+    const h = range.rows.length;
+    const w = range.rows[0].length;
+    const first = Math.trunc(toNum(scalarOf(args[1])));
+    let rowIdx;
+    let colIdx;
+    if (args.length > 2) {
+      rowIdx = first;
+      colIdx = Math.trunc(toNum(scalarOf(args[2])));
+    } else if (h === 1) {
+      // 只有一行时，第二个参数当作列号
+      rowIdx = 1;
+      colIdx = first;
+    } else {
+      // 只有一列（或多行多列省略列号）时，第二个参数当作行号，列号默认 1
+      rowIdx = first;
+      colIdx = 1;
+    }
+    if (rowIdx < 1 || rowIdx > h || colIdx < 1 || colIdx > w) throw new FormulaError(ERR.REF);
+    const v = range.rows[rowIdx - 1][colIdx - 1];
+    if (isErrVal(v)) throw new FormulaError(v.error);
+    return v === null || v === undefined ? 0 : v; // 空白格按 0 返回
+  },
+  MATCH: (args) => {
+    const lookup = scalarOf(args[0]);
+    check(lookup);
+    const range = args[1];
+    if (!isRange(range)) throw new FormulaError(ERR.VALUE);
+    if (range.rows.length > 1 && range.rows[0].length > 1) throw new FormulaError(ERR.NA);
+    const values = range.rows.flat();
+    const mode = args.length > 2 ? Math.trunc(toNum(scalarOf(args[2]))) : 1;
+    const equal = (a) => {
+      if (isErrVal(a)) return false;
+      if (typeof lookup === 'string' && typeof a === 'string') {
+        if (/[*?]/.test(lookup)) return wildcardToRe(lookup).test(a);
+        return a.toLowerCase() === lookup.toLowerCase();
+      }
+      return a === lookup;
+    };
+    if (mode === 0) {
+      for (let i = 0; i < values.length; i++) if (equal(values[i])) return i + 1;
+      throw new FormulaError(ERR.NA);
+    }
+    if (mode !== 1 && mode !== -1) throw new FormulaError(ERR.NA);
+    // 1：升序近似匹配最后一个 ≤ 查找值的项；-1：降序近似匹配最后一个 ≥ 查找值的项
+    let best = -1;
+    for (let i = 0; i < values.length; i++) {
+      const v = values[i];
+      if (isErrVal(v) || v === null || v === undefined) continue;
+      if (typeRank(v) !== typeRank(lookup)) continue;
+      const cmp = compare(v, lookup);
+      if (mode === 1 ? cmp <= 0 : cmp >= 0) best = i;
+      else break;
+    }
+    if (best < 0) throw new FormulaError(ERR.NA);
+    return best + 1;
+  },
+  TEXT: (args) => {
+    const v = scalarOf(args[0]);
+    check(v);
+    const fmt = toText(scalarOf(args[1]));
+    if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+    let num;
+    if (typeof v === 'number') num = v;
+    else if (typeof v === 'string') {
+      const t = v.trim();
+      if (t === '' || !Number.isFinite(Number(t))) return v; // 非数字文本原样返回
+      num = Number(t);
+    } else {
+      num = 0; // 空白按 0 处理
+    }
+    if (fmt.trim() === '@') return typeof v === 'string' ? v : String(num);
+    const out = formatTextPattern(num, fmt);
+    return out === null ? String(num) : out;
   },
   TODAY: () => {
     const d = new Date();
