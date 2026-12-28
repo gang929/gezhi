@@ -886,3 +886,181 @@ describe('插入与删除行列', () => {
     expect(S.insertCols(S.COLS, 1)).toBe(false);
   });
 });
+
+describe('填充柄：fillBoundsTo 与 autoFillTo', () => {
+  it('fillBoundsTo：只在超出选区更多的那个方向上扩展，选区内/越界/超上限返回 null', async () => {
+    const { S } = await loadStore();
+    S.selectCell(0, 0);
+    expect(S.fillBoundsTo(0, 0)).toBeNull(); // 目标在选区内
+    expect(S.fillBoundsTo(3, 0)).toMatchObject({ r1: 0, r2: 3, c1: 0, c2: 0, vertical: true, down: true });
+    expect(S.fillBoundsTo(1, 4)).toMatchObject({ r1: 0, r2: 0, c1: 0, c2: 4, vertical: false, right: true });
+    // 两个方向都超出时取超出更多的方向：行多按列方向？不——行超出 3、列超出 2 → 纵向
+    expect(S.fillBoundsTo(3, 2)).toMatchObject({ r1: 0, r2: 3, c1: 0, c2: 0, vertical: true });
+    expect(S.fillBoundsTo(1, 4)).toMatchObject({ vertical: false });
+    expect(S.fillBoundsTo(-1, 0)).toBeNull();
+    expect(S.fillBoundsTo(S.ROWS + 5, 0)).toBeNull();
+    expect(S.fillBoundsTo(1.5, 0)).toBeNull();
+
+    // 整列选区（2000 行）向右拖：6 列共 12000 格允许，12 列共 24000 格超过上限
+    S.selectCell(0, 0);
+    S.ui.focus.r = S.ROWS - 1;
+    expect(S.fillBoundsTo(0, 5)).not.toBeNull();
+    expect(S.fillBoundsTo(0, 11)).toBeNull();
+    expect(S.autoFillTo(0, 11)).toBe(false);
+  });
+
+  it('向下复制：按源区域平铺，样式复制，公式随偏移平移，选区扩为并集', async () => {
+    const { S } = await loadStore();
+    S.addSheet('填充');
+    S.setRaw(0, 0, '甲');
+    S.setStyle(0, 0, { bold: true });
+    S.setRaw(1, 0, '乙');
+    S.setRaw(0, 2, '=A1&"-"'); // C1
+    S.setRaw(1, 2, '=A2&"-"'); // C2
+    S.setRaw(0, 3, '=C1'); // D1
+    S.setRaw(1, 3, '=D1+1'); // D2
+
+    S.selectCell(0, 0);
+    S.moveSelection(1, 0, true); // A1:A2
+    expect(S.autoFillTo(4, 0)).toBe(true); // 填到 A5
+    expect(S.state.cells.A3).toEqual({ raw: '甲', style: { bold: true } });
+    expect(S.state.cells.A4).toEqual({ raw: '乙' });
+    expect(S.state.cells.A5).toEqual({ raw: '甲', style: { bold: true } });
+    expect(S.ui.anchor).toEqual({ r: 0, c: 0 });
+    expect(S.ui.focus).toEqual({ r: 4, c: 0 });
+
+    S.selectCell(0, 2);
+    S.moveSelection(1, 0, true); // C1:C2
+    expect(S.autoFillTo(4, 2)).toBe(true);
+    expect(S.state.cells.C3).toEqual({ raw: '=A3&"-"' });
+    expect(S.state.cells.C4).toEqual({ raw: '=A4&"-"' });
+    expect(S.state.cells.C5).toEqual({ raw: '=A5&"-"' });
+    expect(S.results.value.C3).toEqual({ value: '甲-' });
+    expect(S.results.value.C4).toEqual({ value: '乙-' });
+
+    // 相对引用按「源格 → 目标格」平移；D2 自己公式里的 D1 也一起平移
+    S.selectCell(0, 3);
+    S.moveSelection(1, 0, true); // D1:D2
+    expect(S.autoFillTo(3, 3)).toBe(true);
+    expect(S.state.cells.D3).toEqual({ raw: '=C3' });
+    expect(S.state.cells.D4).toEqual({ raw: '=D3+1' });
+  });
+
+  it('纵向等差序列：按最后两个纯数字的差外推，向上填充递减延续，小数不带浮点噪声', async () => {
+    const { S } = await loadStore();
+    S.addSheet('填充');
+    S.setRaw(0, 0, '1');
+    S.setRaw(1, 0, '3'); // 步长 2
+    S.selectCell(0, 0);
+    S.moveSelection(1, 0, true);
+    expect(S.autoFillTo(3, 0)).toBe(true);
+    expect(S.state.cells.A3.raw).toBe('5');
+    expect(S.state.cells.A4.raw).toBe('7');
+
+    // 向上填充：E3=10、E4=12 往上填到 E1 → E2=8、E1=6
+    S.setRaw(2, 4, '10');
+    S.setRaw(3, 4, '12');
+    S.selectCell(2, 4);
+    S.moveSelection(1, 0, true);
+    expect(S.autoFillTo(0, 4)).toBe(true);
+    expect(S.state.cells.E1.raw).toBe('6');
+    expect(S.state.cells.E2.raw).toBe('8');
+    expect(S.ui.anchor).toEqual({ r: 0, c: 4 });
+    expect(S.ui.focus).toEqual({ r: 3, c: 4 });
+
+    // 小数：0.1、0.2 → 0.3（不是 0.30000000000000004）
+    S.setRaw(0, 5, '0.1');
+    S.setRaw(1, 5, '0.2');
+    S.selectCell(0, 5);
+    S.moveSelection(1, 0, true);
+    expect(S.autoFillTo(2, 5)).toBe(true);
+    expect(S.state.cells.F3.raw).toBe('0.3');
+
+    // 多列各自成序列，样式取靠近填充方向的那一格
+    S.setRaw(0, 6, '1');
+    S.setRaw(1, 6, '2');
+    S.setRaw(0, 7, '10');
+    S.setRaw(1, 7, '20');
+    S.setStyle(1, 7, { fmt: 'currency' });
+    S.selectCell(0, 6);
+    S.moveSelection(1, 0, true);
+    S.moveSelection(0, 1, true); // G1:H2
+    expect(S.autoFillTo(3, 6)).toBe(true); // 目标落在选区的列范围内、行在下方 → 纵向填到第 4 行
+    expect(S.state.cells.G3.raw).toBe('3');
+    expect(S.state.cells.G4.raw).toBe('4');
+    expect(S.state.cells.H3).toEqual({ raw: '30', style: { fmt: 'currency' } });
+    expect(S.state.cells.H4).toEqual({ raw: '40', style: { fmt: 'currency' } });
+  });
+
+  it('横向等差序列与单数字复制；混合文本按复制平铺', async () => {
+    const { S } = await loadStore();
+    S.addSheet('填充');
+    S.setRaw(0, 0, '1');
+    S.setRaw(0, 1, '2');
+    S.selectCell(0, 0);
+    S.moveSelection(0, 1, true); // A1:B1
+    expect(S.autoFillTo(0, 4)).toBe(true); // 向右到 E1：3、4、5
+    expect(S.state.cells.C1.raw).toBe('3');
+    expect(S.state.cells.D1.raw).toBe('4');
+    expect(S.state.cells.E1.raw).toBe('5');
+
+    // 单数字（1×1）向下/向右拖动是复制，不递增，并复制样式
+    S.setRaw(2, 0, '5');
+    S.setStyle(2, 0, { fmt: 'currency' });
+    S.selectCell(2, 0);
+    expect(S.autoFillTo(4, 0)).toBe(true);
+    expect(S.state.cells.A4).toEqual({ raw: '5', style: { fmt: 'currency' } });
+    expect(S.state.cells.A5).toEqual({ raw: '5', style: { fmt: 'currency' } });
+
+    // 文本 + 数字混排 → 整列按复制平铺
+    S.setRaw(0, 7, '标签');
+    S.setRaw(1, 7, '10');
+    S.selectCell(0, 7);
+    S.moveSelection(1, 0, true);
+    expect(S.autoFillTo(3, 7)).toBe(true);
+    expect(S.state.cells.H3.raw).toBe('标签');
+    expect(S.state.cells.H4.raw).toBe('10');
+  });
+
+  it('填充覆盖目标格、源空格清空目标、一次撤销还原；草稿先提交', async () => {
+    const { S } = await loadStore();
+    S.addSheet('填充');
+    S.setRaw(0, 0, 'x');
+    S.setRaw(2, 0, '旧数据');
+    S.selectCell(0, 0);
+    expect(S.autoFillTo(3, 0)).toBe(true);
+    expect(S.state.cells.A3).toEqual({ raw: 'x' });
+    expect(S.state.cells.A4).toEqual({ raw: 'x' });
+
+    // B1 有值、B2 为空：向下平铺时 B3 复制 B1，B4 对应源里的空格 → 清空已有内容
+    S.setRaw(0, 1, 'y');
+    S.setRaw(3, 1, '旧');
+    S.selectCell(0, 1);
+    S.moveSelection(1, 0, true);
+    expect(S.autoFillTo(3, 1)).toBe(true);
+    expect(S.state.cells.B3).toEqual({ raw: 'y' });
+    expect(S.state.cells.B4).toBeUndefined();
+
+    S.undo(); // 撤销整次填充
+    expect(S.state.cells.B3).toBeUndefined();
+    expect(S.state.cells.B4).toEqual({ raw: '旧' });
+    S.redo();
+    expect(S.state.cells.B4).toBeUndefined();
+
+    // 填到选区内/非法目标：不产生修改
+    S.selectCell(0, 0);
+    const histLen = S.history.canUndo;
+    expect(S.autoFillTo(0, 0)).toBe(false);
+    expect(S.autoFillTo(S.ROWS + 2, 0)).toBe(false);
+    expect(S.history.canUndo).toBe(histLen);
+
+    // 正在编辑的草稿先提交到原格，再参与填充
+    S.selectCell(2, 2); // C3
+    S.startEditing(2, 2, '草稿', false);
+    expect(S.autoFillTo(4, 2)).toBe(true);
+    expect(S.ui.editing).toBeNull();
+    expect(S.state.cells.C3).toEqual({ raw: '草稿' });
+    expect(S.state.cells.C4).toEqual({ raw: '草稿' });
+    expect(S.state.cells.C5).toEqual({ raw: '草稿' });
+  });
+});

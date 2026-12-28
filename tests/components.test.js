@@ -167,6 +167,51 @@ describe('组件：网格', () => {
     expect(S.state.cells.B2.raw).toBe('9999');
     expect(S.ui.anchor).toEqual({ r: 2, c: 0 });
   });
+
+  it('填充柄：拖动手柄出现预览框，松手完成填充并把选区扩为并集；编辑时隐藏手柄', async () => {
+    const { wrapper } = mountComp(Grid);
+    await nextTick();
+    S.addSheet('填充');
+    S.setRaw(0, 0, '1');
+    S.setRaw(1, 0, '2');
+    S.selectCell(0, 0);
+    S.moveSelection(1, 0, true);
+    await nextTick();
+    const handle = wrapper.find('.fill-handle');
+    expect(handle.exists()).toBe(true);
+    // 选区 A1:A2 右下角：默认列宽 96、行高 28 → 手柄定位在 (96, 56)
+    expect(handle.element.style.left).toBe('96px');
+    expect(handle.element.style.top).toBe('56px');
+
+    // happy-dom 的 getBoundingClientRect 全是 0，给滚动容器一个固定位置来换算指针坐标
+    const scroller = wrapper.find('.grid-scroll').element;
+    scroller.getBoundingClientRect = () => ({ left: 100, top: 50, right: 900, bottom: 550, width: 800, height: 500, x: 100, y: 50 });
+    firePointer(handle.element, 'pointerdown', { clientX: 196, clientY: 106 });
+    await nextTick();
+    expect(wrapper.find('.fill-handle').exists()).toBe(false); // 拖动中隐藏手柄
+    // 拖到第 4 行（索引 3，A4）：x=30、y=90 → clientX=130、clientY=140，避开自动滚动边缘
+    firePointer(window, 'pointermove', { clientX: 130, clientY: 140 });
+    await nextTick();
+    const preview = wrapper.find('.fill-preview');
+    expect(preview.exists()).toBe(true);
+    expect(preview.element.style.width).toBe('96px');
+    expect(preview.element.style.height).toBe('112px'); // 4 行 × 28
+
+    firePointer(window, 'pointerup', { clientX: 130, clientY: 140 });
+    await nextTick();
+    expect(S.state.cells.A3.raw).toBe('3'); // 1、2 → 等差序列 3、4
+    expect(S.state.cells.A4.raw).toBe('4');
+    expect(S.ui.anchor).toEqual({ r: 0, c: 0 });
+    expect(S.ui.focus).toEqual({ r: 3, c: 0 });
+    expect(wrapper.find('.fill-preview').exists()).toBe(false);
+    expect(wrapper.find('.fill-handle').exists()).toBe(true);
+    expect(wrapper.find('.fill-handle').element.style.top).toBe('112px'); // 填充后移到新选区右下角
+
+    // 正在行内编辑时不显示手柄
+    S.startEditing(0, 0, 'x', true);
+    await nextTick();
+    expect(wrapper.find('.fill-handle').exists()).toBe(false);
+  });
 });
 
 describe('组件：工具栏', () => {

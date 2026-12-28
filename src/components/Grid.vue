@@ -1,5 +1,5 @@
 <script setup>
-// 表格网格：虚拟渲染（只画看得见的行列）、固定行列标题、选区、键盘操作、行内编辑、复制粘贴、拖拽调列宽
+// 表格网格：虚拟渲染（只画看得见的行列）、固定行列标题、选区、键盘操作、行内编辑、复制粘贴、拖拽调列宽、填充柄
 import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import {
   state,
@@ -13,6 +13,7 @@ import {
   DEFAULT_COL_W,
   MIN_COL_W,
   MAX_COL_W,
+  MAX_FILL_CELLS,
   colWidthAt,
   setColumnWidth,
   previewColumnWidth,
@@ -28,6 +29,8 @@ import {
   pasteExternalText,
   clearSelectionContent,
   toggleStyleOnSelection,
+  autoFillTo,
+  fillBoundsTo,
   undo,
   redo,
   flushSave,
@@ -175,6 +178,26 @@ const antsStyle = computed(() => {
   return boxOf(d.r1, d.c1, d.r2, d.c2);
 });
 
+// ---------- 填充柄 ----------
+// 选区右下角的小方块：拖到哪就把选区里的内容/序列填到哪，拖动中显示虚线预览框。
+// 正编辑单元格、正在调列宽、选区过大或正在拖动时不显示手柄。
+const fill = reactive({ on: false, r: 0, c: 0 });
+const showFillHandle = computed(() => {
+  if (ui.editing || resize.on || fill.on) return false;
+  const b = selBounds.value;
+  return (b.r2 - b.r1 + 1) * (b.c2 - b.c1 + 1) < MAX_FILL_CELLS;
+});
+const fillHandleStyle = computed(() => {
+  const b = selBounds.value;
+  return { left: offsets.value[b.c2 + 1] + 'px', top: (b.r2 + 1) * ROW_H + 'px' };
+});
+// 拖动中可落点的范围（目标在选区内/超上限时为 null，不画预览框）
+const fillPreviewStyle = computed(() => {
+  if (!fill.on) return null;
+  const t = fillBoundsTo(fill.r, fill.c);
+  return t ? boxOf(t.r1, t.c1, t.r2, t.c2) : null;
+});
+
 // 估算编辑框宽度：中文按 2 个字符宽算，至少和单元格一样宽
 function textWidthOf(text) {
   let w = 0;
@@ -258,6 +281,7 @@ onUnmounted(() => {
   stopCellTracking();
   stopTouchTracking();
   stopResizeTracking();
+  stopFillTracking();
   document.body.classList.remove('is-resizing');
 });
 
@@ -460,6 +484,70 @@ function onTouchTap(t) {
     selectCell(t.r, t.c);
     focus();
   }
+}
+
+// ---------- 填充柄拖拽 ----------
+let fillTracking = false;
+
+function cellFromPointer(e) {
+  const el = scrollEl.value;
+  if (!el) return null;
+  const rect = el.getBoundingClientRect();
+  const x = clamp(e.clientX, rect.left, rect.right - 1) - rect.left + el.scrollLeft;
+  const y = clamp(e.clientY, rect.top, rect.bottom - 1) - rect.top + el.scrollTop;
+  const offs = offsets.value;
+  let c = 0;
+  while (c < COLS - 1 && offs[c + 1] <= x) c++;
+  const r = clamp(Math.floor(y / ROW_H), 0, ROWS - 1);
+  return { r, c };
+}
+
+function startFill(e) {
+  if (e.button !== undefined && e.button !== 0) return;
+  if (ui.editing) commitEditing(0);
+  // 起点先放在选区右下角：没拖出去就松手不会填充
+  const b = selBounds.value;
+  fill.on = true;
+  fill.r = b.r2;
+  fill.c = b.c2;
+  focus();
+  if (!fillTracking) {
+    fillTracking = true;
+    window.addEventListener('pointermove', onFillMove);
+    window.addEventListener('pointerup', onFillUp);
+    window.addEventListener('pointercancel', onFillUp);
+  }
+}
+
+function stopFillTracking() {
+  if (!fillTracking) return;
+  fillTracking = false;
+  window.removeEventListener('pointermove', onFillMove);
+  window.removeEventListener('pointerup', onFillUp);
+  window.removeEventListener('pointercancel', onFillUp);
+}
+
+function onFillMove(e) {
+  if (!fill.on) return;
+  const el = scrollEl.value;
+  if (!el) return;
+  const pos = cellFromPointer(e);
+  if (!pos) return;
+  if (fill.r !== pos.r || fill.c !== pos.c) {
+    fill.r = pos.r;
+    fill.c = pos.c;
+  }
+  autoScrollWhileDragging(e, el.getBoundingClientRect());
+}
+
+function onFillUp(e) {
+  stopFillTracking();
+  if (!fill.on) return;
+  fill.on = false;
+  if (e && e.type === 'pointercancel') return;
+  suppressClick = Date.now();
+  autoFillTo(fill.r, fill.c);
+  focus();
 }
 
 function onClick(e) {
@@ -804,6 +892,17 @@ function onPaste(e) {
         <div v-if="selStyle" class="sel-box" :style="selStyle" aria-hidden="true"></div>
         <div class="active-box" :style="activeStyle" aria-hidden="true"></div>
         <div v-if="antsStyle" class="ants-box" :style="antsStyle" aria-hidden="true"></div>
+        <div v-if="fillPreviewStyle" class="fill-preview" :style="fillPreviewStyle" aria-hidden="true"></div>
+        <button
+          v-if="showFillHandle"
+          type="button"
+          class="fill-handle"
+          tabindex="-1"
+          :style="fillHandleStyle"
+          title="拖动填充柄向上 / 下 / 左 / 右填充"
+          aria-label="拖动填充"
+          @pointerdown.stop.prevent="startFill($event)"
+        ></button>
 
         <input
           v-if="ui.editing && editorStyle"

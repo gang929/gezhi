@@ -1011,5 +1011,119 @@ export function pasteExternalText(r, c, text) {
   });
 }
 
+// ---------- 填充柄 ----------
+// 填充范围上限：超过这个格数不允许一次填充，也不显示填充柄（避免整表选区卡顿）
+export const MAX_FILL_CELLS = 20000;
+
+// 纯数字文本（不含公式、百分比、千分位等）才参与等差序列，其余一律按复制平铺
+function pureNumberOf(cell) {
+  if (!cell || typeof cell.raw !== 'string') return null;
+  const text = cell.raw.trim();
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(text)) return null;
+  const n = Number(text);
+  return Number.isFinite(n) ? n : null;
+}
+
+// 等差数列生成的新值写回文本时消掉浮点噪声（0.1、0.2 → 0.3 而不是 0.30000000000000004）
+const formatSeriesNumber = (n) => String(Number(n.toPrecision(12)));
+
+const mod = (a, n) => ((a % n) + n) % n;
+
+// 拖填充柄到 (r, c) 时的目标范围：只在行或列一个方向上扩展（以超出选区更多的方向为准），
+// 返回 { r1, r2, c1, c2, vertical, down/right }；目标落在选区内、越界或超过上限时返回 null。
+export function fillBoundsTo(r, c) {
+  const b = selBounds.value;
+  if (!Number.isInteger(r) || !Number.isInteger(c) || !inGrid(r, c)) return null;
+  const rowOver = Math.max(b.r1 - r, r - b.r2);
+  const colOver = Math.max(b.c1 - c, c - b.c2);
+  if (rowOver <= 0 && colOver <= 0) return null;
+  const vertical = rowOver >= colOver;
+  const out = vertical
+    ? { r1: Math.min(b.r1, r), r2: Math.max(b.r2, r), c1: b.c1, c2: b.c2, vertical: true, down: r > b.r2 }
+    : { r1: b.r1, r2: b.r2, c1: Math.min(b.c1, c), c2: Math.max(b.c2, c), vertical: false, right: c > b.c2 };
+  if ((out.r2 - out.r1 + 1) * (out.c2 - out.c1 + 1) > MAX_FILL_CELLS) return null;
+  return out;
+}
+
+// 拖填充柄从当前选区填充到 (r, c)。整次只记一条撤销历史，完成后选区扩为填充后的整个范围：
+// - 复制：按源区域平铺，公式随「源格 → 目标格」的偏移平移，样式一起复制；
+// - 等差序列：纵向（或横向）且源列（或源行）里至少有 2 个纯数字时，按最后两个数的差继续外推；
+// - 只有一个数字时按复制处理；源格是空格时会把目标格清空。
+export function autoFillTo(r, c) {
+  const f = fillBoundsTo(r, c);
+  if (!f) return false;
+  if (ui.editing) commitEditing(0);
+  const b = selBounds.value;
+  const src = [];
+  for (let rr = b.r1; rr <= b.r2; rr++) {
+    const row = [];
+    for (let cc = b.c1; cc <= b.c2; cc++) {
+      const cell = state.cells[keyOf(rr, cc)];
+      row.push(cell ? clone(cell) : null);
+    }
+    src.push(row);
+  }
+  const h = src.length;
+  const w = src[0].length;
+
+  const ok = transact(() => {
+    if (f.vertical) {
+      for (let cc = f.c1; cc <= f.c2; cc++) {
+        const colIdx = cc - b.c1;
+        const vals = src.map((row) => pureNumberOf(row[colIdx]));
+        const series = h >= 2 && vals.every((v) => v !== null);
+        const step = series ? vals[h - 1] - vals[h - 2] : 0;
+        for (let rr = f.r1; rr <= f.r2; rr++) {
+          if (rr >= b.r1 && rr <= b.r2) continue;
+          if (series) {
+            const k = f.down ? rr - b.r2 : rr - b.r1;
+            const base = f.down ? vals[h - 1] : vals[0];
+            const baseCell = src[f.down ? h - 1 : 0][colIdx];
+            putCell(state.cells, rr, cc, formatSeriesNumber(base + step * k), baseCell && baseCell.style);
+          } else {
+            const si = mod(rr - b.r1, h);
+            const scell = src[si][colIdx];
+            if (!scell || (scell.raw === '' && !scell.style)) {
+              delete state.cells[keyOf(rr, cc)];
+              continue;
+            }
+            putCell(state.cells, rr, cc, translateFormula(scell.raw, rr - (b.r1 + si), 0), scell.style);
+          }
+        }
+      }
+    } else {
+      for (let rr = f.r1; rr <= f.r2; rr++) {
+        const rowIdx = rr - b.r1;
+        const vals = src[rowIdx].map((cell) => pureNumberOf(cell));
+        const series = w >= 2 && vals.every((v) => v !== null);
+        const step = series ? vals[w - 1] - vals[w - 2] : 0;
+        for (let cc = f.c1; cc <= f.c2; cc++) {
+          if (cc >= b.c1 && cc <= b.c2) continue;
+          if (series) {
+            const k = f.right ? cc - b.c2 : cc - b.c1;
+            const base = f.right ? vals[w - 1] : vals[0];
+            const baseCell = src[rowIdx][f.right ? w - 1 : 0];
+            putCell(state.cells, rr, cc, formatSeriesNumber(base + step * k), baseCell && baseCell.style);
+          } else {
+            const sj = mod(cc - b.c1, w);
+            const scell = src[rowIdx][sj];
+            if (!scell || (scell.raw === '' && !scell.style)) {
+              delete state.cells[keyOf(rr, cc)];
+              continue;
+            }
+            putCell(state.cells, rr, cc, translateFormula(scell.raw, 0, cc - (b.c1 + sj)), scell.style);
+          }
+        }
+      }
+    }
+  });
+  if (!ok) return false;
+  ui.anchor.r = f.r1;
+  ui.anchor.c = f.c1;
+  ui.focus.r = f.r2;
+  ui.focus.c = f.c2;
+  return true;
+}
+
 // 模块加载即初始化：读取本地存档，没有就写入示例工作簿
 initWorkbook();

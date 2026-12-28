@@ -737,6 +737,49 @@ body.is-resizing * {
   }
 }
 
+/* 填充柄：选区右下角的 18×18 可点区域，中间画 8×8 小方块；拖动中显示虚线预览框 */
+.fill-handle {
+  position: absolute;
+  z-index: 5;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: crosshair;
+  transform: translate(-50%, -50%);
+  touch-action: none;
+}
+
+.fill-handle::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--paper);
+  border-radius: 1.5px;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  transform: translate(-50%, -50%);
+  transition: transform 0.1s ease;
+}
+
+.fill-handle:hover::after,
+.fill-handle:active::after {
+  transform: translate(-50%, -50%) scale(1.25);
+}
+
+.fill-preview {
+  position: absolute;
+  z-index: 5;
+  box-sizing: border-box;
+  border: 2px dashed var(--accent);
+  background: rgba(14, 92, 70, 0.06);
+  pointer-events: none;
+}
+
 /* 行内编辑框 */
 .cell-editor {
   position: absolute;
@@ -1077,6 +1120,19 @@ body.is-resizing * {
 
   .grid-corner:hover .grid-corner-mark {
     filter: none;
+  }
+}
+
+/* 触屏：放大填充柄的可点区域，避免手指挡住手柄 */
+@media (pointer: coarse) {
+  .fill-handle {
+    width: 30px;
+    height: 30px;
+  }
+
+  .fill-handle::after {
+    width: 11px;
+    height: 11px;
   }
 }
 
