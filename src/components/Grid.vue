@@ -15,6 +15,7 @@ import {
   MAX_COL_W,
   colWidthAt,
   setColumnWidth,
+  previewColumnWidth,
   selectCell,
   moveSelection,
   selectAll,
@@ -508,7 +509,7 @@ function onResizeMove(e) {
   if (w !== resize.current) {
     resize.current = w;
     resize.moved = true;
-    setColumnWidth(resize.c, w);
+    previewColumnWidth(resize.c, w);
   }
 }
 
@@ -519,9 +520,10 @@ function onResizeUp() {
   document.body.classList.remove('is-resizing');
   suppressClick = Date.now();
   if (!resize.moved) return;
-  // 拖动过程中每一步宽度都进了历史；收尾时先还原再一次性设成最终宽度，把整次拖动合并成一条撤销记录
+  // 拖动中只做预览（不进历史、不触发保存）；这里先还原起点宽度，再提交最终宽度，
+  // 整次拖动只记一条撤销记录（拖回原宽时不会有任何记录）。
   const finalW = resize.current;
-  setColumnWidth(resize.c, resize.startW);
+  previewColumnWidth(resize.c, resize.startW);
   setColumnWidth(resize.c, finalW);
 }
 
@@ -670,6 +672,7 @@ function onKeydown(e) {
     case 'Escape':
       if (clip.data) {
         clip.data = null;
+        clip.sysText = null;
         ui.clipboardActive = false;
       }
       return;
@@ -717,11 +720,14 @@ function onCut(e) {
 function onPaste(e) {
   if (ui.editing) return;
   e.preventDefault();
-  if (clip.data) {
+  const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+  const norm = (s) => String(s).replace(/\r\n?/g, '\n'); // 有的系统会把换行存成 CRLF
+  // 系统剪贴板和上次在表内复制的内容一致（或读不到/不可写）时走内部粘贴，公式照常平移；
+  // 如果系统剪贴板已经换成别的程序复制的内容，就按外部文本粘贴。
+  if (clip.data && (text === '' || clip.sysText === null || norm(text) === norm(clip.sysText))) {
     pasteInternal(ui.anchor.r, ui.anchor.c);
     return;
   }
-  const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
   if (text) pasteExternalText(ui.anchor.r, ui.anchor.c, text);
 }
 </script>
@@ -745,7 +751,7 @@ function onPaste(e) {
           @click="onColHeadClick(h.c, $event)"
         >
           {{ h.name }}
-          <span class="col-resize" :class="{ 'is-on': resize.on && resize.c === h.c }" @pointerdown.stop.prevent="startResize($event, h.c)"></span>
+          <span class="col-resize" :class="{ 'is-on': resize.on && resize.c === h.c }" @pointerdown.stop.prevent="startResize($event, h.c)" @click.stop></span>
         </div>
       </div>
     </div>

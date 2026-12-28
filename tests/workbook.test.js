@@ -503,6 +503,26 @@ describe('样式、清除与列宽、标题', () => {
     expect(S.colWidthAt(6)).toBe(480);
   });
 
+  it('列宽拖拽：拖动中只预览，松手后合并为一条撤销记录', async () => {
+    const { S } = await loadStore();
+    const startW = S.colWidthAt(6);
+    // 拖动中每一帧只预览：宽度跟着变，但不记历史
+    S.previewColumnWidth(6, 100);
+    S.previewColumnWidth(6, 110);
+    expect(S.colWidthAt(6)).toBe(110);
+    expect(S.history.canUndo).toBe(false);
+    // 松手：先还原起点宽度，再提交最终宽度
+    S.previewColumnWidth(6, startW);
+    S.setColumnWidth(6, 110);
+    expect(S.colWidthAt(6)).toBe(110);
+    expect(S.history.canUndo).toBe(true);
+    // 撤销一步就回到拖拽前，再没有与这次拖拽相关的记录
+    S.undo();
+    expect(S.colWidthAt(6)).toBe(startW);
+    expect(S.history.canUndo).toBe(false);
+    expect(S.history.canRedo).toBe(true);
+  });
+
   it('重命名：去掉首尾空格，空标题回退为“未命名表格”', async () => {
     const { S } = await loadStore();
     expect(S.setTitle('  2026 年度预算  ')).toBe(true);

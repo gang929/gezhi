@@ -38,7 +38,9 @@ export const ui = reactive({
 
 // 内部剪贴板是响应式的：复制后网格要在源区域画一圈流动虚线
 // { r1, c1, r2, c2, cells: [[{ raw, style } | null]] }
-export const clip = reactive({ data: null });
+// sysText 记录最近一次写进系统剪贴板的文本（写入成功才有值），粘贴时用来判断
+// 系统剪贴板是否已被别的程序改写：一致才走内部粘贴（保留公式），否则按外部文本粘贴。
+export const clip = reactive({ data: null, sysText: null });
 
 // ---------- 计算结果（派生状态） ----------
 export const results = computed(() => evaluateWorkbook(state.cells, ROWS, COLS));
@@ -377,6 +379,7 @@ export function resetTransient() {
   ui.toast = '';
   ui.clipboardActive = false;
   clip.data = null;
+  clip.sysText = null;
   ui.anchor.r = 0;
   ui.anchor.c = 0;
   ui.focus.r = 0;
@@ -566,6 +569,16 @@ export function setColumnWidth(c, width) {
   });
 }
 
+// 拖动列宽时的实时预览：只改宽度，不记撤销、不触发保存。
+// 松手时调用方先用它还原起点宽度，再调用 setColumnWidth 提交最终宽度，整次拖动只留一条历史。
+export function previewColumnWidth(c, width) {
+  if (!Number.isInteger(c) || c < 0 || c >= COLS) return false;
+  const w = clamp(Math.round(width), MIN_COL_W, MAX_COL_W);
+  if (w === DEFAULT_COL_W) delete state.colWidths[c];
+  else state.colWidths[c] = w;
+  return true;
+}
+
 export function setTitle(title) {
   const next = String(title ?? '').trim().slice(0, 60) || '未命名表格';
   if (next === state.title) return false;
@@ -592,12 +605,22 @@ export function copySelection(cut = false) {
     matrix.push(row);
     text.push(line);
   }
-  clip.data = { r1, c1, r2, c2, cells: matrix };
+  const data = { r1, c1, r2, c2, cells: matrix };
+  clip.data = data;
+  clip.sysText = null;
   ui.clipboardActive = true;
-  // 异步写系统剪贴板；不支持或被拒绝时静默忽略，内部粘贴仍然可用
+  // 异步写系统剪贴板；不支持或被拒绝时静默忽略，内部粘贴仍然可用。
+  // 写成功后记下写入的文本，粘贴时据此判断系统剪贴板有没有换成别处复制的内容。
   try {
-    if (globalThis.navigator && globalThis.navigator.clipboard && typeof globalThis.navigator.clipboard.writeText === 'function') {
-      globalThis.navigator.clipboard.writeText(toTSV(text)).catch(() => {});
+    const cb = globalThis.navigator && globalThis.navigator.clipboard;
+    if (cb && typeof cb.writeText === 'function') {
+      const tsv = toTSV(text);
+      Promise.resolve(cb.writeText(tsv)).then(
+        () => {
+          if (clip.data === data) clip.sysText = tsv;
+        },
+        () => {}
+      );
     }
   } catch {
     /* 忽略 */
