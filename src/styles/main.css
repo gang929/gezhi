@@ -57,9 +57,17 @@ body {
   height: 100dvh;
 }
 
+/* 按钮重置：UnoCSS 的 presetWind3 不带 preflight，这里清掉浏览器默认的边框、背景与内边距；
+ * 具体按钮（.fmt-btn、.swatch、.grid-corner 等）与工具类在后面按需覆盖。 */
 button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
   font: inherit;
   color: inherit;
+  appearance: none;
+  -webkit-appearance: none;
 }
 
 /* ---------------- 应用外壳 ---------------- */
