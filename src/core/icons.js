@@ -17,4 +17,11 @@ export const iconPaths = {
   italic: '<path d="M10 5h8M6 19h8M14 5l-4 14"/>',
   underline: '<path d="M7 4v7a5 5 0 0 0 10 0V4M5 20h14"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  cells: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/><path d="M14.5 15.5h4M16.5 13.5v4"/>',
+  rowAbove: '<rect x="4" y="10" width="16" height="10" rx="2"/><path d="M12 3v4M10 5h4"/>',
+  rowBelow: '<rect x="4" y="4" width="16" height="10" rx="2"/><path d="M12 17v4M10 19h4"/>',
+  rowDelete: '<rect x="4" y="7" width="16" height="10" rx="2"/><path d="m9.5 10 5 4M14.5 10l-5 4"/>',
+  colLeft: '<rect x="10" y="4" width="10" height="16" rx="2"/><path d="M3 12h4M5 10v4"/>',
+  colRight: '<rect x="4" y="4" width="10" height="16" rx="2"/><path d="M17 12h4M19 10v4"/>',
+  colDelete: '<rect x="7" y="4" width="10" height="16" rx="2"/><path d="m9.5 9.5 5 5M14.5 9.5l-5 5"/>',
 };

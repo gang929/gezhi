@@ -728,3 +728,161 @@ describe('样式、清除与列宽、标题', () => {
     expect(S.state.title).toBe('未命名表格');
   });
 });
+
+describe('插入与删除行列', () => {
+  it('插入行：下方数据下移，公式引用随之调整，选区跟着下移，一次撤销即可还原', async () => {
+    const { S } = await loadStore();
+    S.addSheet('测试');
+    S.setRaw(0, 0, '1'); // A1
+    S.setRaw(1, 0, '2'); // A2
+    S.setRaw(2, 0, '=A1+A2'); // A3
+    S.setRaw(0, 1, '=SUM(A1:A2)'); // B1
+    S.setRaw(1, 1, '=A2*10'); // B2
+    S.selectCell(1, 0); // A2
+    expect(S.insertRows(1, 1)).toBe(true);
+
+    expect(S.state.cells.A1).toEqual({ raw: '1' });
+    expect(S.state.cells.A2).toBeUndefined(); // 新插入的空行
+    expect(S.state.cells.A3).toEqual({ raw: '2' });
+    expect(S.state.cells.A4).toEqual({ raw: '=A1+A3' });
+    expect(S.results.value.A4).toEqual({ value: 3 });
+    expect(S.state.cells.B1).toEqual({ raw: '=SUM(A1:A3)' }); // 区间包含插入点，扩大
+    expect(S.state.cells.B3).toEqual({ raw: '=A3*10' });
+    expect(S.results.value.B3).toEqual({ value: 20 });
+    expect(S.ui.anchor).toEqual({ r: 2, c: 0 }); // 选区跟着下移一行
+
+    S.undo();
+    expect(S.state.cells.A2).toEqual({ raw: '2' });
+    expect(S.state.cells.A3).toEqual({ raw: '=A1+A2' });
+    expect(S.state.cells.A4).toBeUndefined();
+    expect(S.state.cells.B1).toEqual({ raw: '=SUM(A1:A2)' });
+    expect(S.state.cells.B2).toEqual({ raw: '=A2*10' });
+    S.redo();
+    expect(S.state.cells.A4).toEqual({ raw: '=A1+A3' });
+  });
+
+  it('删除行：被删行清掉、下方上移，公式单格变 #REF!、区间收缩，选区收拢', async () => {
+    const { S } = await loadStore();
+    S.addSheet('测试');
+    S.setRaw(0, 0, '10'); // A1
+    S.setRaw(1, 0, '20'); // A2
+    S.setRaw(2, 0, '30'); // A3
+    S.setRaw(0, 1, '=A2*2'); // B1
+    S.setRaw(2, 1, '=SUM(A1:A2)'); // B3（被删行下方，会随上移）
+    S.setRaw(3, 1, '=A3'); // B4
+    S.selectCell(3, 1); // B4
+    expect(S.deleteRows(1, 1)).toBe(true); // 删第 2 行
+
+    expect(S.state.cells.A1).toEqual({ raw: '10' });
+    expect(S.state.cells.A2).toEqual({ raw: '30' });
+    expect(S.state.cells.B1).toEqual({ raw: '=#REF!*2' });
+    expect(S.results.value.B1.error).toBe('#REF!');
+    expect(S.state.cells.B2).toEqual({ raw: '=SUM(A1:A1)' }); // 原 B3 上移，区间收缩
+    expect(S.results.value.B2).toEqual({ value: 10 });
+    expect(S.state.cells.B3).toEqual({ raw: '=A2' }); // 原 B4 上移，引用 A3 → A2
+    expect(S.results.value.B3).toEqual({ value: 30 });
+    expect(S.state.cells.B4).toBeUndefined();
+    expect(S.ui.anchor).toEqual({ r: 1, c: 1 }); // 选区收拢到接替位置的单格
+    expect(S.ui.focus).toEqual({ r: 1, c: 1 });
+
+    S.undo();
+    expect(S.state.cells.A2).toEqual({ raw: '20' });
+    expect(S.state.cells.B1).toEqual({ raw: '=A2*2' });
+    expect(S.results.value.B1).toEqual({ value: 40 });
+    expect(S.state.cells.B4).toEqual({ raw: '=A3' });
+  });
+
+  it('整段被删掉时区间公式变成 #REF!', async () => {
+    const { S } = await loadStore();
+    S.addSheet('测试');
+    S.setRaw(1, 0, '1');
+    S.setRaw(2, 0, '2');
+    S.setRaw(3, 0, '3');
+    S.setRaw(0, 1, '=SUM(A2:A4)');
+    expect(S.deleteRows(1, 3)).toBe(true);
+    expect(S.state.cells.B1).toEqual({ raw: '=SUM(#REF!)' });
+    expect(S.results.value.B1.error).toBe('#REF!');
+    expect(S.state.cells.A1).toBeUndefined();
+  });
+
+  it('插入与删除列：列宽一起搬移，公式引用与选区同步更新', async () => {
+    const { S } = await loadStore();
+    S.addSheet('测试');
+    S.setRaw(0, 0, '1'); // A1
+    S.setRaw(0, 1, '2'); // B1
+    S.setRaw(0, 2, '=A1+B1'); // C1
+    S.setColumnWidth(1, 150); // B 列宽 150
+    S.setColumnWidth(3, 120); // D 列宽 120
+    S.selectCell(0, 1);
+
+    expect(S.insertCols(1, 1)).toBe(true); // 在 B 左侧插入一列
+    expect(S.state.cells.A1).toEqual({ raw: '1' });
+    expect(S.state.cells.B1).toBeUndefined();
+    expect(S.state.cells.C1).toEqual({ raw: '2' });
+    expect(S.state.cells.D1).toEqual({ raw: '=A1+C1' });
+    expect(S.results.value.D1).toEqual({ value: 3 });
+    expect(S.colWidthAt(2)).toBe(150); // 原 B 的列宽跟着搬到 C
+    expect(S.colWidthAt(4)).toBe(120); // 原 D → E
+    expect(S.colWidthAt(1)).toBe(S.DEFAULT_COL_W);
+    expect(S.colWidthAt(3)).toBe(S.DEFAULT_COL_W);
+    expect(S.ui.anchor).toEqual({ r: 0, c: 2 });
+
+    expect(S.deleteCols(0, 2)).toBe(true); // 删 A、B 两列
+    expect(S.state.cells.A1).toEqual({ raw: '2' }); // 原 C → A
+    expect(S.state.cells.B1).toEqual({ raw: '=#REF!+A1' }); // 原 D → B，公式里 A1 被删、C1 → A1
+    expect(S.results.value.B1.error).toBe('#REF!');
+    expect(S.colWidthAt(0)).toBe(150); // 原 C 的列宽 → A
+    expect(S.colWidthAt(2)).toBe(120); // 原 E → C
+    expect(S.ui.anchor).toEqual({ r: 0, c: 0 });
+    expect(S.ui.focus).toEqual({ r: 0, c: 0 });
+
+    S.undo(); // 一次撤销回到删除前
+    expect(S.state.cells.A1).toEqual({ raw: '1' });
+    expect(S.state.cells.D1).toEqual({ raw: '=A1+C1' });
+    expect(S.colWidthAt(2)).toBe(150);
+    expect(S.colWidthAt(4)).toBe(120);
+  });
+
+  it('插入会挤出表格末尾数据时拒绝并提示，清理后再插入成功', async () => {
+    const { S } = await loadStore();
+    S.addSheet('测试');
+    S.setRaw(S.ROWS - 1, 0, '末尾');
+    expect(S.insertRows(0, 1)).toBe(false);
+    expect(S.ui.toast).toContain('超出');
+    expect(S.state.cells[`A${S.ROWS}`]).toEqual({ raw: '末尾' });
+    expect(S.insertRows(S.ROWS - 1, 1)).toBe(false);
+    expect(S.history.canUndo).toBe(true); // 之前的写入还在历史里，但插入没有产生新记录
+    expect(S.deleteRows(S.ROWS - 1, 1)).toBe(true); // 清掉末尾行
+    expect(S.state.cells[`A${S.ROWS}`]).toBeUndefined();
+    S.setRaw(0, 0, '开头');
+    expect(S.insertRows(0, 1)).toBe(true); // 末尾清理后可以插入，原 A1 下移
+    expect(S.state.cells.A2).toEqual({ raw: '开头' });
+
+    S.addSheet('列测试');
+    S.setRaw(0, S.COLS - 1, '最右');
+    expect(S.insertCols(0, 1)).toBe(false);
+    expect(S.ui.toast).toContain('超出');
+    expect(S.state.cells.A1).toBeUndefined();
+    expect(S.deleteCols(S.COLS - 1, 1)).toBe(true);
+    expect(S.state.cells.A1).toBeUndefined();
+    S.setRaw(0, 0, '左边');
+    expect(S.insertCols(0, 1)).toBe(true); // 末尾为空后可以插入，原 A1 右移
+    expect(S.state.cells.B1).toEqual({ raw: '左边' });
+  });
+
+  it('正在编辑的草稿先提交并跟着行移动；非法参数直接返回 false', async () => {
+    const { S } = await loadStore();
+    S.addSheet('测试');
+    S.startEditing(0, 5, '草稿', false); // F1
+    expect(S.insertRows(0, 1)).toBe(true);
+    expect(S.ui.editing).toBeNull();
+    expect(S.state.cells.F2).toEqual({ raw: '草稿' });
+    expect(S.state.cells.F1).toBeUndefined();
+
+    expect(S.insertRows(-1)).toBe(false);
+    expect(S.insertRows(S.ROWS)).toBe(false);
+    expect(S.deleteRows(0, 0)).toBe(false);
+    expect(S.deleteCols(1.5)).toBe(false);
+    expect(S.insertCols(S.COLS, 1)).toBe(false);
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { evaluateWorkbook, translateFormula } from '../src/core/engine/index.js';
+import { evaluateWorkbook, translateFormula, shiftFormulaRefs } from '../src/core/engine/index.js';
 
 const ROWS = 200;
 const COLS = 40;
@@ -335,5 +335,81 @@ describe('translateFormula：复制粘贴时平移相对引用', () => {
   it('非公式与非零偏移原样返回', () => {
     expect(translateFormula('普通文本 A1', 1, 1)).toBe('普通文本 A1');
     expect(translateFormula('=A1+1', 0, 0)).toBe('=A1+1');
+  });
+});
+
+describe('shiftFormulaRefs：插入 / 删除行列时调整公式引用', () => {
+  const insRow = (at, count = 1) => ({ axis: 'row', mode: 'insert', at, count });
+  const delRow = (at, count = 1) => ({ axis: 'row', mode: 'delete', at, count });
+  const insCol = (at, count = 1) => ({ axis: 'col', mode: 'insert', at, count });
+  const delCol = (at, count = 1) => ({ axis: 'col', mode: 'delete', at, count });
+
+  it('插入行：插入点及之后的单格引用后移，之前的保持不动', () => {
+    expect(shiftFormulaRefs('=A1+B2', insRow(0))).toBe('=A2+B3');
+    expect(shiftFormulaRefs('=A3+B4', insRow(2, 2))).toBe('=A5+B6');
+    expect(shiftFormulaRefs('=A1+B2+C3', insRow(1))).toBe('=A1+B3+C4');
+  });
+
+  it('插入行：区间包含插入点时扩大，整体在下方时一起后移', () => {
+    expect(shiftFormulaRefs('=SUM(B2:B6)', insRow(2))).toBe('=SUM(B2:B7)');
+    expect(shiftFormulaRefs('=SUM(B2:B6)', insRow(2, 2))).toBe('=SUM(B2:B8)');
+    expect(shiftFormulaRefs('=SUM(B2:B6)', insRow(1))).toBe('=SUM(B3:B7)');
+    expect(shiftFormulaRefs('=SUM(B2:B6)', insRow(0))).toBe('=SUM(B3:B7)');
+    expect(shiftFormulaRefs('=SUM(B2:B6)', insRow(6))).toBe('=SUM(B2:B6)'); // 插在区间下方，不变
+  });
+
+  it('插入列：引用右移、区间扩大，多字母列名同样处理', () => {
+    expect(shiftFormulaRefs('=A1+B2', insCol(1))).toBe('=A1+C2');
+    expect(shiftFormulaRefs('=SUM(B2:D2)', insCol(2))).toBe('=SUM(B2:E2)');
+    expect(shiftFormulaRefs('=Z1+AA1', insCol(26))).toBe('=Z1+AB1');
+  });
+
+  it('绝对引用（$）同样随插入移动，$ 标记保留', () => {
+    expect(shiftFormulaRefs('=$B$2+B$2+$B2', insRow(1))).toBe('=$B$3+B$3+$B3');
+    expect(shiftFormulaRefs('=$B$1+B$1+$B1', insRow(1))).toBe('=$B$1+B$1+$B1'); // 插入点之前不动
+    expect(shiftFormulaRefs('=$A$1+$B$3', insRow(0))).toBe('=$A$2+$B$4');
+    expect(shiftFormulaRefs('=$B$2', insCol(0))).toBe('=$C$2');
+  });
+
+  it('删除行：被删范围内的单格变 #REF!，之后的引用前移', () => {
+    expect(shiftFormulaRefs('=A1+B2+C3', delRow(1))).toBe('=A1+#REF!+C2');
+    expect(shiftFormulaRefs('=SUM(A3:A5)', delRow(0, 2))).toBe('=SUM(A1:A3)');
+    expect(shiftFormulaRefs('=$B$2+$B$4', delRow(1))).toBe('=#REF!+$B$3');
+  });
+
+  it('删除行：区间收缩；整段被删掉时变 #REF!', () => {
+    expect(shiftFormulaRefs('=SUM(B2:B6)', delRow(2))).toBe('=SUM(B2:B5)');
+    expect(shiftFormulaRefs('=SUM(B2:B6)', delRow(1))).toBe('=SUM(B2:B5)');
+    expect(shiftFormulaRefs('=SUM(B2:B6)', delRow(0, 2))).toBe('=SUM(B1:B4)');
+    expect(shiftFormulaRefs('=SUM(B2:B6)', delRow(1, 5))).toBe('=SUM(#REF!)');
+    expect(shiftFormulaRefs('=SUM(B2:B6)', delRow(7))).toBe('=SUM(B2:B6)'); // 删在区间下方，不变
+  });
+
+  it('删除列：单格变 #REF!、区间收缩、之后的引用左移', () => {
+    expect(shiftFormulaRefs('=B1', delCol(0))).toBe('=A1');
+    expect(shiftFormulaRefs('=SUM(A1:C1)', delCol(0))).toBe('=SUM(A1:B1)');
+    expect(shiftFormulaRefs('=SUM(B1:C1)', delCol(1, 2))).toBe('=SUM(#REF!)');
+    expect(shiftFormulaRefs('=SUM(B1:D1)', delCol(1, 2))).toBe('=SUM(B1:B1)'); // D 保留下来并左移成 B
+    expect(shiftFormulaRefs('=C3*2', delCol(2))).toBe('=#REF!*2');
+  });
+
+  it('字符串字面量不动，函数名不会被当成引用', () => {
+    expect(shiftFormulaRefs('=IF(A1>0,"A1 B2","x")&A1', insRow(0))).toBe('=IF(A2>0,"A1 B2","x")&A2');
+    expect(shiftFormulaRefs('="a""B2""c"&A1', insRow(0))).toBe('="a""B2""c"&A2');
+    expect(shiftFormulaRefs('=LOG10(A1)', insRow(0))).toBe('=LOG10(A2)');
+  });
+
+  it('无需改动、非公式与解析失败时原样返回', () => {
+    const f = '=A1+B2';
+    expect(shiftFormulaRefs(f, insRow(5))).toBe(f);
+    expect(shiftFormulaRefs('普通文本 A1', insRow(0))).toBe('普通文本 A1');
+    expect(shiftFormulaRefs('=SUM("A1', insRow(0))).toBe('=SUM("A1');
+  });
+
+  it('公式里已有 #REF! 时仍能继续调整其他引用，求值也保留 #REF!', () => {
+    expect(shiftFormulaRefs('=#REF!+A2', insRow(0))).toBe('=#REF!+A3');
+    expect(shiftFormulaRefs('=SUM(#REF!,B2:B3)', delRow(1))).toBe('=SUM(#REF!,B2:B2)');
+    expect(one('=#REF!*2', {})).toBe('#REF!');
+    expect(one('=IFERROR(#REF!,99)', {})).toBe(99);
   });
 });

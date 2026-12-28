@@ -272,6 +272,20 @@ button {
   font-weight: 600;
 }
 
+.fmt-item-danger {
+  color: var(--danger);
+}
+
+.fmt-item-danger:hover {
+  background: #fbe3e3;
+}
+
+.tb-panel-rule {
+  height: 1px;
+  margin: 2px 4px;
+  background: var(--line);
+}
+
 .swatch-none {
   background: var(--paper-2);
   color: var(--ink-3);

@@ -66,6 +66,8 @@ function createEvaluator(cells, rows, cols) {
       case 'str':
       case 'bool':
         return node.v;
+      case 'err':
+        throw new FormulaError(node.v);
       case 'ref':
         return getCell(node.r, node.c);
       case 'range':

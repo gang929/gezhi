@@ -2,7 +2,7 @@
 // 纯逻辑（不依赖 DOM），可以在 Node 里配合 localStorage 垫片做单元测试。
 import { reactive, computed } from 'vue';
 import { keyOf, parseKey, clamp, displayOf, parseDelimited, toTSV } from '../core/utils.js';
-import { evaluateWorkbook, translateFormula } from '../core/engine/index.js';
+import { evaluateWorkbook, translateFormula, shiftFormulaRefs } from '../core/engine/index.js';
 
 // ---------- 常量：网格尺寸。Grid.vue 的行列标题尺寸直接从 CSS 变量读取，改这里即可 ----------
 export const ROWS = 2000;
@@ -620,6 +620,139 @@ export function clearSelectionFormatting() {
       }
     }
   });
+}
+
+// ---------- 插入 / 删除行列 ----------
+// 整张表的公式引用随行列变动重写；op = { axis, mode, at, count }
+function shiftAllFormulas(cells, op) {
+  for (const key of Object.keys(cells)) {
+    const cell = cells[key];
+    if (!cell || typeof cell.raw !== 'string' || cell.raw[0] !== '=') continue;
+    const next = shiftFormulaRefs(cell.raw, op);
+    if (next !== cell.raw) cells[key] = { ...cell, raw: next };
+  }
+  return cells;
+}
+
+// 按行列增删重排单元格：插入时插入点及之后的行/列后移，删除时被删范围清掉、之后的上前
+function shiftCells(cells, op) {
+  const out = {};
+  const end = op.at + op.count;
+  for (const key of Object.keys(cells)) {
+    const pos = parseKey(key);
+    if (!pos) continue;
+    let { r, c } = pos;
+    if (op.axis === 'row') {
+      if (op.mode === 'insert') {
+        if (r >= op.at) r += op.count;
+      } else {
+        if (r >= op.at && r < end) continue;
+        if (r >= end) r -= op.count;
+      }
+    } else if (op.mode === 'insert') {
+      if (c >= op.at) c += op.count;
+    } else {
+      if (c >= op.at && c < end) continue;
+      if (c >= end) c -= op.count;
+    }
+    if (!inGrid(r, c)) continue;
+    out[keyOf(r, c)] = clone(cells[key]);
+  }
+  return out;
+}
+
+// 列宽跟着列一起搬：插入时后移，删除时被删列丢弃、之后的左移
+function shiftWidths(widths, op) {
+  const out = {};
+  const end = op.at + op.count;
+  for (const k of Object.keys(widths)) {
+    let c = Number(k);
+    if (!Number.isInteger(c)) continue;
+    if (op.mode === 'insert') {
+      if (c >= op.at) c += op.count;
+    } else {
+      if (c >= op.at && c < end) continue;
+      if (c >= end) c -= op.count;
+    }
+    if (c < 0 || c >= COLS) continue;
+    out[c] = widths[k];
+  }
+  return out;
+}
+
+// 表格末尾若干行/列里是否还有数据（插入会把它们挤出去）
+function hasCellsAtOrBeyond(cells, axis, from) {
+  for (const key of Object.keys(cells)) {
+    const pos = parseKey(key);
+    if (!pos) continue;
+    if ((axis === 'row' ? pos.r : pos.c) >= from) return true;
+  }
+  return false;
+}
+
+// 插入 / 删除行列的公共实现。整次操作只记一条撤销历史，公式引用同步调整。
+function structuralEdit(axis, mode, at, count) {
+  const total = axis === 'row' ? ROWS : COLS;
+  const n = Math.trunc(Number(count));
+  if (!Number.isInteger(at) || at < 0 || at >= total) return false;
+  if (!Number.isFinite(n) || n < 1) return false;
+
+  if (mode === 'insert') {
+    const edge = total - n;
+    if (at > edge || hasCellsAtOrBeyond(state.cells, axis, edge)) {
+      toast(axis === 'row' ? `插入后会超出表格范围（最多 ${ROWS} 行），请先清理底部数据` : `插入后会超出表格范围（最多 ${COLS} 列），请先清理右侧数据`);
+      return false;
+    }
+  }
+
+  // 正在编辑的草稿先提交到原位置，再跟着行列一起移动
+  if (ui.editing) commitEditing(0);
+
+  const op = { axis, mode, at, count: n };
+  const b = selBounds.value;
+  const ok = transact(() => {
+    const sheet = activeSheet();
+    if (!sheet) return;
+    sheet.cells = shiftAllFormulas(shiftCells(sheet.cells, op), op);
+    if (axis === 'col') sheet.colWidths = shiftWidths(sheet.colWidths || {}, op);
+  });
+  if (!ok) return false;
+
+  // 选区：插入时跟着原单元格下移/右移；删除时收拢到接替位置的单格
+  if (mode === 'insert') {
+    let a = axis === 'row' ? ui.anchor.r : ui.anchor.c;
+    let f = axis === 'row' ? ui.focus.r : ui.focus.c;
+    if (a >= at) a = Math.min(a + n, total - 1);
+    if (f >= at) f = Math.min(f + n, total - 1);
+    if (axis === 'row') {
+      ui.anchor.r = a;
+      ui.focus.r = f;
+    } else {
+      ui.anchor.c = a;
+      ui.focus.c = f;
+    }
+  } else if (axis === 'row') {
+    selectCell(Math.min(at, ROWS - 1), b.c1);
+  } else {
+    selectCell(b.r1, Math.min(at, COLS - 1));
+  }
+  return true;
+}
+
+export function insertRows(at, count = 1) {
+  return structuralEdit('row', 'insert', at, count);
+}
+
+export function deleteRows(at, count = 1) {
+  return structuralEdit('row', 'delete', at, count);
+}
+
+export function insertCols(at, count = 1) {
+  return structuralEdit('col', 'insert', at, count);
+}
+
+export function deleteCols(at, count = 1) {
+  return structuralEdit('col', 'delete', at, count);
 }
 
 // ---------- 样式 ----------

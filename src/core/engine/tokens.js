@@ -93,6 +93,14 @@ export function tokenize(src) {
       tokens.push({ t: 'ident', v: word });
       continue;
     }
+    // 错误字面量，如 #REF!、#DIV/0!（删除行列把引用改成 #REF! 后仍要能被解析和求值）
+    if (ch === '#') {
+      const m = /^#(?:DIV\/0!|VALUE!|REF!|NAME\?|N\/A|NUM!|CIRC!)/i.exec(src.slice(i));
+      if (!m) throw new FormulaError(ERR.VALUE);
+      tokens.push({ t: 'err', v: m[0].toUpperCase() });
+      i += m[0].length;
+      continue;
+    }
     // 运算符
     const two = src.slice(i, i + 2);
     if (two === '<=' || two === '>=' || two === '<>') {
@@ -222,6 +230,10 @@ export function parseTokens(tokens) {
     if (t.t === 'bool') {
       next();
       return { t: 'bool', v: t.v };
+    }
+    if (t.t === 'err') {
+      next();
+      return { t: 'err', v: t.v };
     }
     if (t.t === 'ref') {
       next();

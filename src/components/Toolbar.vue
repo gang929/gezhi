@@ -1,10 +1,11 @@
 <script setup>
-// 工具栏：撤销重做、数字格式、字形、文字颜色、填充色、对齐、清除格式
+// 工具栏：撤销重做、插入删除行列、数字格式、字形、文字颜色、填充色、对齐、清除格式
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import {
   ui,
   activeCell,
   activeKey,
+  selBounds,
   results,
   history,
   undo,
@@ -12,6 +13,10 @@ import {
   toggleStyleOnSelection,
   applyStyleToSelection,
   clearSelectionFormatting,
+  insertRows,
+  deleteRows,
+  insertCols,
+  deleteCols,
 } from '../stores/workbook.js';
 import { displayOf } from '../core/utils.js';
 import { focusGrid } from '../core/bridge.js';
@@ -44,11 +49,29 @@ const align = computed(() => style.value.align || naturalAlign.value);
 const textColor = computed(() => style.value.color || '#1b2a23');
 const fillColor = computed(() => style.value.fill || '#ffffff');
 
-const openPanel = ref(null); // 'fmt' | 'color' | 'fill' | null
+const openPanel = ref(null); // 'fmt' | 'color' | 'fill' | 'cells' | null
 const rootEl = ref(null);
 
 function togglePanel(name) {
   openPanel.value = openPanel.value === name ? null : name;
+}
+
+// 当前选区覆盖的行数 / 列数：行列面板按这个数量批量插入或删除
+const rowCount = computed(() => selBounds.value.r2 - selBounds.value.r1 + 1);
+const colCount = computed(() => selBounds.value.c2 - selBounds.value.c1 + 1);
+
+// 行列操作：以选区为基准插入或删除，执行后收起面板、焦点回到网格。
+// 正在编辑的草稿由 store 先提交到原位置，再跟着行列一起移动。
+function doGridOp(kind) {
+  openPanel.value = null;
+  const b = selBounds.value;
+  if (kind === 'rowsAbove') insertRows(b.r1, rowCount.value);
+  else if (kind === 'rowsBelow') insertRows(b.r2 + 1, rowCount.value);
+  else if (kind === 'rowsDelete') deleteRows(b.r1, rowCount.value);
+  else if (kind === 'colsLeft') insertCols(b.c1, colCount.value);
+  else if (kind === 'colsRight') insertCols(b.c2 + 1, colCount.value);
+  else if (kind === 'colsDelete') deleteCols(b.c1, colCount.value);
+  focusGrid();
 }
 
 function pickFormat(id) {
@@ -129,6 +152,52 @@ watch(activeKey, () => {
     <button type="button" class="icon-btn" title="重做 (Ctrl+Shift+Z)" aria-label="重做" :disabled="!history.canRedo" @mousedown.prevent @click="doRedo">
       <Icon name="redo" />
     </button>
+
+    <span class="tb-sep" aria-hidden="true"></span>
+
+    <!-- 插入 / 删除行列（以当前选区为基准） -->
+    <div class="relative">
+      <button
+        type="button"
+        class="icon-btn"
+        :class="{ 'is-open': openPanel === 'cells' }"
+        title="插入或删除行列"
+        aria-label="插入或删除行列"
+        aria-haspopup="true"
+        :aria-expanded="openPanel === 'cells'"
+        @mousedown.prevent
+        @click="togglePanel('cells')"
+      >
+        <Icon name="cells" />
+      </button>
+      <div v-if="openPanel === 'cells'" class="tb-panel min-w-230px" role="group" aria-label="插入或删除行列">
+        <button type="button" class="fmt-item" @mousedown.prevent @click="doGridOp('rowsAbove')">
+          <span class="w-16px inline-flex justify-center text-accent"><Icon name="rowAbove" :size="16" :stroke="1.8" /></span>
+          <span class="flex-1 text-left">在上方插入 {{ rowCount }} 行</span>
+        </button>
+        <button type="button" class="fmt-item" @mousedown.prevent @click="doGridOp('rowsBelow')">
+          <span class="w-16px inline-flex justify-center text-accent"><Icon name="rowBelow" :size="16" :stroke="1.8" /></span>
+          <span class="flex-1 text-left">在下方插入 {{ rowCount }} 行</span>
+        </button>
+        <button type="button" class="fmt-item fmt-item-danger" @mousedown.prevent @click="doGridOp('rowsDelete')">
+          <span class="w-16px inline-flex justify-center text-danger"><Icon name="rowDelete" :size="16" :stroke="1.8" /></span>
+          <span class="flex-1 text-left">删除 {{ rowCount }} 行</span>
+        </button>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
+        <button type="button" class="fmt-item" @mousedown.prevent @click="doGridOp('colsLeft')">
+          <span class="w-16px inline-flex justify-center text-accent"><Icon name="colLeft" :size="16" :stroke="1.8" /></span>
+          <span class="flex-1 text-left">在左侧插入 {{ colCount }} 列</span>
+        </button>
+        <button type="button" class="fmt-item" @mousedown.prevent @click="doGridOp('colsRight')">
+          <span class="w-16px inline-flex justify-center text-accent"><Icon name="colRight" :size="16" :stroke="1.8" /></span>
+          <span class="flex-1 text-left">在右侧插入 {{ colCount }} 列</span>
+        </button>
+        <button type="button" class="fmt-item fmt-item-danger" @mousedown.prevent @click="doGridOp('colsDelete')">
+          <span class="w-16px inline-flex justify-center text-danger"><Icon name="colDelete" :size="16" :stroke="1.8" /></span>
+          <span class="flex-1 text-left">删除 {{ colCount }} 列</span>
+        </button>
+      </div>
+    </div>
 
     <span class="tb-sep" aria-hidden="true"></span>
 

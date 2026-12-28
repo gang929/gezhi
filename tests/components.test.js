@@ -201,6 +201,73 @@ describe('组件：工具栏', () => {
     expect(S.state.cells.C3.style.fmt).toBe('percent');
     expect(wrapper.find('.tb-panel').exists()).toBe(false);
   });
+
+  it('行列面板：按选区行数显示，在上方插入行后面板收起、数据下移、公式随之调整', async () => {
+    const { wrapper } = mountComp(Toolbar);
+    S.selectCell(1, 0); // A2
+    S.moveSelection(1, 0, true); // 扩展到 A3，共 2 行
+    await nextTick();
+    const trigger = wrapper.find('button[title="插入或删除行列"]');
+    expect(trigger.attributes('aria-expanded')).toBe('false');
+    await trigger.trigger('click');
+    await nextTick();
+    expect(trigger.attributes('aria-expanded')).toBe('true');
+    const panel = wrapper.find('.tb-panel');
+    expect(panel.exists()).toBe(true);
+    const items = panel.findAll('.fmt-item');
+    expect(items.map((b) => b.text())).toEqual([
+      '在上方插入 2 行',
+      '在下方插入 2 行',
+      '删除 2 行',
+      '在左侧插入 1 列',
+      '在右侧插入 1 列',
+      '删除 1 列',
+    ]);
+    await items[0].trigger('click');
+    await nextTick();
+    expect(wrapper.find('.tb-panel').exists()).toBe(false);
+    expect(S.state.cells.A2).toBeUndefined();
+    expect(S.state.cells.A3).toBeUndefined();
+    expect(S.state.cells.A4).toEqual({ raw: '房租' }); // 原 A2 → A4
+    expect(S.state.cells.A5).toEqual({ raw: '餐饮' }); // 原 A3 → A5
+    expect(S.state.cells.D6).toEqual({ raw: '=C6-B6', style: { fmt: 'currency' } }); // 原 D4 下移两行
+    expect(S.state.cells.A13.raw).toBe('=IF(D9<0,"本月超支","本月有结余")'); // 原 A11 下移，引用 D7 → D9
+    expect(S.results.value.B9).toEqual({ value: 5828 }); // 原 B7 合计 =SUM(B2:B6) → 区域扩大为 B4:B8
+    expect(S.ui.anchor).toEqual({ r: 3, c: 0 }); // 选区跟着下移两行
+    expect(S.ui.focus).toEqual({ r: 4, c: 0 });
+  });
+
+  it('行列面板：删除所选行；在左侧插入列时数据与列宽一起右移', async () => {
+    const { wrapper } = mountComp(Toolbar);
+    S.selectCell(1, 0); // A2
+    await nextTick();
+    await wrapper.find('button[title="插入或删除行列"]').trigger('click');
+    await nextTick();
+    await wrapper.findAll('.fmt-item').find((b) => b.text() === '删除 1 行').trigger('click');
+    await nextTick();
+    expect(S.state.cells.A2).toEqual({ raw: '餐饮' }); // 原 A3 上移
+    expect(S.state.cells.B2).toEqual({ raw: '1800', style: { fmt: 'currency' } });
+    expect(S.state.cells.D2).toEqual({ raw: '=C2-B2', style: { fmt: 'currency' } });
+    expect(S.state.cells.B6).toEqual({ raw: '=SUM(B2:B5)', style: { fmt: 'currency', bold: true } });
+    expect(S.results.value.B6).toEqual({ value: 2628 }); // 删掉房租 3200 后的合计
+    expect(S.state.cells.A10.raw).toBe('=IF(D6<0,"本月超支","本月有结余")'); // 原 A11 上移，D7 → D6
+
+    // 选中 E 列（默认列宽 28），在左侧插入一列：数据与列宽都右移
+    S.selectCell(0, 4);
+    await nextTick();
+    await wrapper.find('button[title="插入或删除行列"]').trigger('click');
+    await nextTick();
+    await wrapper.findAll('.fmt-item').find((b) => b.text() === '在左侧插入 1 列').trigger('click');
+    await nextTick();
+    expect(S.state.cells.G2).toEqual({ raw: '=C6/B6', style: { fmt: 'percent' } }); // 原 F3 删行上移后，再随列插入搬到 G2
+    expect(S.state.cells.F2).toBeUndefined();
+    expect(S.results.value.G2.value).toBeCloseTo(2558 / 2628, 6); // 列插入不影响公式里的 C6、B6
+    expect(S.state.cells.G3).toEqual({ raw: '=COUNT(B2:B5)', style: { fmt: 'integer' } }); // 原 F4：删行收缩 + 列右移
+    expect(S.results.value.G3).toEqual({ value: 4 });
+    expect(S.colWidthAt(5)).toBe(28); // 原 E 列宽 → F
+    expect(S.colWidthAt(6)).toBe(120); // 原 F 列宽 → G
+    expect(S.colWidthAt(4)).toBe(S.DEFAULT_COL_W);
+  });
 });
 
 describe('组件：工作表标签栏', () => {
