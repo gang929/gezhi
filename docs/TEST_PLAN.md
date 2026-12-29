@@ -4,15 +4,15 @@
 
 | 层 | 工具 | 位置 | 运行方式 |
 | --- | --- | --- | --- |
-| 单元测试：工具、CSV 与公式引擎 | Vitest（node 环境） | `tests/utils.test.js`、`tests/io.test.js`、`tests/engine.test.js` | `npm test` |
-| 单元测试：状态仓库（含 localStorage 垫片） | Vitest（node 环境） | `tests/workbook.test.js` | `npm test` |
-| 组件级测试（真实挂载 Vue 组件） | Vitest + `@vue/test-utils` + happy-dom | `tests/components.test.js`（文件顶部 `// @vitest-environment happy-dom`） | `npm test` |
+| 单元测试：工具、CSV、公式引擎与查找纯函数 | Vitest（node 环境） | `tests/utils.test.js`、`tests/io.test.js`、`tests/engine.test.js`、`tests/find.test.js`（纯函数部分） | `npm test` |
+| 单元测试：状态仓库（含 localStorage 垫片） | Vitest（node 环境） | `tests/workbook.test.js`、`tests/find.test.js`（查找段 store 部分） | `npm test` |
+| 组件级测试（真实挂载 Vue 组件） | Vitest + `@vue/test-utils` + happy-dom | `tests/components.test.js`、`tests/find-components.test.js`（文件顶部 `// @vitest-environment happy-dom`） | `npm test` |
 | 构建验证 | Vite 8 | `public/` 产物 | `npm run build` |
 | 持续集成 | GitHub Actions | `.github/workflows/ci.yml`、`release.yml` | push / PR / `v*` 标签 |
 | 浏览器冒烟与交互验证 | 预览检查 | 预览地址 | 人工或自动化脚本 |
 | （后续）端到端回归 | 浏览器自动化 | — | 纳入 CI |
 
-## 二、测试范围（165 项）
+## 二、测试范围（263 项）
 
 ### `tests/utils.test.js`（16 项）
 
@@ -59,6 +59,21 @@
 - 导入导出 CSV（store，5 项）：`exportCSV` 导出当前表显示值（货币、百分比、错误码）、文件名带标题与表名、带 BOM、指定其他工作表导出、空表导出空内容；`importCSV` 新建工作表并切换、不覆盖现有数据、`=` 开头按公式、数字文本参与计算、只记一条撤销历史并可撤销 / 重做；读取前提交草稿、重名加后缀、空文件 / 无内容不新增并提示；识别分号 / 制表符分隔、超过 52 列截掉并提示。
 - `.xlsx`（5 项）：`buildXLSX / readXLSX` 多工作表、样式（粗体 / 斜体 / 下划线 / 文字色 / 填充 / 对齐 / 数字格式）、列宽、公式与缓存值（`<f>B2*2</f><v>2400</v>`、错误值、文本结果）、带前导零的数字保持文本、含 XML 特殊字符与换行的文本往返；`importXLSX`（store）把工作簿全部工作表追加为新表并切到第一张、重名加后缀、一次撤销；非 .xlsx 提示失败且不改动工作簿、达到 20 张上限时拒绝；`readXLSX` 兼容 Excel 常见写法（共享字符串与富文本、共享公式主格与从属格按缓存值、布尔、错误值 `=#N/A`、内置 2 / 10 与自定义货币格式映射、字体 / 填充 / 对齐、合并列宽换算、`customWidth="0"` 忽略、图表页跳过）；`buildXLSX` 空数组抛错、单表往返。
 
+### `tests/find.test.js`（67 项，node）
+
+每个 store 用例同样用 `vi.resetModules()` 重载干净 store 并注入内存 `localStorage`。
+
+- 纯函数（`core/find.js`）：`isSearchable` 排除公式 / 空串 / 仅样式 / 非法输入；`countOccurrences` / `replaceOccurrences` 字面量（`* ? ~ . [ ] ( )` 等按普通字符）、默认忽略大小写且保留原文未匹配部分大小写、区分大小写、整格匹配、空查询、前后空格不 trim、不重叠计数（`aaa` 中 `aa` 为 1）、`a→aa` 单次不递归、替换词含 `$&` / `$1` / 反斜杠按字面量、空替换、整格替换为空、İ 这类折叠后长度变化字符的下标映射；`scanCells` 行优先数值排序（`AZ` 在 `B` 之后）与排除项；`stepIndex` 未定位严格前后、首尾循环、单命中原地、已定位递增 / 递减。
+- store：`find` 初始状态；`openFind / closeFind / toggleFind` 的保留与清除语义（重开保留查询与选项、游标回未定位、清反馈）；查询 / 选项变化清游标；`findStep` 定位、循环、不改 `updatedAt` 与撤销栈；手工选中命中格（含同格再次 `selectCell`）成为游标；`replaceCurrent` 在已定位 / 未定位 / 唯一命中 / 空结果 / 未变化 / 有样式 / 删格留壳下的写入、选区推进、反馈文案与历史步数；`replaceAllMatches` 固定起始命中、`a→aa` 不递归、一步撤销、无变化不记历史、选区不动、清游标；撤销 / 重做后命中与反馈更新；切换工作表保留查询、只改当前表、重新扫描并清游标；`resetTransient / initWorkbook` 清空查找状态；`find` 不进入存档与撤销快照。
+
+### `tests/find-components.test.js`（31 项，happy-dom）
+
+挂载真实 `App`（含 `FindBar / Toolbar / Grid / FormulaBar`）到 `document.body` 并复用真实 store 单例（静态 import，不 `vi.resetModules()`）。
+
+- 工具栏入口与查找栏：`.find-toggle` 打开 / 关闭查找栏、`aria-pressed`、打开前收起工具栏下拉；`FindBar` 在 DOM 中位于公式栏之后、网格之前；查找 / 替换模式切换显示替换行且不清查询 / 反馈；按钮禁用态随 `canFind / canReplace`；输入框、5 个按钮与两个复选框的可读名称；状态区 `role=status` 始终在 DOM。
+- 键盘与输入法：`focusRequest` 聚焦与全选；查找框 `Enter / Shift+Enter`；替换框 `Enter`；`compositionstart / input / compositionend` 组词期间不重算、不闪「未找到」、`Enter` 不触发定位；`Ctrl/Cmd+F`、`Ctrl+H` 在网格与按钮上生效并 `preventDefault`，在标题输入框、公式栏、行内编辑器中不拦截；`Cmd+H`、`Ctrl+Shift+F/H`、`Alt+Ctrl+F` 不拦截；`Esc` 在栏内关闭并回网格、在编辑器内只取消编辑。
+- 状态与切表：关闭再重开保留查询与选项、清动作反馈；查找栏打开时切换 / 新增工作表保持打开并重算。
+
 ### `tests/components.test.js`（19 项，happy-dom）
 
 - 公式栏（3 项）：点 `fx` 聚焦编辑区并开始编辑、光标落在末尾；输入公式回车写入并下移选区、焦点回网格；`Esc` 取消不写入。
@@ -66,6 +81,8 @@
 - 工具栏（5 项）：加粗开关与撤销 / 重做按钮启用状态；数字格式面板（选择「百分比」写入样式并收起）；调色板（文字颜色 10 格 / 填充颜色 12 格，选项写入样式并收起）；行列面板（按选区行列数显示 6 个动作、在上方插入行、删除所选行与左侧插入列时数据 / 列宽 / 公式引用随之调整）。
 - 工作表标签栏（3 项）：`+` 在横向滚动容器内且是最后一个子元素（紧跟表名）、点「+」新增并切换、点标签切换并提交草稿；双击重命名（回车提交、已有名称被拒绝并提示）；`Esc` 放弃重命名、点删除按钮删掉当前工作表（只剩 1 张时禁用）。
 - 顶栏（4 项）：标题回车提交、清空失焦恢复原名；保存状态胶囊；文件菜单（展开 4 项、`Esc` 与点外部收起、导出 CSV / `.xlsx` 触发下载并提示）；选择 CSV / `.xlsx` 文件后导入为新工作表并切换（`File` + `change` 事件，`URL.createObjectURL` 与锚点 `click` 用桩替换）。
+
+> 查找与替换的浏览器实测数据与待人工确认项（真实中文输入法、触摸 / 软键盘、读屏、中文字体与 200% 缩放、macOS Cmd+F、320px / 768px 视口、Chrome 自身查找条）见 [docs/iterations/find-replace/03-test-report.md](iterations/find-replace/03-test-report.md)。
 
 > 组件测试注意事项：`beforeEach` 把 `HTMLElement.prototype.clientWidth / clientHeight` 覆写为 800 / 500；挂载后 `await nextTick()`；`mountComp` 每个用例换内存 `localStorage` 并 `S.initWorkbook()`；`TopBar` 回车依赖 blur，需先 `focus()`；双击用 `new MouseEvent('click', { bubbles: true, detail: 2 })`；指针事件用 `firePointer` 手动补 `button / pointerType / clientX / clientY`；指针坐标换算要给 `.grid-scroll` stub `getBoundingClientRect`；组件测试必须静态 `import` 同一份 Vue / store（`vi.resetModules()` 只用于纯逻辑 store 测试）。
 
@@ -96,10 +113,14 @@
 | 文字颜色 / 填充颜色下拉调色板挤成一条、色块互相重叠 | `grid-cols-5` 的 `minmax(0, 1fr)` 列在绝对定位自适应面板里折叠成 0 宽；改用 `.swatch-panel { grid-template-columns: repeat(5, 26px) }`，面板 172px 宽、色块 32px 步进 | 手动（打开两个调色板：5 列对齐，填充色 5+5+2） |
 | 填充柄比 Excel 大一圈（约 11px，带白边和外圈，悬停再放大） | 柄身改为 6×6 实心小方块（1px 白描边）、14×14 透明命中区、悬停 1.35 倍；触屏 28px / 9px | 手动（选中单元格看右下角小方块） |
 | 工作表标签栏的「+」在最右端，离表名太远 | 把 `.sheet-add` 移进 `.sheet-tabs-scroll`，紧跟最后一个标签（Excel 习惯），标签多时随标签滚动 | 组件「工作表标签栏」+ 手动 |
+| 查找栏内焦点在「替换为」框时按 `Ctrl+H`，焦点跳回查找框（应留在替换框并全选替换词） | `App.vue` 的 `onWindowKeydown` 同时识别 `#find-query` 与 `#find-replace`，焦点在任一查找栏输入框时传 `'replace'` | `find-components`「网格焦点下 Ctrl+H …再次 Ctrl+H…」；CDP「焦点在「替换为」时按 Ctrl+H」 |
+| 关闭查找栏再打开，状态停在「第 k / N 个」而未按需求回到未定位 | `openFind` 在查找栏由关闭到打开时置 `unlocated = true`（保留查询与选项、清反馈） | `find.test.js` 重开用例；CDP「Ctrl+F 重开」 |
+| 查找栏打开时再次点选当前命中格（同一格），不触发 `activeKey` watcher，状态不变成「第 k / N 个」 | `selectCell` 在 `find.open && !findSheetJustChanged` 时置 `unlocated = false` 并清反馈 | `find.test.js` 同格再选用例 |
+| 查找选项复选框标签可点击高度 24px，低于设计 32px 触控目标（D3） | `.find-check` 的 `min-height` 改为 32px（整段标签可点） | CDP 直接复测两视口标签 60×32 / 89×32、无横向溢出 |
 
 ## 四、构建验证
 
-- `npm run build` 应输出：`public/index.html`（约 1 kB）、`public/assets/app.js`（约 174 kB，gzip 约 64 kB）、`public/assets/style.css`（约 23 kB）。CI 会检查三个文件存在。
+- `npm run build` 应输出：`public/index.html`（约 1 kB）、`public/assets/app.js`（约 185 kB，gzip 约 67 kB）、`public/assets/style.css`（约 26 kB）。CI 会检查三个文件存在。
 - 预览服务只需提供 `public/` 目录（`vite preview`、`python3 -m http.server --directory public` 或 Worker 的 `ASSETS`）。
 - 已知：`vite.config.js` 的 `assetFileNames: 'assets/[name][extname]'` 使样式产物名为 `style.css`（来自 `main.css`），不是 `app.css`；引用 CSS 时用实际文件名。
 
@@ -127,12 +148,14 @@
 | 16 | 新函数 | 在空白格分别输入 `=SUMPRODUCT(B2:B6,C2:C6)`、`=INDEX(A2:C6,3,2)`、`=MATCH("交通",A2:A6,0)`、`=TEXT(B7,"¥#,##0.00")` | 依次显示 13512384、300、3、`¥5,828.00` | 待验证 |
 | 17 | 导出 CSV / `.xlsx` | 顶栏「文件」→「导出当前工作表 CSV」，再「导出工作簿 .xlsx」 | 浏览器下载 `家庭预算 · 示例-工作表1.csv` 与 `家庭预算 · 示例.xlsx`；CSV 用 Excel 打开中文正常；xlsx 用 Excel 打开样式、列宽、公式与计算结果保留 | 待验证 |
 | 18 | 导入 CSV / `.xlsx` | 「文件」→「导入 CSV」选一个带逗号、引号和 `=SUM(...)` 的文件；再导入上一步导出的 `.xlsx` | 分别新增以文件名命名的工作表并切换，原「工作表1」不变；公式正常计算；重名时自动加 ` (2)`；点撤销整次导入撤回 | 待验证 |
+| 19 | 查找与循环定位 | 点工具栏放大镜或按 `Ctrl+F`，输入「预算」，点「下一个」数次；按 `Shift+Enter`；按 `Esc` | 查找栏在公式栏与网格之间、不遮挡网格；状态依次显示「共 2 个单元格」「第 1 / 2 个」「第 2 / 2 个」并在 B1、F2 间循环；`Esc` 关闭并回网格焦点 | 无头 Chromium（CDP）已验证；真实浏览器待人工确认 |
+| 20 | 替换与撤销 | `Ctrl+H` 切替换模式，把「预算」单个替换为「开支」，再 `Ctrl+Z`；在含多格数据的新表里「全部替换」；查找 `a` 替换为 `aa` 连点两次 | 单个替换后反馈「已替换 1 个单元格（1 处）」并跳到下一命中，撤销恢复原文；全部替换一步撤销；`a→aa` 每次只替换一次、不失控；无命中显示「未找到匹配项」且按钮禁用；切换工作表保留查询并按新表重算 | 无头 Chromium（CDP）已验证；真实浏览器待人工确认 |
 
 ## 六、回归流程
 
 ```sh
 npm install
-npm test          # 期望 5 个文件、165 项全部通过
+npm test          # 期望 7 个文件、263 项全部通过
 npm run build     # 产物在 public/
 npm run preview   # 本地静态预览 http://localhost:4173
 ```

@@ -1,6 +1,6 @@
 # 格纸 · 网页版 Excel
 
-一个在浏览器里直接用的轻量表格：支持常用公式、多工作表、插入或删除行列、填充柄、撤销重做、复制粘贴（公式自动平移）、数字格式与单元格样式、CSV 与 `.xlsx` 导入导出，数据自动保存在本机浏览器，刷新不丢。界面中文，宽屏与手机都能用。
+一个在浏览器里直接用的轻量表格：支持常用公式、多工作表、插入或删除行列、填充柄、查找与替换、撤销重做、复制粘贴（公式自动平移）、数字格式与单元格样式、CSV 与 `.xlsx` 导入导出，数据自动保存在本机浏览器，刷新不丢。界面中文，宽屏与手机都能用。
 
 - 技术栈：Vue 3（`<script setup>` SFC）+ Vite 8 + UnoCSS（`presetWind3`）+ Vitest 5；纯 JavaScript，不使用 TypeScript。
 - 数据存储：仅保存在本机浏览器 `localStorage`，键 `gezhi.workbook.v2`（多工作表存档；首次打开时自动迁移旧的 `gezhi.workbook.v1`）。项目定位为**纯前端**，不做云端保存与协作。
@@ -11,7 +11,7 @@
 ```sh
 npm install        # 安装依赖（package-lock.json 已锁定版本）
 npm run dev        # 开发服务器 http://localhost:5173
-npm test           # 单元测试（Vitest，5 个文件 165 项）
+npm test           # 单元与组件测试（Vitest，7 个文件 263 项）
 npm run build      # 构建到 public/
 npm run preview    # 本地预览构建产物 http://localhost:4173
 ```
@@ -25,6 +25,7 @@ npm run preview    # 本地预览构建产物 http://localhost:4173
 - **多工作表**：底部标签栏新增 / 切换 / 双击重命名 / 删除（至少保留 1 张，最多 20 张，名称最长 31 字、重名自动加后缀）；切换工作表不是撤销步骤，切换前会自动提交正在编辑的草稿。
 - **插入 / 删除行列**：工具栏「插入或删除行列」面板按当前选区的行 / 列数批量处理，一次操作一条撤销记录；列宽跟着搬移；公式引用自动调整（插入后移 / 区间扩大，删除后越界或整段变 `#REF!`、区间收缩），保留 `$` 标记、不动字符串字面量。
 - **填充柄**：选区右下角的小方块，向上 / 下 / 左 / 右拖动填充，拖动中显示虚线预览框；默认按源区域平铺（公式按「源格 → 目标格」平移、样式复制、源空格清空目标），纵向 / 横向至少两个纯数字时按最后两个数的差外推等差序列（向上 / 向左递减延续，消掉浮点噪声），单个数字按复制；一次填充最多 20000 格。
+- **查找与替换**：工具栏放大镜按钮或 `Ctrl+F` / `Ctrl+H` 打开查找栏（位于公式栏下方、网格上方，不遮挡网格；`Esc` 关闭并回网格焦点）。只查找当前工作表的常量原文（不含公式及其结果），字面量匹配、不 trim，默认忽略大小写，可选区分大小写与整格匹配；「上一个 / 下一个」按行优先首尾循环并滚入视野；单个替换后自动跳到下一命中（可在替换框按 `Enter`），全部替换对起始命中集合一次完成、只占一步撤销；`a→aa` 不会递归；切换工作表保留查询与选项；查找状态只在当前页面内存里，不进存档与撤销历史。
 - **公式**：四则、乘方、`%`、`&`、比较运算、相对 / 绝对引用、区域；`SUM` `AVERAGE` `MIN` `MAX` `COUNT` `COUNTA` `ABS` `INT` `ROUND` `MOD` `SQRT` `POWER` `AND` `OR` `NOT` `IF` `IFERROR` `LEN` `LEFT` `RIGHT` `MID` `UPPER` `LOWER` `TRIM` `CONCAT` `CONCATENATE` `VLOOKUP` `COUNTIF` `SUMIF` `SUMPRODUCT` `INDEX` `MATCH` `TEXT` `TODAY` `NOW`（普通函数 33 个，加惰性求值的 `IF` / `IFERROR` 共 35 个）；错误值 `#DIV/0!` `#VALUE!` `#NAME?` `#REF!` `#NUM!` `#N/A` `#CIRC!`，同时支持在公式里直接写错误字面量（如 `=#REF!*2`）。
 - **导入导出**：顶栏「文件」菜单可导入 CSV / `.xlsx`（都不覆盖现有数据，新建工作表并切换过去）、导出当前工作表 CSV（显示值，带 BOM）或整个工作簿 `.xlsx`（全部工作表、数字格式与字体 / 填充 / 对齐、列宽、公式及其缓存值）。
 - 复制 / 剪切 / 粘贴：公式按源格平移相对引用、样式随行、单格复制填满多格选区、支持从别的程序粘贴 TSV 文本。
@@ -35,7 +36,7 @@ npm run preview    # 本地预览构建产物 http://localhost:4173
 
 完整清单与状态见 [docs/FEATURES.md](docs/FEATURES.md)。
 
-尚未做（后续阶段）：条件格式、合并单元格、冻结窗格、共享公式 / 数组公式的可重算导入（目前按缓存值导入）、撤销历史的跨刷新持久化。见 [PLAN.md](docs/PLAN.md)。云端保存、后端接口与多人协作不属于本项目规划。
+尚未做（后续阶段）：条件格式、合并单元格、冻结窗格、共享公式 / 数组公式的可重算导入（目前按缓存值导入）、撤销历史的跨刷新持久化，以及查找与替换的后续增强（通配符 / 正则、结果列表、公式与结果查找、选区范围、跨表查找，首版按 `docs/iterations/find-replace/01-requirements.md` 不做）。见 [PLAN.md](docs/PLAN.md)。云端保存、后端接口与多人协作不属于本项目规划。
 
 ## 目录结构
 
@@ -50,7 +51,7 @@ wrangler.jsonc           Worker 配置：ASSETS 绑定到 ./public
   release.yml            推送 v* 标签：测试、构建、打包 public/ 为 gezhi-public.zip 并创建 GitHub Release
 src/
   main.js                挂载应用；先引入 main.css 再引入 virtual:uno.css
-  App.vue                外壳：TopBar / Toolbar / FormulaBar / Grid / SheetTabs / StatusBar + toast
+  App.vue                外壳：TopBar / Toolbar / FormulaBar / FindBar / Grid / SheetTabs / StatusBar + toast，以及 Ctrl+F / Ctrl+H / Esc 全局按键
   worker.js              Worker 入口，只托管静态资源（纯前端，无后端接口）
   styles/main.css        设计令牌、基础样式与网格 / 工具栏 / 公式栏 / 填充柄 / 工作表标签等专用样式
   core/
@@ -58,7 +59,8 @@ src/
     csv.js               CSV 解析（自动识别分隔符、去 BOM）、生成、safeFileName
     xlsx.js              .xlsx 读写（fflate 解压 / 压缩，多表、样式、列宽、公式与缓存值）
     download.js          浏览器端 Blob 下载小工具
-    bridge.js            Grid 与外部（App、公式栏）之间的聚焦 / 滚动桥接
+    find.js              查找与替换纯函数（isSearchable、countOccurrences、replaceOccurrences、scanCells、stepIndex）
+    bridge.js            Grid 与外部（App、公式栏）之间的聚焦 / 滚动桥接，以及下拉面板收起登记（registerPanelCloser / dismissPanels）
     icons.js             图标路径表
     engine/
       tokens.js          词法分析、语法分析（含错误字面量 #REF! 等）
@@ -66,9 +68,9 @@ src/
       functions.js       函数库（33 个普通函数 + IF / IFERROR）
       index.js           求值、循环引用检测、translateFormula、shiftFormulaRefs、evaluateWorkbook
   stores/workbook.js     全部业务状态与动作（不依赖 DOM，可在 Node 中测试）
-  components/            TopBar / Toolbar / FormulaBar / Grid / SheetTabs / StatusBar / Icon
-tests/                   utils / engine / workbook / io（node 环境）与 components（happy-dom 组件测试）
-docs/                    FEATURES.md、PLAN.md、TEST_PLAN.md
+  components/            TopBar / Toolbar / FormulaBar / FindBar / Grid / SheetTabs / StatusBar / Icon
+tests/                   utils / engine / workbook / io / find（node 环境）与 components / find-components（happy-dom 组件测试）
+docs/                    FEATURES.md、PLAN.md、TEST_PLAN.md，iterations/find-replace/（试点需求、设计与测试报告）
 public/                  构建产物（不入库）
 .git/                    Git 仓库：main 分支，直接管理本目录
 ```
@@ -92,11 +94,11 @@ public/                  构建产物（不入库）
 
 - **CI**（`.github/workflows/ci.yml`）：推送到 `main` 或提 Pull Request 时在 Node 24 上执行 `npm ci`、`npm test`、`npm run build`，并检查 `public/index.html`、`public/assets/app.js`、`public/assets/style.css` 存在。
 - **发布**（`.github/workflows/release.yml`）：推送形如 `v0.2.0` 的标签时跑测试与构建，把 `public/` 打成 `gezhi-public.zip`，用 `gh release create` 创建 GitHub Release 并上传 zip。真正部署到 Cloudflare 还需额外配置密钥，工作流只产出可上传的静态产物。
-- 本地没有浏览器也能跑全部 165 项测试（含 19 项 happy-dom 组件测试）验证交互逻辑；真实浏览器检查项见 [docs/TEST_PLAN.md](docs/TEST_PLAN.md)。
+- 本地没有浏览器也能跑全部 263 项测试（含 50 项 happy-dom 组件测试：components 19 + find-components 31）验证交互逻辑；真实浏览器检查项见 [docs/TEST_PLAN.md](docs/TEST_PLAN.md)。
 
 ## Git 版本管理
 
-项目目录直接由 Git 管理：`main` 分支包含 34 个提交（按功能、修复、组件测试与文档同步划分），提交清单见 [docs/PLAN.md](docs/PLAN.md)。日常用法和普通仓库一样：
+项目目录直接由 Git 管理：`main` 分支包含 36 个提交（按功能、修复、组件测试与文档同步划分），提交清单见 [docs/PLAN.md](docs/PLAN.md)。日常用法和普通仓库一样：
 
 ```sh
 git status
@@ -106,7 +108,7 @@ git add -A && git commit -m "说明"
 
 - 仓库里的提交身份是本地配置的 `Freecode <dev@freecode.local>`；要换成自己的，执行 `git config user.name "你的名字"` 与 `git config user.email "你的邮箱"`。
 - `.gitignore` 忽略 `node_modules/`、`public/`（构建产物，由 `npm run build` 重新生成）、`coverage/` 与 `git-history/repo.tgz`；`.git/info/exclude` 另外只在本地忽略工作区内部文件 `.freecode/`、`.freecode-source-ready`。
-- 测试数随提交演进：16 → 61 → 81 → 88 → 93（初始 13 个提交）→ 94（列宽拖拽回归）→ 104（CI 与组件测试）→ 117（多工作表）→ 135（行列插入删除引擎、store 动作与工具栏）→ 141（填充柄）→ 148（4 个新函数）→ 162（CSV / xlsx 导入导出）→ 164（顶栏文件菜单组件测试）→ 165（界面修复：调色板组件测试）。提交 1–6 之后纯逻辑测试即可运行；提交 12 起界面组件齐全，可完整构建。
+- 测试数随提交演进：16 → 61 → 81 → 88 → 93（初始 13 个提交）→ 94（列宽拖拽回归）→ 104（CI 与组件测试）→ 117（多工作表）→ 135（行列插入删除引擎、store 动作与工具栏）→ 141（填充柄）→ 148（4 个新函数）→ 162（CSV / xlsx 导入导出）→ 164（顶栏文件菜单组件测试）→ 165（界面修复：调色板组件测试）→ 263（查找与替换：find 67 + find-components 31）。提交 1–6 之后纯逻辑测试即可运行；提交 12 起界面组件齐全，可完整构建。
 
 ### 没有 .git 时的备用传递
 
@@ -126,5 +128,6 @@ bundle 只包含受版本管理的文件（`node_modules/`、`public/` 不会进
 
 - [docs/FEATURES.md](docs/FEATURES.md) — 功能列表与边界
 - [docs/PLAN.md](docs/PLAN.md) — 开发计划、提交清单、关键设计决策、后续阶段
-- [docs/TEST_PLAN.md](docs/TEST_PLAN.md) — 测试分层、165 项测试范围、浏览器验证清单与回归流程
+- [docs/TEST_PLAN.md](docs/TEST_PLAN.md) — 测试分层、263 项测试范围、浏览器验证清单与回归流程
+- [docs/iterations/find-replace/](docs/iterations/find-replace/) — 试点「查找与替换」的需求分析、功能设计与测试报告
 - [AGENTS.md](AGENTS.md) — 给后续协作者 / 智能体的项目速记

@@ -9,6 +9,7 @@
 | 2 | 用 Git 管理工程：从空项目按功能逐项提交，项目目录直接由 `.git` 管理 | 已完成（初始 13 个提交） |
 | 3 | 浏览器回归验证与响应式打磨 | 进行中：首屏与界面布局已用无头浏览器截图核对；真实下载 / 文件选择 / 触屏待用户确认，交互逻辑靠 happy-dom 组件测试覆盖 |
 | 4 | 迭代计划（6 → 4 → 3 → 2）：工程化 → 多工作表 → 编辑增强 → 导入导出 | 已完成（见下表与提交清单） |
+| 5 | 试点：四角色子 agent 流水线（需求分析 → 功能设计 → 开发 → 测试）完整跑一个主题 | 已完成：「查找与替换」（见 `docs/iterations/find-replace/`） |
 
 > 项目定位为**纯前端**：数据只保存在浏览器本机 `localStorage`，没有后端接口。云端保存与多人协作已从计划中移除（用户确认），后续只做浏览器端能力。
 
@@ -25,13 +26,23 @@
 | 2 | `.xlsx` 导入导出 | `core/xlsx.js`（fflate）：`buildXLSX` 多表 + 样式 + 列宽 + 公式与缓存值；`readXLSX` 共享字符串 / 共享公式按缓存值 / 样式与数字格式映射 / 列宽；store 的 `exportXLSX` / `importXLSX`；`TopBar.vue`「文件」菜单 | `8654e6a` |
 | 文档 | 统一更新 | README、FEATURES、TEST_PLAN、PLAN、AGENTS 同步到 v2 存档、新功能与最新测试数；补顶栏「文件」菜单组件测试 | 见 `git log`（`docs:` 提交） |
 
+### 本轮试点（5）完成情况
+
+| 角色 | 产物 | 结果 |
+| --- | --- | --- |
+| 需求分析 agent | `docs/iterations/find-replace/01-requirements.md` | 依据微软公开资料（未登录 Excel 网页版实测）冻结 R1–R11 与 4.1 口径；不做公式 / 结果查找、通配符、结果列表与命中高亮 |
+| 功能设计 agent | `docs/iterations/find-replace/02-design.md` | 拆成纯函数 `core/find.js`、`FindBar.vue`、store 独立 `find` 状态；含焦点、IME、反馈与测试设计 |
+| 开发 agent | `src/core/find.js`、`src/components/FindBar.vue` 及 store / App / 工具栏 / 顶栏 / bridge / 图标 / 样式改动 | 按设计落地；未改 `Grid.vue` / `FormulaBar.vue` / `SheetTabs.vue` |
+| 测试 agent | `tests/find.test.js`（67 项）、`tests/find-components.test.js`（31 项）、`03-test-report.md` | 全量 263 项通过；真实 Chromium 62 项检查 59 通过、3 项因 D3 |
+| 主编排复核 | 修复 4 处（替换框 `Ctrl+H`、重开重置游标、同格点选成为游标、`.find-check` 24→32px） | D3 修复后构建并直接复测两视口；真实 IME / 触摸 / 读屏 / 中文字体 / macOS Cmd 待人工确认 |
+
 ## 二、Git 版本管理
 
 项目目录直接由 `.git` 管理：分支 `main`，提交清单与下表一一对应，`git status` 默认干净，一条命令即可回到任意阶段（`git checkout <提交>` 或 `git switch -c 试验 <提交>`）。
 
 - `.git/info/exclude` 只在本地忽略工作区内部文件 `.freecode/`、`.freecode-source-ready`；`.gitignore` 忽略 `node_modules/`、`public/`、`coverage/`、`git-history/repo.tgz`。
 - 本地提交身份为 `Freecode <dev@freecode.local>`（仓库本地配置，可用 `git config user.name` / `user.email` 更换）。
-- 测试数随提交演进：16 → 61 → 81 → 88 → 93（初始 13 个提交）→ 94（列宽拖拽回归）→ 104（CI 与组件测试）→ 117（多工作表）→ 135（行列插入删除引擎、store 动作与工具栏）→ 141（填充柄）→ 148（4 个新函数）→ 162（CSV / xlsx 导入导出）→ 164（顶栏文件菜单组件测试）→ 165（界面修复：调色板组件测试）。
+- 测试数随提交演进：16 → 61 → 81 → 88 → 93（初始 13 个提交）→ 94（列宽拖拽回归）→ 104（CI 与组件测试）→ 117（多工作表）→ 135（行列插入删除引擎、store 动作与工具栏）→ 141（填充柄）→ 148（4 个新函数）→ 162（CSV / xlsx 导入导出）→ 164（顶栏文件菜单组件测试）→ 165（界面修复：调色板组件测试）→ 263（查找与替换：find 67 + find-components 31）。
 - **没有 `.git` 时**：在仍有仓库的地方 `git bundle create <file> --all` 导出 bundle，再在别处 `git clone <file> <目录>` 即可得到完整历史。详见 [README](../README.md#git-版本管理)。
 
 ## 三、提交清单（与 `git log` 一一对应）
@@ -70,7 +81,7 @@
 | 28 | `feat(engine): 新增 SUMPRODUCT、INDEX、MATCH、TEXT 四个函数` | `formatTextPattern` 与 4 个函数；测试 +7 | 148 项 |
 | 29 | `feat(io): CSV 与 .xlsx 导入导出（顶栏文件菜单）` | `core/csv.js`、`core/xlsx.js`、`core/download.js`、store 导入导出动作、`TopBar.vue`「文件」菜单；`tests/io.test.js` 14 项 | 162 项 |
 
-> 编号 25 / 26 两条是同一功能的两步（先引擎、再 store 与界面）。提交 29 之后的文档与顶栏组件测试补在后续 `docs:` 提交里，`git log --oneline` 为准确清单。
+> 编号 25 / 26 两条是同一功能的两步（先引擎、再 store 与界面）。编号 30–34 为界面修复、顶栏文件菜单组件测试与文档同步提交，35 为查找与替换试点功能提交（`feat(find): 新增查找与替换…`，含两份新测试与 `docs/iterations/find-replace/`），36 为本轮文档同步提交；完整清单与哈希以 `git log --oneline` 为准。
 
 ## 四、关键设计决策
 
@@ -87,7 +98,8 @@
 - **填充柄**：`fillBoundsTo(r, c)` 只在行或列一个方向上扩展（以超出选区更多的方向为准，`rowOver >= colOver` 取纵向），选区内 / 越界 / 非整数 / 超过 `MAX_FILL_CELLS=20000` 返回 `null`（此时不显示手柄）。`autoFillTo` 先提交草稿、一次 `transact`，最后把选区设为填充后并集。复制模式按源平铺 + `translateFormula` + 样式克隆，源空格用 `delete` 清空目标；等差序列要求该列（纵向，高 ≥ 2）或该行（横向，宽 ≥ 2）全为纯数字文本（`/^[+-]?(?:\d+\.?\d*|\.\d+)$/`），`formatSeriesNumber` 用 `Number(n.toPrecision(12))` 去浮点噪声，向下 / 向右用最后两个数、向上 / 向左用最前两个数，样式取靠近填充方向的源格；单数字按复制。`Grid.vue` 在选区右下角交点（`offsets[b.c2+1]`、`(b.r2+1)*ROW_H`）渲染 `.fill-handle`，拖动时 `.fill-preview` 虚线框，松手 `suppressClick=Date.now()`；入口用 `@pointerdown.stop.prevent`；柄身是 6×6 小方块（`::after`，1px 白描边）+ 14×14 透明命中区，触屏 `@media (pointer: coarse)` 放大到 28px / 9px。面板类下拉（`tb-panel` / `top-panel`）带 `w-max`，宽度取内容最大宽度；调色板用 `.swatch-panel`（`repeat(5, 26px)` 固定列宽）而不是 `grid-cols-5`，因为 `minmax(0, 1fr)` 列在绝对定位的自适应宽度面板里会折叠成 0 宽。
 - **4 个新函数**：`SUMPRODUCT`（全区域参数、维度不一致 `#VALUE!`、错误传播、文本 / 布尔 / 空白按 0）、`INDEX`（单行时第二参为列号，否则为行号且列默认 1；越界 / 0 → `#REF!`；空白 → 0）、`MATCH`（区域必须单行或单列否则 `#N/A`；默认 mode 1；0 精确不区分大小写 + 通配符；1 升序最后一个 ≤；-1 降序最后一个 ≥）、`TEXT`（`formatTextPattern` 支持 `0` / `#` 占位、千分位、小数位、百分号、前后缀；`@` 返回原文本；非数字文本原样返回；布尔 → `TRUE` / `FALSE`；未知格式回退 `String(num)`）。普通函数 33 个 + 惰性求值的 `IF` / `IFERROR` = 35 个。
 - **导入导出**：存储层只产出文本 / 字节或解析回来，不触发下载；浏览器下载放在 `TopBar.vue` 调用 `core/download.js` 的 `downloadBlob`（Blob + `URL.createObjectURL` + 临时 `<a>`）。`core/csv.js` 的 `parseCSV` 去 BOM、按前 5 个非空行引号外出现次数自动识别 `,` `;` `\t`，`toCSV` 按需加引号并用 CRLF，`exportCSV` 用显示值并在下载内容前加 BOM。`core/xlsx.js` 用 `fflate@0.8.4` 的 `zipSync / unzipSync`：导出文本用 `inlineStr`、数字写数值、公式带缓存值、样式映射到 `styles.xml`（内置 3 / 4，自定义 164 `0.##%`、165 `"¥"#,##0.00`）、列宽 `(px-5)/7`；导入共享公式 / 数组公式按缓存值作为普通值，错误值转成 `=#ERR` 公式字面量，普通公式还原为 `=公式`，列宽 `width*7+5` 并限制在 40–480。导入统一走 `appendImportedSheets(items)`：先 `commitEditing(0)`，一次 `transact` 追加并切到第一张导入的表，选区回 A1；达到 `MAX_SHEETS` 时只导入能放下的部分或拒绝并提示。
-- **示例数据**：A11 为 `=IF(D7<0,"本月超支","本月有结余")`；`F2:F4` 演示百分比与计数；差额列 `D2:D7` 为货币格式。
+- **查找与替换**：口径以 `docs/iterations/find-replace/01-requirements.md` 4.1 为准——只查当前工作表常量原文（`raw` 非空且首字符不是 `=`），不 trim、字面量、默认忽略大小写（输出取原文切片）、可选区分大小写与整格匹配、不重叠计数、替换不递归且替换词按字面量拼接。纯函数在 `core/find.js`（`isSearchable / countOccurrences / replaceOccurrences / scanCells / stepIndex`）；`find` 是 store 独立导出的响应式状态，不进 `ui`、撤销快照与存档。`openFind` 由关到开置 `unlocated=true`；`selectCell` 在 `find.open && !findSheetJustChanged` 时置 `unlocated=false` 并清反馈（覆盖同格再次点选）；单个替换用 `feedback.stamp = contentStamp()` 区分自身写入与外部变化、`feedback` 最后写；全部替换固定起始命中集合并只记一步撤销；快捷键在 `App.vue` 的 window `keydown` 统一处理，查找栏打开前调 `dismissPanels()` 收起下拉面板；`FindBar.vue` 只在 `find.open` 时挂载。
+- **示例数据**：A11 为 `=IF(D7<0,"本月超支","本月有结余")`；`F2:F4` 演示百分比与计数；差额列 `D2:D7` 为货币格式。示例表中含「预算」的常量格为 B1 与 F2 两格（B2 为公式格不可查找）。
 - **构建输出**：`vite build` 直接输出到 `public/`（`index.html`、`assets/app.js`、`assets/style.css`），`public/` 在 `.gitignore` 中不入库；Worker（`src/worker.js`）只负责用 `ASSETS` 提供静态资源，不提供任何接口（纯前端）。
 - **CSS 顺序**：`main.js` 先引入 `main.css` 再引入 `virtual:uno.css`，同优先级时 UnoCSS 工具类可以覆盖组件默认样式。
 - **网格尺寸常量**：`workbook.js` 的 `ROW_H` / `COL_HEADER_H` / `ROW_HEADER_W` / `DEFAULT_COL_W` / `MIN_COL_W` / `MAX_COL_W` 与 `main.css` 的 CSS 变量 `--row-h` / `--col-head-h` / `--row-head-w` 对应，改一处要同步另一处；`core/xlsx.js` 里也内联了一份同样的尺寸 / 列宽常量（避免与 store 循环依赖），改常量时三处同步。
@@ -96,9 +108,10 @@
 
 以下均属浏览器端能力；云端保存、后端接口、账号登录与多人协作不在计划内（纯前端定位，已移除）：
 
-1. **浏览器端 e2e**：用 Playwright 跑 `docs/TEST_PLAN.md` 第五节的清单，纳入 CI（目前交互逻辑靠 19 项 happy-dom 组件测试覆盖，真实下载、文件选择、触屏手势仍需人工确认）。
+1. **浏览器端 e2e**：用 Playwright 跑 `docs/TEST_PLAN.md` 第五节的清单，纳入 CI（目前交互逻辑靠 50 项 happy-dom 组件测试覆盖，真实下载、文件选择、触屏手势、中文输入法与读屏仍需人工确认）。
 2. **导入导出补全**：共享公式 / 数组公式的可重算导入、合并单元格与日期格式的映射。
 3. **编辑继续增强**：拖拽移动单元格区域、条件格式、冻结窗格、撤销历史跨刷新持久化。
+4. **查找与替换后续**：通配符 / 正则、结果列表与命中高亮、选区范围、跨表查找、查找历史（均不在首版范围）。
 
 ## 六、已知风险与限制
 
@@ -108,5 +121,6 @@
 - 导入 `.xlsx` 时共享公式 / 数组公式按缓存值作为普通值导入，不会随其他单元格改动重算；合并单元格、图表、图片、条件格式与日期格式会被忽略或按常规显示。
 - 导入列宽限制在 40–480px、行列限制在 2000 × 52，超出部分会被收拢或截掉（会有提示）。
 - 示例工作表第 5 列宽度 28px 低于 40px 下限，导出再导入后会收拢到 40px。
+- 查找与替换只扫描当前工作表的常量原文，不查公式与公式结果、不支持通配符 / 正则与跨表；375px 替换模式下查找栏约 319px 高、网格剩约 187px（约 6 行），可用但偏紧；性能按 2000 × 52 稀疏表设计，数万行未实测。
 - 界面布局用环境里已有的 `chromium-headless-shell` 截图核对过（顶栏文件按钮与菜单、工具栏颜色按钮与调色板、填充柄尺寸、标签栏 `+` 位置，含 375px 手机视口）；该浏览器没有中文字体，截图里中文显示为方块，字体渲染、真实下载 / 文件选择、触摸手势仍需在用户自己的浏览器里按测试计划第五节确认。
 - 云端工作区会在空闲休眠后恢复文件，但 `.git` 是否能跨休眠保留未在本轮内验证；可用 `git bundle create` 导出备份。
