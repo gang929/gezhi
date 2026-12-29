@@ -11,7 +11,7 @@
 | 持续集成 | GitHub Actions | `.github/workflows/ci.yml`、`release.yml` | push / PR / `v*` 标签 |
 | 浏览器冒烟与交互验证 | 预览检查 | 预览地址 | 人工或自动化脚本 |
 
-## 二、测试范围（329 项）
+## 二、测试范围（336 项）
 
 ### `tests/border.test.js`（5 项，node）
 
@@ -20,6 +20,16 @@
 - 斜线上 / 斜线下 / 清除斜线；`applyBorderToCells` 绘制边框一步撤销并跳过空格。
 - xlsx 边框往返：样式 / 颜色 / diagonalUp-Down 导出与回读，默认无边框不产生 border。
 - 导入外部 xlsx 边框（thick / dashed / diagonalUp）映射到 `style.border`。
+
+### `tests/layout.test.js`（7 项，happy-dom）
+
+- `sanitizeStyle` 接受合法垂直对齐与自动换行；`sanitizeRowHeights` / `sanitizeHidden` 清洗边界。
+- 设置 / 预览行高、批量行高与隐藏取消隐藏，支持撤销且禁止隐藏全部行列。
+- `autoFitColumns` 按内容宽度设置列宽（空列恢复默认），`resetColumnWidths` 恢复标准；`autoFitRows` 按换行内容估算行高。
+- 插入 / 删除行列时行高、隐藏行、列宽与隐藏列跟随位移或移除。
+- xlsx 导出 / 回读行高（px→pt）、隐藏行列、垂直对齐 / 自动换行；含换行符的原文自动带 wrap；导入动作透传三字段。
+- 工具栏布局面板设置垂直对齐 / 换行 / 行高 / 列宽 / 自动调整 / 隐藏取消隐藏。
+- 网格按行高表布局、跳过隐藏行列、渲染换行与垂直对齐类；编辑框为 `textarea` 且 `Alt+Enter` 插入换行。
 
 ### `tests/font.test.js`（6 项，happy-dom）
 
@@ -216,7 +226,7 @@
 
 ```sh
 npm install
-npm test          # 期望 16 个文件、329 项全部通过
+npm test          # 期望 17 个文件、336 项全部通过
 npm run build     # 产物在 public/
 npm run preview   # 本地静态预览 http://localhost:4173
 ```
