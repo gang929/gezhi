@@ -11,7 +11,7 @@
 | 持续集成 | GitHub Actions | `.github/workflows/ci.yml`、`release.yml` | push / PR / `v*` 标签 |
 | 浏览器冒烟与交互验证 | 预览检查 | 预览地址 | 人工或自动化脚本 |
 
-## 二、测试范围（348 项）
+## 二、测试范围（360 项）
 
 ### `tests/border.test.js`（5 项，node）
 
@@ -20,6 +20,19 @@
 - 斜线上 / 斜线下 / 清除斜线；`applyBorderToCells` 绘制边框一步撤销并跳过空格。
 - xlsx 边框往返：样式 / 颜色 / diagonalUp-Down 导出与回读，默认无边框不产生 border。
 - 导入外部 xlsx 边框（thick / dashed / diagonalUp）映射到 `style.border`。
+
+### `tests/context-menu.test.js`（12 项，happy-dom）
+
+- `cycleRefAt`：F4 循环引用四种绝对 / 相对形式；跳过文本、函数名，超出 52 列 / 2000 行的片段不改。
+- `fillDirection` / `fillSelectionFromActive`：向下 / 向右填充公式平移、单行单列提示、`Ctrl+Enter` 保留目标样式、一步撤销。
+- `applyFormatDialog`：数字格式 / 字形 / 颜色 / 填充与全部、外侧、无边框一次应用，空格不新建，撤销恢复。
+- `ContextMenu` 组件：视口内夹取定位、角色与勾选 / 禁用状态、`↑` `↓` `Home` `End` `Enter` 空格、`Esc` / `Tab`、点外 / 滚动 / resize / blur 关闭。
+- Grid 单元格菜单：右键改选与多选保留、复制粘贴、清除内容 / 格式、加粗勾选、斜体、剪切、设置格式、退出格式刷、`Esc` 与点外关闭。
+- Grid 插入 / 删除行列（含多列选区按选区宽度插入）与 `Shift+F10` / 菜单键在活动格处打开、位置不超出网格视口。
+- Grid 行标题 / 列标题菜单：选中整行或整列、隐藏 / 取消隐藏（含相邻恢复）、自动调整行高列宽、标准列宽、插入 / 删除行列。
+- SheetTabs 标签菜单：重命名聚焦输入框、新增工作表、删除未激活工作表、单表时删除禁用。
+- App：`Ctrl+1` 打开格式对话框并一次应用（可撤销）、对话框打开时窗口快捷键不生效、回显当前样式、`Esc` / 取消 / 点遮罩关闭、名称框内 `Ctrl+1`、`Ctrl+G` 聚焦名称框并跳转。
+- App：`Ctrl+D` / `Ctrl+R` / `Ctrl+Enter` / `Ctrl+;`、`F4`（网格非编辑态 / 单元格内编辑器 / 公式栏），以及公式栏 `Ctrl+Enter` 提交。
 
 ### `tests/edit-efficiency.test.js`（5 项，happy-dom）
 
@@ -243,7 +256,7 @@
 
 ```sh
 npm install
-npm test          # 期望 19 个文件、348 项全部通过
+npm test          # 期望 20 个文件、360 项全部通过
 npm run build     # 产物在 public/
 npm run preview   # 本地静态预览 http://localhost:4173
 ```
