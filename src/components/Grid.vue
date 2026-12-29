@@ -20,10 +20,15 @@ import {
   DEFAULT_COL_W,
   MIN_COL_W,
   MAX_COL_W,
+  MIN_ROW_H,
+  MAX_ROW_H,
   MAX_FILL_CELLS,
   colWidthAt,
   setColumnWidth,
   previewColumnWidth,
+  rowHeightAt,
+  setRowHeight,
+  previewRowHeight,
   selectCell,
   moveSelection,
   selectAll,
@@ -53,15 +58,26 @@ const editorEl = ref(null);
 // 滚动容器当前的可视窗口（相对表格内容左上角）
 const view = reactive({ top: 0, left: 0, width: 600, height: 400 });
 
-// ---------- 几何：列宽前缀和 ----------
+// ---------- 几何：列宽前缀和（隐藏列宽度按 0 计） ----------
 const offsets = computed(() => {
   const out = new Array(COLS + 1);
   out[0] = 0;
-  for (let c = 0; c < COLS; c++) out[c + 1] = out[c] + (state.colWidths[c] || DEFAULT_COL_W);
+  const hidden = state.hiddenCols;
+  for (let c = 0; c < COLS; c++) out[c + 1] = out[c] + (hidden[c] ? 0 : (state.colWidths[c] || DEFAULT_COL_W));
   return out;
 });
 const totalW = computed(() => offsets.value[COLS]);
-const totalH = ROWS * ROW_H;
+
+// ---------- 几何：行高前缀和（隐藏行高度按 0 计） ----------
+const rowOffsets = computed(() => {
+  const out = new Array(ROWS + 1);
+  out[0] = 0;
+  const heights = state.rowHeights;
+  const hidden = state.hiddenRows;
+  for (let r = 0; r < ROWS; r++) out[r + 1] = out[r] + (hidden[r] ? 0 : (heights[r] || ROW_H));
+  return out;
+});
+const totalH = computed(() => rowOffsets.value[ROWS]);
 
 // ---------- 冻结窗格 ----------
 // fr / fc：冻结的行数 / 列数；frozenH / frozenW：冻结区在视口里占的高度 / 宽度。
@@ -69,7 +85,7 @@ const totalH = ROWS * ROW_H;
 // 所以不需要第二个滚动容器，选区、编辑器、填充柄也共用同一套几何。
 const fr = computed(() => clamp(state.frozenRows || 0, 0, ROWS - 1));
 const fc = computed(() => clamp(state.frozenCols || 0, 0, COLS - 1));
-const frozenH = computed(() => fr.value * ROW_H);
+const frozenH = computed(() => rowOffsets.value[fr.value]);
 const frozenW = computed(() => offsets.value[fc.value]);
 
 // ---------- 可见行列（多画两行一列，滚动时不露白；冻结行列单独列出） ----------
@@ -77,15 +93,21 @@ const frozenW = computed(() => offsets.value[fc.value]);
 // 非冻结行列的可见范围为 first..last（不含冻结部分，且从冻结区下方 / 右侧开始）。
 const visibleRows = computed(() => {
   const f = fr.value;
+  const offs = rowOffsets.value;
   const top = view.top;
   const h = view.height;
-  const fh = f * ROW_H;
+  const fh = offs[f];
   let frozenLast = -1;
-  if (f > 0) frozenLast = Math.min(f - 1, Math.max(0, Math.ceil(h / ROW_H) - 1));
-  let first = Math.max(f, Math.floor((top + fh) / ROW_H) - 2);
-  first = clamp(first, f, ROWS - 1);
-  let last = Math.ceil((top + h) / ROW_H) + 2;
-  last = clamp(last, first, ROWS - 1);
+  for (let r = 0; r < f; r++) {
+    if (offs[r] >= h) break;
+    if (offs[r + 1] > offs[r]) frozenLast = r;
+  }
+  let first = f;
+  while (first < ROWS - 1 && offs[first + 1] <= top + fh) first++;
+  first = clamp(first - 2, f, ROWS - 1);
+  let last = first;
+  while (last < ROWS - 1 && offs[last] < top + h) last++;
+  last = clamp(last + 2, first, ROWS - 1);
   return { first, last, frozenLast };
 });
 
@@ -97,8 +119,8 @@ const visibleCols = computed(() => {
   const right = left + view.width;
   let frozenLast = -1;
   for (let c = 0; c < f; c++) {
-    if (offs[c] < view.width) frozenLast = c;
-    else break;
+    if (offs[c] >= view.width) break;
+    if (offs[c + 1] > offs[c]) frozenLast = c;
   }
   let first = f;
   while (first < COLS - 1 && offs[first + 1] <= left + fw) first++;
@@ -111,11 +133,14 @@ const colHeads = computed(() => {
   const offs = offsets.value;
   const b = selBounds.value;
   const vc = visibleCols.value;
+  const hidden = state.hiddenCols;
   const list = [];
   for (let c = 0; c <= vc.frozenLast; c++) {
+    if (hidden[c]) continue;
     list.push({ c, name: colName(c), left: offs[c] + view.left, width: offs[c + 1] - offs[c], active: c >= b.c1 && c <= b.c2, frozen: true });
   }
   for (let c = vc.first; c <= vc.last; c++) {
+    if (hidden[c]) continue;
     list.push({ c, name: colName(c), left: offs[c], width: offs[c + 1] - offs[c], active: c >= b.c1 && c <= b.c2, frozen: false });
   }
   return list;
@@ -124,12 +149,16 @@ const colHeads = computed(() => {
 const rowHeads = computed(() => {
   const b = selBounds.value;
   const vr = visibleRows.value;
+  const offs = rowOffsets.value;
+  const hidden = state.hiddenRows;
   const list = [];
   for (let r = 0; r <= vr.frozenLast; r++) {
-    list.push({ r, top: r * ROW_H + view.top, active: r >= b.r1 && r <= b.r2, frozen: true });
+    if (hidden[r]) continue;
+    list.push({ r, top: offs[r] + view.top, height: offs[r + 1] - offs[r], active: r >= b.r1 && r <= b.r2, frozen: true });
   }
   for (let r = vr.first; r <= vr.last; r++) {
-    list.push({ r, top: r * ROW_H, active: r >= b.r1 && r <= b.r2, frozen: false });
+    if (hidden[r]) continue;
+    list.push({ r, top: offs[r], height: offs[r + 1] - offs[r], active: r >= b.r1 && r <= b.r2, frozen: false });
   }
   return list;
 });
@@ -173,17 +202,32 @@ function borderCssOf(bd) {
 const cells = computed(() => {
   const res = results.value;
   const offs = offsets.value;
+  const ro = rowOffsets.value;
   const vr = visibleRows.value;
   const vc = visibleCols.value;
   const ed = ui.editing;
   const merges = state.merges;
   const cfMap = cfResults.value;
+  const hiddenRows = state.hiddenRows;
+  const hiddenCols = state.hiddenCols;
   const rows = [];
-  for (let r = 0; r <= vr.frozenLast; r++) rows.push({ r, top: r * ROW_H + view.top, frozen: true });
-  for (let r = vr.first; r <= vr.last; r++) rows.push({ r, top: r * ROW_H, frozen: false });
+  for (let r = 0; r <= vr.frozenLast; r++) {
+    if (hiddenRows[r]) continue;
+    rows.push({ r, top: ro[r] + view.top, height: ro[r + 1] - ro[r], frozen: true });
+  }
+  for (let r = vr.first; r <= vr.last; r++) {
+    if (hiddenRows[r]) continue;
+    rows.push({ r, top: ro[r], height: ro[r + 1] - ro[r], frozen: false });
+  }
   const cols = [];
-  for (let c = 0; c <= vc.frozenLast; c++) cols.push({ c, left: offs[c] + view.left, frozen: true });
-  for (let c = vc.first; c <= vc.last; c++) cols.push({ c, left: offs[c], frozen: false });
+  for (let c = 0; c <= vc.frozenLast; c++) {
+    if (hiddenCols[c]) continue;
+    cols.push({ c, left: offs[c] + view.left, width: offs[c + 1] - offs[c], frozen: true });
+  }
+  for (let c = vc.first; c <= vc.last; c++) {
+    if (hiddenCols[c]) continue;
+    cols.push({ c, left: offs[c], width: offs[c + 1] - offs[c], frozen: false });
+  }
   // 合并区只渲染锚点格（按整块宽高），被覆盖的格跳过，点选由锚点格命中
   const hidden = new Set();
   const anchors = new Set();
@@ -232,7 +276,7 @@ const cells = computed(() => {
     for (const col of cols) {
       const tag = row.r + ',' + col.c;
       if (hidden.has(tag) || anchors.has(tag)) continue;
-      push(row.r, col.c, col.left, row.top, offs[col.c + 1] - offs[col.c], ROW_H, row.frozen || col.frozen, false);
+      push(row.r, col.c, col.left, row.top, col.width, row.height, row.frozen || col.frozen, false);
     }
   }
   const firstRow = rows.length ? rows[0].r : 0;
@@ -243,7 +287,7 @@ const cells = computed(() => {
     if (m.r2 < firstRow || m.r1 > lastRow || m.c2 < firstCol || m.c1 > lastCol) continue;
     const rf = m.r1 <= vr.frozenLast;
     const cf = m.c1 <= vc.frozenLast;
-    push(m.r1, m.c1, offs[m.c1] + (cf ? view.left : 0), m.r1 * ROW_H + (rf ? view.top : 0), offs[m.c2 + 1] - offs[m.c1], (m.r2 - m.r1 + 1) * ROW_H, rf || cf, true);
+    push(m.r1, m.c1, offs[m.c1] + (cf ? view.left : 0), ro[m.r1] + (rf ? view.top : 0), offs[m.c2 + 1] - offs[m.c1], ro[m.r2 + 1] - ro[m.r1], rf || cf, true);
   }
   return list;
 });
@@ -281,6 +325,10 @@ function cellClass(cell) {
       'is-strike': st.strike,
       'is-super': st.script === 'super',
       'is-sub': st.script === 'sub',
+      'is-wrap': !!(st.wrap || (cell.text && String(cell.text).includes('\n'))),
+      'is-valign-top': st.valign === 'top',
+      'is-valign-middle': st.valign === 'middle',
+      'is-valign-bottom': st.valign === 'bottom',
       'is-editing': cell.editing,
       'is-frozen': cell.frozen,
       'is-merged': cell.merged,
@@ -297,7 +345,8 @@ function bandBoxes(r1, c1, r2, c2) {
   const f = fr.value;
   const g = fc.value;
   const offs = offsets.value;
-  const fh = f * ROW_H;
+  const ro = rowOffsets.value;
+  const fh = ro[f];
   const fw = offs[g];
   const rowBands = [];
   if (r1 < f) rowBands.push([r1, Math.min(r2, f - 1), true]);
@@ -311,14 +360,14 @@ function bandBoxes(r1, c1, r2, c2) {
   for (const [ra, rb, rf] of rowBands) {
     for (const [ca, cb, cf] of colBands) {
       const left = offs[ca] + (cf ? view.left : 0);
-      const top = ra * ROW_H + (rf ? view.top : 0);
-      const clipTop = rf ? 0 : Math.max(0, view.top + fh - ra * ROW_H);
+      const top = ro[ra] + (rf ? view.top : 0);
+      const clipTop = rf ? 0 : Math.max(0, view.top + fh - ro[ra]);
       const clipLeft = cf ? 0 : Math.max(0, view.left + fw - offs[ca]);
       const css = {
         left: left + 'px',
         top: top + 'px',
         width: offs[cb + 1] - offs[ca] + 'px',
-        height: (rb - ra + 1) * ROW_H + 'px',
+        height: ro[rb + 1] - ro[ra] + 'px',
       };
       if (clipTop > 0 || clipLeft > 0) css.clipPath = `inset(${clipTop}px 0px 0px ${clipLeft}px)`;
       out.push({ key: `${ra}-${rb}-${ca}-${cb}`, css });
@@ -357,7 +406,7 @@ const antsBoxes = computed(() => {
 // 正编辑单元格、正在调列宽、选区过大或正在拖动时不显示手柄。
 const fill = reactive({ on: false, r: 0, c: 0 });
 const showFillHandle = computed(() => {
-  if (ui.editing || resize.on || fill.on) return false;
+  if (ui.editing || resize.on || rowResize.on || fill.on) return false;
   const b = selBounds.value;
   return (b.r2 - b.r1 + 1) * (b.c2 - b.c1 + 1) < MAX_FILL_CELLS;
 });
@@ -368,21 +417,21 @@ const fillHandleStyle = computed(() => {
   const fcol = b.c2 < fc.value;
   return {
     left: offsets.value[b.c2 + 1] + (fcol ? view.left : 0) + 'px',
-    top: (b.r2 + 1) * ROW_H + (frow ? view.top : 0) + 'px',
+    top: rowOffsets.value[b.r2 + 1] + (frow ? view.top : 0) + 'px',
   };
 });
 // ---------- 拖动移动选区 ----------
 // 选区左上角的小圆点手柄：按住拖到目标位置后松手，整块内容（含公式与样式）平移过去。
 const move = reactive({ on: false, dr: 0, dc: 0, r: 0, c: 0 });
 const moveBounds = computed(() => mergeBounds(selBounds.value.r1, selBounds.value.c1, selBounds.value.r2, selBounds.value.c2));
-const showMoveHandle = computed(() => !ui.editing && !resize.on && !fill.on && !move.on);
+const showMoveHandle = computed(() => !ui.editing && !resize.on && !rowResize.on && !fill.on && !move.on);
 const moveHandleStyle = computed(() => {
   const b = moveBounds.value;
   const frow = b.r1 < fr.value;
   const fcol = b.c1 < fc.value;
   return {
     left: offsets.value[b.c1] + (fcol ? view.left : 0) - 7 + 'px',
-    top: b.r1 * ROW_H + (frow ? view.top : 0) - 7 + 'px',
+    top: rowOffsets.value[b.r1] + (frow ? view.top : 0) - 7 + 'px',
   };
 });
 const movePreviewBoxes = computed(() => {
@@ -457,16 +506,26 @@ function textWidthOf(text) {
   for (const ch of String(text)) w += ch.codePointAt(0) > 0x2e7f ? 14.5 : 8.4;
   return w;
 }
+const editorWrap = computed(() => {
+  const ed = ui.editing;
+  if (!ed) return false;
+  const cell = state.cells[keyOf(ed.r, ed.c)];
+  const st = (cell && cell.style) || {};
+  return !!(st.wrap || String(ed.draft).includes('\n'));
+});
 const editorStyle = computed(() => {
   const ed = ui.editing;
   if (!ed) return null;
   const offs = offsets.value;
+  const ro = rowOffsets.value;
   const m = mergeAt(ed.r, ed.c);
   const c2 = m ? m.c2 : ed.c;
-  const rowsN = m ? m.r2 - m.r1 + 1 : 1;
-  const w = Math.max(offs[c2 + 1] - offs[ed.c], textWidthOf(ed.draft) + 34);
+  const r2 = m ? m.r2 : ed.r;
+  const cellW = offs[c2 + 1] - offs[ed.c];
+  const wrapOn = editorWrap.value;
+  const w = wrapOn ? cellW : Math.max(cellW, textWidthOf(ed.draft) + 34);
   const left = offs[ed.c] + (ed.c < fc.value ? view.left : 0);
-  const top = ed.r * ROW_H + (ed.r < fr.value ? view.top : 0);
+  const top = ro[ed.r] + (ed.r < fr.value ? view.top : 0);
   const cell = state.cells[keyOf(ed.r, ed.c)];
   const st = (cell && cell.style) || {};
   const family = st.font || state.defaultFont.font;
@@ -475,7 +534,7 @@ const editorStyle = computed(() => {
     left: left + 'px',
     top: top + 'px',
     width: w + 'px',
-    height: rowsN * ROW_H + 'px',
+    height: ro[r2 + 1] - ro[ed.r] + 'px',
     ...(family ? { fontFamily: family } : null),
     ...(size && size !== 13 ? { fontSize: size + 'px' } : null),
   };
@@ -498,9 +557,10 @@ function revealCell(r, c) {
   const mm = mergeAt(r, c);
   if (mm) { r = mm.r2; c = mm.c2; }
   const offs = offsets.value;
+  const ro = rowOffsets.value;
   const f = fr.value;
   const g = fc.value;
-  const fh = f * ROW_H;
+  const fh = ro[f];
   const fw = offs[g];
   let sl = el.scrollLeft;
   let st = el.scrollTop;
@@ -511,8 +571,8 @@ function revealCell(r, c) {
     else if (right > sl + el.clientWidth) sl = right - el.clientWidth;
   }
   if (r >= f) {
-    const top = r * ROW_H;
-    const bottom = top + ROW_H;
+    const top = ro[r];
+    const bottom = ro[r + 1];
     if (top < st + fh) st = top - fh;
     else if (bottom > st + el.clientHeight) st = bottom - el.clientHeight;
   }
@@ -562,8 +622,10 @@ onUnmounted(() => {
   stopCellTracking();
   stopTouchTracking();
   stopResizeTracking();
+  stopRowResizeTracking();
   stopFillTracking();
   document.body.classList.remove('is-resizing');
+  document.body.classList.remove('is-resizing-row');
 });
 
 // ---------- 行内编辑 ----------
@@ -579,6 +641,21 @@ function onEditorInput(e) {
 
 function onEditorKey(e) {
   if (e.isComposing || e.keyCode === 229) return; // 输入法组词中，按键交给输入法
+  if (e.key === 'Enter' && e.altKey) {
+    // Alt+Enter：在编辑框内换行（单元格内手动换行）
+    e.preventDefault();
+    e.stopPropagation();
+    const el = e.target;
+    const start = typeof el.selectionStart === 'number' ? el.selectionStart : String(el.value).length;
+    const end = typeof el.selectionEnd === 'number' ? el.selectionEnd : start;
+    const next = String(el.value).slice(0, start) + '\n' + String(el.value).slice(end);
+    setDraft(next);
+    nextTick(() => {
+      const ed = editorEl.value;
+      if (ed) ed.setSelectionRange(start + 1, start + 1);
+    });
+    return;
+  }
   if (e.key === 'Enter') {
     e.preventDefault();
     e.stopPropagation();
@@ -803,7 +880,15 @@ function pointerToCell(e) {
   const offs = offsets.value;
   let c = 0;
   while (c < COLS - 1 && offs[c + 1] <= x) c++;
-  const r = clamp(Math.floor(y / ROW_H), 0, ROWS - 1);
+  const ro = rowOffsets.value;
+  let lo = 0;
+  let hi = ROWS - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (ro[mid] <= y) lo = mid;
+    else hi = mid - 1;
+  }
+  const r = clamp(lo, 0, ROWS - 1);
   return { r, c };
 }
 
@@ -925,6 +1010,58 @@ function onResizeUp() {
   setColumnWidth(resize.c, finalW);
 }
 
+// ---------- 行高拖拽 ----------
+const rowResize = reactive({ on: false, r: 0, startY: 0, startH: 0, current: 0, moved: false });
+let rowResizeTracking = false;
+
+function startRowResize(e, r) {
+  if (e.button !== undefined && e.button !== 0) return;
+  rowResize.on = true;
+  rowResize.r = r;
+  rowResize.startY = e.clientY;
+  rowResize.startH = rowHeightAt(r);
+  rowResize.current = rowResize.startH;
+  rowResize.moved = false;
+  document.body.classList.add('is-resizing-row');
+  focus();
+  if (!rowResizeTracking) {
+    rowResizeTracking = true;
+    window.addEventListener('pointermove', onRowResizeMove);
+    window.addEventListener('pointerup', onRowResizeUp);
+    window.addEventListener('pointercancel', onRowResizeUp);
+  }
+}
+
+function stopRowResizeTracking() {
+  if (!rowResizeTracking) return;
+  rowResizeTracking = false;
+  window.removeEventListener('pointermove', onRowResizeMove);
+  window.removeEventListener('pointerup', onRowResizeUp);
+  window.removeEventListener('pointercancel', onRowResizeUp);
+}
+
+function onRowResizeMove(e) {
+  if (!rowResize.on) return;
+  const h = clamp(Math.round(rowResize.startH + e.clientY - rowResize.startY), MIN_ROW_H, MAX_ROW_H);
+  if (h !== rowResize.current) {
+    rowResize.current = h;
+    rowResize.moved = true;
+    previewRowHeight(rowResize.r, h);
+  }
+}
+
+function onRowResizeUp() {
+  stopRowResizeTracking();
+  if (!rowResize.on) return;
+  rowResize.on = false;
+  document.body.classList.remove('is-resizing-row');
+  suppressClick = Date.now();
+  if (!rowResize.moved) return;
+  const finalH = rowResize.current;
+  previewRowHeight(rowResize.r, rowResize.startH);
+  setRowHeight(rowResize.r, finalH);
+}
+
 // ---------- 行列标题 ----------
 function onRowHeadClick(r, e) {
   if (ui.editing) commitEditing(0);
@@ -967,8 +1104,31 @@ function lastUsedCell() {
   return { r, c };
 }
 
+function stepVisible(start, delta, hidden, total) {
+  if (!delta) return start;
+  const dir = Math.sign(delta);
+  let t = start;
+  let remaining = Math.abs(delta);
+  while (remaining > 0) {
+    t += dir;
+    if (t < 0 || t >= total) return clamp(t, 0, total - 1);
+    if (!hidden[t]) remaining--;
+  }
+  return t;
+}
+
 function moveSel(dr, dc, extend) {
-  moveSelection(dr, dc, extend);
+  let adr = dr;
+  let adc = dc;
+  if (dr) {
+    const base = extend ? ui.focus.r : ui.anchor.r;
+    adr = stepVisible(base, dr, state.hiddenRows, ROWS) - base;
+  }
+  if (dc) {
+    const base = extend ? ui.focus.c : ui.anchor.c;
+    adc = stepVisible(base, dc, state.hiddenCols, COLS) - base;
+  }
+  moveSelection(adr, adc, extend);
   revealCell(extend ? ui.focus.r : ui.anchor.r, extend ? ui.focus.c : ui.anchor.c);
 }
 
@@ -1162,10 +1322,11 @@ function onPaste(e) {
           :key="h.r"
           class="row-head"
           :class="{ 'is-active': h.active, 'is-frozen': h.frozen }"
-          :style="{ top: h.top + 'px' }"
+          :style="{ top: h.top + 'px', height: h.height + 'px' }"
           @click="onRowHeadClick(h.r, $event)"
         >
           {{ h.r + 1 }}
+          <span class="row-resize" :class="{ 'is-on': rowResize.on && rowResize.r === h.r }" @pointerdown.stop.prevent="startRowResize($event, h.r)" @click.stop></span>
         </div>
       </div>
     </div>
@@ -1237,20 +1398,23 @@ function onPaste(e) {
           @pointerdown.stop.prevent="startFill($event)"
         ></button>
 
-        <input
+        <textarea
           v-if="ui.editing && editorStyle"
           ref="editorEl"
           class="cell-editor"
+          :class="{ 'is-wrap': editorWrap }"
           :style="editorStyle"
           :value="ui.editing.draft"
+          rows="1"
           aria-label="编辑单元格"
           spellcheck="false"
           autocomplete="off"
           autocapitalize="off"
+          wrap="off"
           @input="onEditorInput"
           @keydown="onEditorKey"
           @blur="onEditorBlur"
-        />
+        ></textarea>
       </div>
     </div>
   </div>

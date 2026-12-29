@@ -17,6 +17,15 @@ import {
   setDefaultFont,
   DEFAULT_FONT,
   applySelectionBorder,
+  setRowsHeight,
+  setColsWidth,
+  autoFitRows,
+  autoFitColumns,
+  resetColumnWidths,
+  hideRows,
+  unhideRows,
+  hideCols,
+  unhideCols,
   insertRows,
   deleteRows,
   insertCols,
@@ -88,6 +97,66 @@ const fontLabel = computed(() => currentFont.value || '默认字体');
 const borderLine = ref('thin');
 const borderColor = ref('#1b2a23');
 const borderPainting = computed(() => !!ui.borderPaint);
+
+const layoutRowH = ref('');
+const layoutColW = ref('');
+const valign = computed(() => style.value.valign || 'middle');
+const isWrap = computed(() => !!style.value.wrap);
+
+function setVAlign(v) {
+  applyStyleToSelection({ valign: v === 'middle' ? null : v });
+  focusGrid();
+}
+function toggleWrap() {
+  applyStyleToSelection({ wrap: style.value.wrap ? null : true });
+  focusGrid();
+}
+function applyRowH() {
+  const h = Number(layoutRowH.value);
+  if (!Number.isFinite(h) || h <= 0) return;
+  setRowsHeight(null, h);
+  openPanel.value = null;
+  focusGrid();
+}
+function applyColW() {
+  const w = Number(layoutColW.value);
+  if (!Number.isFinite(w) || w <= 0) return;
+  setColsWidth(null, w);
+  openPanel.value = null;
+  focusGrid();
+}
+function doAutoFitRows() {
+  autoFitRows();
+  focusGrid();
+}
+function doAutoFitCols() {
+  autoFitColumns();
+  focusGrid();
+}
+function doResetColW() {
+  resetColumnWidths();
+  focusGrid();
+}
+function doHideRows() {
+  const b = selBounds.value;
+  hideRows(b.r1, b.r2);
+  focusGrid();
+}
+function doUnhideRows() {
+  const b = selBounds.value;
+  unhideRows(b.r1, b.r2);
+  focusGrid();
+}
+function doHideCols() {
+  const b = selBounds.value;
+  hideCols(b.c1, b.c2);
+  focusGrid();
+}
+function doUnhideCols() {
+  const b = selBounds.value;
+  unhideCols(b.c1, b.c2);
+  focusGrid();
+}
 
 function applyBorder(mode) {
   applySelectionBorder(mode, { s: borderLine.value, c: borderColor.value });
@@ -909,6 +978,63 @@ watch(activeKey, () => {
     <button type="button" class="icon-btn" :class="{ 'icon-btn-on': align === 'right' }" title="右对齐" aria-label="右对齐" :aria-pressed="align === 'right'" @mousedown.prevent @click="setAlign('right')">
       <Icon name="alignRight" />
     </button>
+
+    <!-- 布局：垂直对齐、自动换行、行高 / 列宽、隐藏与取消隐藏 -->
+    <div class="relative">
+      <button
+        type="button"
+        class="fmt-btn tb-layout-btn"
+        :class="{ 'is-open': openPanel === 'layout' }"
+        title="单元格布局"
+        aria-label="单元格布局"
+        aria-haspopup="true"
+        :aria-expanded="openPanel === 'layout'"
+        @mousedown.prevent
+        @click="togglePanel('layout')"
+      >
+        <span>布局</span>
+        <Icon name="chevronDown" :size="14" :stroke="2" />
+      </button>
+      <div v-if="openPanel === 'layout'" class="tb-panel tb-layout-panel" role="group" aria-label="单元格布局">
+        <div class="tb-layout-row">
+          <span class="text-12px text-muted w-46px">垂直</span>
+          <button type="button" class="fmt-item tb-valign-top" :class="{ 'is-on': valign === 'top' }" :aria-pressed="valign === 'top'" @mousedown.prevent @click="setVAlign('top')">靠上</button>
+          <button type="button" class="fmt-item tb-valign-middle" :class="{ 'is-on': valign === 'middle' }" :aria-pressed="valign === 'middle'" @mousedown.prevent @click="setVAlign('middle')">居中</button>
+          <button type="button" class="fmt-item tb-valign-bottom" :class="{ 'is-on': valign === 'bottom' }" :aria-pressed="valign === 'bottom'" @mousedown.prevent @click="setVAlign('bottom')">靠下</button>
+        </div>
+        <button type="button" class="fmt-item tb-wrap" :class="{ 'is-on': isWrap }" :aria-pressed="isWrap" @mousedown.prevent @click="toggleWrap">
+          <span class="flex-1 text-left">自动换行</span>
+        </button>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
+        <div class="tb-layout-row">
+          <label class="text-12px text-muted w-46px" for="tb-row-h">行高</label>
+          <input id="tb-row-h" v-model="layoutRowH" class="tb-row-h flex-1" type="number" min="16" max="400" placeholder="像素" @keydown.enter.prevent="applyRowH" />
+          <button type="button" class="fmt-item tb-row-h-apply" @mousedown.prevent @click="applyRowH">应用</button>
+        </div>
+        <div class="tb-layout-row">
+          <span class="text-12px text-muted w-46px"></span>
+          <button type="button" class="fmt-item tb-row-autofit flex-1" @mousedown.prevent @click="doAutoFitRows">自动行高</button>
+          <button type="button" class="fmt-item tb-row-hide flex-1" @mousedown.prevent @click="doHideRows">隐藏行</button>
+          <button type="button" class="fmt-item tb-row-unhide flex-1" @mousedown.prevent @click="doUnhideRows">取消隐藏行</button>
+        </div>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
+        <div class="tb-layout-row">
+          <label class="text-12px text-muted w-46px" for="tb-col-w">列宽</label>
+          <input id="tb-col-w" v-model="layoutColW" class="tb-col-w flex-1" type="number" min="40" max="480" placeholder="像素" @keydown.enter.prevent="applyColW" />
+          <button type="button" class="fmt-item tb-col-w-apply" @mousedown.prevent @click="applyColW">应用</button>
+        </div>
+        <div class="tb-layout-row">
+          <span class="text-12px text-muted w-46px"></span>
+          <button type="button" class="fmt-item tb-col-autofit flex-1" @mousedown.prevent @click="doAutoFitCols">自动列宽</button>
+          <button type="button" class="fmt-item tb-col-reset flex-1" @mousedown.prevent @click="doResetColW">标准列宽</button>
+        </div>
+        <div class="tb-layout-row">
+          <span class="text-12px text-muted w-46px"></span>
+          <button type="button" class="fmt-item tb-col-hide flex-1" @mousedown.prevent @click="doHideCols">隐藏列</button>
+          <button type="button" class="fmt-item tb-col-unhide flex-1" @mousedown.prevent @click="doUnhideCols">取消隐藏列</button>
+        </div>
+      </div>
+    </div>
 
     <span class="tb-sep" aria-hidden="true"></span>
 

@@ -138,7 +138,7 @@ describe('组件：网格', () => {
     target.element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 2 }));
     await nextTick();
     expect(S.ui.editing).toMatchObject({ r, c, draft: '', focus: true });
-    const editor = wrapper.find('input.cell-editor');
+    const editor = wrapper.find('.cell-editor');
     expect(editor.exists()).toBe(true);
     await editor.setValue('你好');
     await editor.trigger('keydown', { key: 'Enter' });

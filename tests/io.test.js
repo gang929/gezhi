@@ -234,7 +234,7 @@ describe('导入导出 .xlsx', () => {
     expect(back.cells.D2).toEqual({ raw: '0.988', style: { fmt: 'percent' } });
     expect(back.cells.E2).toEqual({ raw: '3.5', style: { fmt: 'integer' } });
     expect(back.cells.F2).toEqual({ raw: '001' });
-    expect(back.cells.G2).toEqual({ raw: 'line1\nline2 "q" & <x>' });
+    expect(back.cells.G2).toEqual({ raw: 'line1\nline2 "q" & <x>', style: { wrap: true } });
     expect(back.cells.H2).toEqual({ raw: '=1/0' });
     expect(back.cells.A2).toEqual({ raw: '餐饮', style: { fill: '#f2b84b' } });
     expect(back.cells.I2).toBeUndefined();

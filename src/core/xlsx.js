@@ -22,6 +22,9 @@ const COLS = 52;
 const MIN_COL_W = 40;
 const DEFAULT_COL_W = 96;
 const MAX_COL_W = 480;
+const ROW_H = 28;
+const MIN_ROW_H = 16;
+const MAX_ROW_H = 400;
 
 const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const NS_MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -102,7 +105,7 @@ function buildXfOf(sheets) {
   const fillMap = new Map();
   const borders = [null];
   const borderMap = new Map([['', 0]]);
-  const xfs = [{ numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, align: '' }];
+  const xfs = [{ numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, align: '', valign: '', wrap: false }];
   const xfMap = new Map([[styleKey(null), 0]]);
   const numFmts = []; // { id, code }
   const numFmtByCode = new Map();
@@ -183,7 +186,8 @@ function buildXfOf(sheets) {
       }
     }
     const id = xfs.length;
-    xfs.push({ numFmtId, fontId, fillId, borderId, align: style.align || '' });
+    const valign = style.valign === 'top' || style.valign === 'middle' || style.valign === 'bottom' ? style.valign : '';
+    xfs.push({ numFmtId, fontId, fillId, borderId, align: style.align || '', valign, wrap: !!style.wrap });
     xfMap.set(key, id);
     return id;
   };
@@ -226,6 +230,8 @@ function styleKey(style) {
     style.color || '',
     style.fill || '',
     style.align || '',
+    style.valign || '',
+    style.wrap ? 1 : 0,
     borderKeyOf(style.border),
   ].join('|');
 }
@@ -309,8 +315,12 @@ function stylesXml(xfOf) {
         if (x.fontId) a.push('applyFont="1"');
         if (x.fillId) a.push('applyFill="1"');
         if (x.borderId) a.push('applyBorder="1"');
-        if (x.align) a.push('applyAlignment="1"');
-        return x.align ? `<xf ${a.join(' ')}><alignment horizontal="${x.align}"/></xf>` : `<xf ${a.join(' ')}/>`;
+        const alignAttrs = [];
+        if (x.align) alignAttrs.push(`horizontal="${x.align}"`);
+        if (x.valign) alignAttrs.push(`vertical="${x.valign === 'middle' ? 'center' : x.valign}"`);
+        if (x.wrap) alignAttrs.push('wrapText="1"');
+        if (alignAttrs.length) a.push('applyAlignment="1"');
+        return alignAttrs.length ? `<xf ${a.join(' ')}><alignment ${alignAttrs.join(' ')}/></xf>` : `<xf ${a.join(' ')}/>`;
       })
       .join('') +
     '</cellXfs>';
@@ -327,17 +337,20 @@ function stylesXml(xfOf) {
 // 原样写成数字的原始文本：不带前导零、不是 + 开头（"001"、"+1" 保持文本）
 const PLAIN_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 
-function colsXml(colWidths) {
-  const entries = Object.keys(colWidths || {})
-    .map(Number)
-    .filter((c) => Number.isInteger(c) && c >= 0 && c < COLS)
-    .sort((a, b) => a - b);
+function colsXml(colWidths, hiddenCols) {
+  const widths = colWidths || {};
+  const hidden = hiddenCols || {};
+  const keys = new Set();
+  for (const k of Object.keys(widths)) keys.add(Number(k));
+  for (const k of Object.keys(hidden)) if (hidden[k]) keys.add(Number(k));
+  const entries = [...keys].filter((c) => Number.isInteger(c) && c >= 0 && c < COLS).sort((a, b) => a - b);
   if (!entries.length) return '';
   const items = entries
     .map((c) => {
-      const px = Number(colWidths[c]);
-      const width = Math.max(1, Math.round(((px - 5) / 7) * 100) / 100);
-      return `<col min="${c + 1}" max="${c + 1}" width="${width}" customWidth="1"/>`;
+      const px = Number(widths[c]);
+      const widthPx = Number.isFinite(px) && px > 0 ? px : DEFAULT_COL_W;
+      const width = Math.max(1, Math.round(((widthPx - 5) / 7) * 100) / 100);
+      return `<col min="${c + 1}" max="${c + 1}" width="${width}"${hidden[c] ? ' hidden="1"' : ''} customWidth="1"/>`;
     })
     .join('');
   return `<cols>${items}</cols>`;
@@ -459,6 +472,8 @@ function cfXml(sheet, dxfOf) {
 function sheetXml(sheet, xfOf) {
   const cells = sheet.cells || {};
   const results = sheet.results || {};
+  const rowHeights = sheet.rowHeights || {};
+  const hiddenRows = sheet.hiddenRows || {};
   const byRow = new Map();
   for (const key of Object.keys(cells)) {
     const pos = parseKey(key);
@@ -470,15 +485,35 @@ function sheetXml(sheet, xfOf) {
     if (!byRow.has(pos.r)) byRow.set(pos.r, []);
     byRow.get(pos.r).push({ r: pos.r, c: pos.c, raw, style: cell.style });
   }
-  const rows = [...byRow.keys()]
+  // 有自定义行高 / 隐藏行但没有单元格的行也要写出
+  const rowSet = new Set(byRow.keys());
+  for (const k of Object.keys(rowHeights)) {
+    const r = Number(k);
+    if (Number.isInteger(r) && r >= 0 && r < ROWS) rowSet.add(r);
+  }
+  for (const k of Object.keys(hiddenRows)) {
+    if (!hiddenRows[k]) continue;
+    const r = Number(k);
+    if (Number.isInteger(r) && r >= 0 && r < ROWS) rowSet.add(r);
+  }
+  const rows = [...rowSet]
     .sort((a, b) => a - b)
     .map((r) => {
-      const items = byRow
-        .get(r)
+      const items = (byRow.get(r) || [])
         .sort((a, b) => a.c - b.c)
-        .map((cell) => cellXml(cell, results[keyOf(cell.r, cell.c)], xfOf(cell.style)))
+        .map((cell) => {
+          // 原文含手动换行符时按自动换行导出，保证 Excel 里也能多行显示
+          const st = cell.raw.includes('\n') && !(cell.style && cell.style.wrap) ? { ...(cell.style || {}), wrap: true } : cell.style;
+          return cellXml(cell, results[keyOf(cell.r, cell.c)], xfOf(st));
+        })
         .join('');
-      return `<row r="${r + 1}">${items}</row>`;
+      const attrs = [`r="${r + 1}"`];
+      const ht = Number(rowHeights[r]);
+      if (Number.isFinite(ht) && ht > 0) {
+        attrs.push(`ht="${Math.round(ht * 0.75 * 100) / 100}"`, 'customHeight="1"');
+      }
+      if (hiddenRows[r]) attrs.push('hidden="1"');
+      return items ? `<row ${attrs.join(' ')}>${items}</row>` : `<row ${attrs.join(' ')}/>`;
     })
     .join('');
   const merges = (Array.isArray(sheet.merges) ? sheet.merges : []).filter(
@@ -488,7 +523,7 @@ function sheetXml(sheet, xfOf) {
     ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${colLetters(m.c1)}${m.r1 + 1}:${colLetters(m.c2)}${m.r2 + 1}"/>`).join('')}</mergeCells>`
     : '';
   const cf = cfXml(sheet, xfOf.dxfOf);
-  return `${XML_HEAD}<worksheet xmlns="${NS_MAIN}">${sheetViewsXml(sheet)}${colsXml(sheet.colWidths)}<sheetData>${rows}</sheetData>${mergeXml}${cf}</worksheet>`;
+  return `${XML_HEAD}<worksheet xmlns="${NS_MAIN}">${sheetViewsXml(sheet)}${colsXml(sheet.colWidths, sheet.hiddenCols)}<sheetData>${rows}</sheetData>${mergeXml}${cf}</worksheet>`;
 }
 
 // sheets: [{ name, cells, colWidths, results }]，results 是该表的求值结果（公式缓存值用）
@@ -724,6 +759,9 @@ function parseStyles(xml) {
       const border = styles.borders[Number(a.borderId) || 0];
       if (border) style.border = { ...border };
       if (a.horizontal === 'left' || a.horizontal === 'center' || a.horizontal === 'right') style.align = a.horizontal;
+      if (a.vertical === 'top' || a.vertical === 'bottom') style.valign = a.vertical;
+      else if (a.vertical === 'center') style.valign = 'middle';
+      if (a.wrapText === '1' || a.wrapText === 'true') style.wrap = true;
       const numFmtId = Number(a.numFmtId) || 0;
       const fmt = fmtFromNumFmt(numFmtId, styles.numFmts[numFmtId]);
       if (fmt) style.fmt = fmt;
@@ -861,6 +899,9 @@ function cfRuleFromXml(a, formulas, styles) {
 function parseSheet(xml, shared, styles) {
   const cells = {};
   const colWidths = {};
+  const rowHeights = {};
+  const hiddenRows = {};
+  const hiddenCols = {};
   // 冻结窗格：只认 state="frozen" 的 pane，xSplit / ySplit 是冻结的列数 / 行数
   let frozenRows = 0;
   let frozenCols = 0;
@@ -877,13 +918,16 @@ function parseSheet(xml, shared, styles) {
   if (colsBlock) {
     for (const m of colsBlock[1].matchAll(/<col\b[^>]*\/>/g)) {
       const a = attrs(m[0]);
+      const min = Math.max(1, Number(a.min) || 1);
+      const max = Math.min(COLS, Number(a.max) || min);
+      if (a.hidden === '1' || a.hidden === 'true') {
+        for (let c = min; c <= max; c++) hiddenCols[c - 1] = true;
+      }
       if (a.width === undefined || a.customWidth === '0' || a.customWidth === 'false') continue;
       const width = Number(a.width);
       if (!Number.isFinite(width) || width <= 0) continue;
       const px = clamp(Math.round(width * 7 + 5), MIN_COL_W, MAX_COL_W);
       if (px === DEFAULT_COL_W) continue;
-      const min = Math.max(1, Number(a.min) || 1);
-      const max = Math.min(COLS, Number(a.max) || min);
       for (let c = min; c <= max; c++) colWidths[c - 1] = px;
     }
   }
@@ -897,6 +941,16 @@ function parseSheet(xml, shared, styles) {
     const ra = attrs(openTag);
     const rowIdx = ra.r ? Number(ra.r) - 1 : lastRow + 1;
     lastRow = Number.isFinite(rowIdx) ? rowIdx : lastRow + 1;
+    if (Number.isInteger(rowIdx) && rowIdx >= 0 && rowIdx < ROWS) {
+      if (ra.hidden === '1' || ra.hidden === 'true') hiddenRows[rowIdx] = true;
+      if (ra.ht !== undefined && ra.customHeight !== '0' && ra.customHeight !== 'false') {
+        const pt = Number(ra.ht);
+        if (Number.isFinite(pt) && pt > 0) {
+          const px = clamp(Math.round((pt * 4) / 3), MIN_ROW_H, MAX_ROW_H);
+          if (px !== ROW_H) rowHeights[rowIdx] = px;
+        }
+      }
+    }
     const inner = rm[1] || '';
     let lastCol = -1;
     for (const cm of inner.matchAll(/<c\b[^>]*\/>|<c\b[^>]*>([\s\S]*?)<\/c>/g)) {
@@ -1000,7 +1054,7 @@ function parseSheet(xml, shared, styles) {
       }
     }
   }
-  return { cells, colWidths, frozenRows, frozenCols, merges, cf };
+  return { cells, colWidths, frozenRows, frozenCols, merges, cf, rowHeights, hiddenRows, hiddenCols };
 }
 
 // bytes: Uint8Array（或 ArrayBuffer）→ { sheets: [{ name, cells, colWidths }] }；格式不对时抛 Error
@@ -1042,6 +1096,9 @@ export function readXLSX(bytes) {
     // 冻结字段只在非 0 时出现，保持与工作簿工作表结构一致（缺省 = 不冻结）
     if (parsed.frozenRows) sheet.frozenRows = parsed.frozenRows;
     if (parsed.frozenCols) sheet.frozenCols = parsed.frozenCols;
+    if (Object.keys(parsed.rowHeights).length) sheet.rowHeights = parsed.rowHeights;
+    if (Object.keys(parsed.hiddenRows).length) sheet.hiddenRows = parsed.hiddenRows;
+    if (Object.keys(parsed.hiddenCols).length) sheet.hiddenCols = parsed.hiddenCols;
     if (parsed.merges && parsed.merges.length) sheet.merges = parsed.merges;
     if (parsed.cf && parsed.cf.length) sheet.cf = parsed.cf;
     sheets.push(sheet);

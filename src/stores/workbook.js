@@ -18,6 +18,8 @@ export const ROW_HEADER_W = 48;
 export const DEFAULT_COL_W = 96;
 export const MIN_COL_W = 40;
 export const MAX_COL_W = 480;
+export const MIN_ROW_H = 16;
+export const MAX_ROW_H = 400;
 export const HISTORY_LIMIT = 100;
 export const STORAGE_KEY = 'gezhi.workbook.v2';
 export const LEGACY_V1_KEY = 'gezhi.workbook.v1';
@@ -61,6 +63,33 @@ export const state = reactive({
   set colWidths(v) {
     const s = activeSheet();
     if (s) s.colWidths = v;
+  },
+  get rowHeights() {
+    return curSheet().rowHeights || EMPTY_MAP;
+  },
+  set rowHeights(v) {
+    const s = activeSheet();
+    if (!s) return;
+    if (v && Object.keys(v).length) s.rowHeights = v;
+    else delete s.rowHeights;
+  },
+  get hiddenRows() {
+    return curSheet().hiddenRows || EMPTY_MAP;
+  },
+  set hiddenRows(v) {
+    const s = activeSheet();
+    if (!s) return;
+    if (v && Object.keys(v).length) s.hiddenRows = v;
+    else delete s.hiddenRows;
+  },
+  get hiddenCols() {
+    return curSheet().hiddenCols || EMPTY_MAP;
+  },
+  set hiddenCols(v) {
+    const s = activeSheet();
+    if (!s) return;
+    if (v && Object.keys(v).length) s.hiddenCols = v;
+    else delete s.hiddenCols;
   },
   // 冻结窗格：冻结的行数 / 列数（0 表示不冻结），只读入口，修改走 freeze 系列动作
   get frozenRows() {
@@ -303,6 +332,8 @@ export function sanitizeStyle(s) {
   if (typeof s.size === 'number' && Number.isFinite(s.size) && s.size >= 6 && s.size <= 96) out.size = Math.trunc(s.size);
   if (s.strike === true) out.strike = true;
   if (s.script === 'super' || s.script === 'sub') out.script = s.script;
+  if (s.valign === 'top' || s.valign === 'middle' || s.valign === 'bottom') out.valign = s.valign;
+  if (s.wrap === true) out.wrap = true;
   const border = sanitizeBorder(s.border);
   if (border) out.border = border;
   if (FMT_KEYS.includes(s.fmt)) out.fmt = s.fmt;
@@ -341,6 +372,30 @@ export function sanitizeWidths(input) {
     if (!Number.isInteger(c) || c < 0 || c >= COLS || !Number.isFinite(w)) continue;
     const cw = clamp(Math.round(w), MIN_COL_W, MAX_COL_W);
     if (cw !== DEFAULT_COL_W) out[c] = cw;
+  }
+  return out;
+}
+
+export function sanitizeRowHeights(input) {
+  const out = {};
+  if (!input || typeof input !== 'object') return out;
+  for (const k of Object.keys(input)) {
+    const r = Number(k);
+    const h = Number(input[k]);
+    if (!Number.isInteger(r) || r < 0 || r >= ROWS || !Number.isFinite(h)) continue;
+    const hh = clamp(Math.round(h), MIN_ROW_H, MAX_ROW_H);
+    if (hh !== ROW_H) out[r] = hh;
+  }
+  return out;
+}
+
+export function sanitizeHidden(input, total) {
+  const out = {};
+  if (!input || typeof input !== 'object') return out;
+  for (const k of Object.keys(input)) {
+    const i = Number(k);
+    if (!Number.isInteger(i) || i < 0 || i >= total || !input[k]) continue;
+    out[i] = true;
   }
   return out;
 }
@@ -407,6 +462,12 @@ export function sanitizeSheets(input) {
     const name = dedupeSheetName(base, usedNames);
     usedNames.add(name.toLowerCase());
     const entry = { id, name, cells: sanitizeCells(raw.cells), colWidths: sanitizeWidths(raw.colWidths) };
+    const rowHeights = sanitizeRowHeights(raw.rowHeights);
+    if (Object.keys(rowHeights).length) entry.rowHeights = rowHeights;
+    const hiddenRows = sanitizeHidden(raw.hiddenRows, ROWS);
+    if (Object.keys(hiddenRows).length) entry.hiddenRows = hiddenRows;
+    const hiddenCols = sanitizeHidden(raw.hiddenCols, COLS);
+    if (Object.keys(hiddenCols).length) entry.hiddenCols = hiddenCols;
     const frozenRows = sanitizeFrozen(raw.frozenRows, ROWS);
     const frozenCols = sanitizeFrozen(raw.frozenCols, COLS);
     if (frozenRows) entry.frozenRows = frozenRows;
@@ -819,22 +880,25 @@ function shiftCells(cells, op) {
 }
 
 // 列宽跟着列一起搬：插入时后移，删除时被删列丢弃、之后的左移
-function shiftWidths(widths, op) {
+function shiftIndexed(map, op, total) {
   const out = {};
   const end = op.at + op.count;
-  for (const k of Object.keys(widths)) {
-    let c = Number(k);
-    if (!Number.isInteger(c)) continue;
+  for (const k of Object.keys(map || {})) {
+    let i = Number(k);
+    if (!Number.isInteger(i)) continue;
     if (op.mode === 'insert') {
-      if (c >= op.at) c += op.count;
+      if (i >= op.at) i += op.count;
     } else {
-      if (c >= op.at && c < end) continue;
-      if (c >= end) c -= op.count;
+      if (i >= op.at && i < end) continue;
+      if (i >= end) i -= op.count;
     }
-    if (c < 0 || c >= COLS) continue;
-    out[c] = widths[k];
+    if (i < 0 || i >= total) continue;
+    out[i] = map[k];
   }
   return out;
+}
+function shiftWidths(widths, op) {
+  return shiftIndexed(widths, op, COLS);
 }
 
 // 表格末尾若干行/列里是否还有数据（插入会把它们挤出去）
@@ -871,7 +935,19 @@ function structuralEdit(axis, mode, at, count) {
     const sheet = activeSheet();
     if (!sheet) return;
     sheet.cells = shiftAllFormulas(shiftCells(sheet.cells, op), op);
-    if (axis === 'col') sheet.colWidths = shiftWidths(sheet.colWidths || {}, op);
+    if (axis === 'col') {
+      sheet.colWidths = shiftWidths(sheet.colWidths || {}, op);
+      const hc = shiftIndexed(sheet.hiddenCols || {}, op, COLS);
+      if (Object.keys(hc).length) sheet.hiddenCols = hc;
+      else delete sheet.hiddenCols;
+    } else {
+      const rh = shiftIndexed(sheet.rowHeights || {}, op, ROWS);
+      if (Object.keys(rh).length) sheet.rowHeights = rh;
+      else delete sheet.rowHeights;
+      const hr = shiftIndexed(sheet.hiddenRows || {}, op, ROWS);
+      if (Object.keys(hr).length) sheet.hiddenRows = hr;
+      else delete sheet.hiddenRows;
+    }
     // 冻结边界随行列增删移动：在冻结区内插入时边界下移 / 右移，删除时收缩（不越过表格范围）
     const fk = axis === 'row' ? 'frozenRows' : 'frozenCols';
     const maxF = (axis === 'row' ? ROWS : COLS) - 1;
@@ -1409,6 +1485,186 @@ export function previewColumnWidth(c, width) {
   return true;
 }
 
+// ---------- 行高 / 隐藏行列 / 自动调整 ----------
+export function rowHeightAt(r) {
+  return state.rowHeights[r] || ROW_H;
+}
+
+export function setRowHeight(r, height) {
+  if (!Number.isInteger(r) || r < 0 || r >= ROWS) return false;
+  const h = clamp(Math.round(height), MIN_ROW_H, MAX_ROW_H);
+  return transact(() => {
+    const next = { ...state.rowHeights };
+    if (h === ROW_H) delete next[r];
+    else next[r] = h;
+    state.rowHeights = next;
+  });
+}
+
+// 拖动行高时的实时预览：只改高度，不记撤销、不触发保存
+export function previewRowHeight(r, height) {
+  if (!Number.isInteger(r) || r < 0 || r >= ROWS) return false;
+  const h = clamp(Math.round(height), MIN_ROW_H, MAX_ROW_H);
+  const next = { ...state.rowHeights };
+  if (h === ROW_H) delete next[r];
+  else next[r] = h;
+  state.rowHeights = next;
+  return true;
+}
+
+// 批量设置行高（一次撤销）；rows 省略时用当前选区覆盖的行
+export function setRowsHeight(rows, height) {
+  const list = Array.isArray(rows) ? rows : rowListOfSelection();
+  const h = clamp(Math.round(height), MIN_ROW_H, MAX_ROW_H);
+  if (!Number.isFinite(h)) return false;
+  return transact(() => {
+    const next = { ...state.rowHeights };
+    for (const r of list) {
+      if (!Number.isInteger(r) || r < 0 || r >= ROWS) continue;
+      if (h === ROW_H) delete next[r];
+      else next[r] = h;
+    }
+    state.rowHeights = next;
+  });
+}
+
+// 批量设置列宽（一次撤销）；cols 省略时用当前选区覆盖的列
+export function setColsWidth(cols, width) {
+  const list = Array.isArray(cols) ? cols : colListOfSelection();
+  const w = clamp(Math.round(width), MIN_COL_W, MAX_COL_W);
+  if (!Number.isFinite(w)) return false;
+  return transact(() => {
+    for (const c of list) {
+      if (!Number.isInteger(c) || c < 0 || c >= COLS) continue;
+      if (w === DEFAULT_COL_W) delete state.colWidths[c];
+      else state.colWidths[c] = w;
+    }
+  });
+}
+
+function hideIndexed(getter, setter, a, b, value) {
+  return transact(() => {
+    const cur = { ...getter };
+    for (let i = a; i <= b; i++) {
+      if (value) cur[i] = true;
+      else delete cur[i];
+    }
+    setter(cur);
+  });
+}
+
+export function hideRows(r1, r2) {
+  const a = clamp(Math.min(r1, r2), 0, ROWS - 1);
+  const b = clamp(Math.max(r1, r2), 0, ROWS - 1);
+  if (b - a + 1 >= ROWS) return false; // 不能把整张表都藏起来
+  return hideIndexed(state.hiddenRows, (v) => (state.hiddenRows = v), a, b, true);
+}
+export function unhideRows(r1, r2) {
+  const a = clamp(Math.min(r1, r2), 0, ROWS - 1);
+  const b = clamp(Math.max(r1, r2), 0, ROWS - 1);
+  return hideIndexed(state.hiddenRows, (v) => (state.hiddenRows = v), a, b, false);
+}
+export function hideCols(c1, c2) {
+  const a = clamp(Math.min(c1, c2), 0, COLS - 1);
+  const b = clamp(Math.max(c1, c2), 0, COLS - 1);
+  if (b - a + 1 >= COLS) return false;
+  return hideIndexed(state.hiddenCols, (v) => (state.hiddenCols = v), a, b, true);
+}
+export function unhideCols(c1, c2) {
+  const a = clamp(Math.min(c1, c2), 0, COLS - 1);
+  const b = clamp(Math.max(c1, c2), 0, COLS - 1);
+  return hideIndexed(state.hiddenCols, (v) => (state.hiddenCols = v), a, b, false);
+}
+
+function textPxOf(str) {
+  let w = 0;
+  for (const ch of String(str)) w += ch.codePointAt(0) > 0x2e7f ? 14.5 : 8.4;
+  return w;
+}
+
+// 自动调整列宽：按列内显示文本宽度（中文按 2 字符宽）计算，空列恢复标准宽度
+export function autoFitColumns(cols) {
+  const list = Array.isArray(cols) ? cols : colListOfSelection();
+  const res = results.value;
+  const cells = state.cells;
+  return transact(() => {
+    for (const c of list) {
+      if (!Number.isInteger(c) || c < 0 || c >= COLS) continue;
+      let maxW = 0;
+      for (const key of Object.keys(cells)) {
+        const pos = parseKey(key);
+        if (!pos || pos.c !== c) continue;
+        const cell = cells[key];
+        const out = displayOf(res[key], cell.style && cell.style.fmt);
+        for (const line of String(out.text).split('\n')) maxW = Math.max(maxW, textPxOf(line));
+      }
+      if (maxW === 0) {
+        delete state.colWidths[c];
+        continue;
+      }
+      const w = clamp(Math.round(maxW + 20), MIN_COL_W, MAX_COL_W);
+      if (w === DEFAULT_COL_W) delete state.colWidths[c];
+      else state.colWidths[c] = w;
+    }
+  });
+}
+
+// 标准列宽：清除所选列的自定义宽度，恢复默认列宽
+export function resetColumnWidths(cols) {
+  const list = Array.isArray(cols) ? cols : colListOfSelection();
+  return transact(() => {
+    for (const c of list) {
+      if (Number.isInteger(c) && c >= 0 && c < COLS) delete state.colWidths[c];
+    }
+  });
+}
+
+// 自动行高：自动换行 / 含手动换行的单元格按内容行数估算所需高度，其余恢复默认行高
+export function autoFitRows(rows) {
+  const list = Array.isArray(rows) ? rows : rowListOfSelection();
+  const res = results.value;
+  const cells = state.cells;
+  return transact(() => {
+    const next = { ...state.rowHeights };
+    for (const r of list) {
+      if (!Number.isInteger(r) || r < 0 || r >= ROWS) continue;
+      let need = 0;
+      for (const key of Object.keys(cells)) {
+        const pos = parseKey(key);
+        if (!pos || pos.r !== r) continue;
+        const cell = cells[key];
+        const st = cell.style || {};
+        const text = String(displayOf(res[key], st.fmt).text);
+        if (!text || (!st.wrap && !text.includes('\n'))) continue;
+        const colW = state.colWidths[pos.c] || DEFAULT_COL_W;
+        const fs = st.size || state.defaultFont.size;
+        const avail = Math.max(20, colW - 14);
+        let lines = 0;
+        for (const line of text.split('\n')) {
+          lines += Math.max(1, Math.ceil((textPxOf(line) * fs) / 13 / avail));
+        }
+        need = Math.max(need, Math.ceil(lines * (fs * 1.4) + 6));
+      }
+      if (need <= ROW_H) delete next[r];
+      else next[r] = clamp(need, MIN_ROW_H, MAX_ROW_H);
+    }
+    state.rowHeights = next;
+  });
+}
+
+function colListOfSelection() {
+  const b = selBounds.value;
+  const out = [];
+  for (let c = b.c1; c <= b.c2; c++) out.push(c);
+  return out;
+}
+function rowListOfSelection() {
+  const b = selBounds.value;
+  const out = [];
+  for (let r = b.r1; r <= b.r2; r++) out.push(r);
+  return out;
+}
+
 export function setTitle(title) {
   const next = String(title ?? '').trim().slice(0, 60) || '未命名表格';
   if (next === state.title) return false;
@@ -1766,6 +2022,9 @@ export function exportXLSX() {
     name: s.name,
     cells: s.cells,
     colWidths: s.colWidths,
+    rowHeights: s.rowHeights || {},
+    hiddenRows: s.hiddenRows || {},
+    hiddenCols: s.hiddenCols || {},
     frozenRows: s.frozenRows || 0,
     frozenCols: s.frozenCols || 0,
     merges: s.merges || [],
@@ -1793,6 +2052,12 @@ function appendImportedSheets(items) {
     const name = dedupeSheetName(base, used);
     used.add(name.toLowerCase());
     const sheet = { id: newSheetId(), name, cells: it.cells || {}, colWidths: it.colWidths || {} };
+    const rowHeights = sanitizeRowHeights(it.rowHeights);
+    if (Object.keys(rowHeights).length) sheet.rowHeights = rowHeights;
+    const hiddenRows = sanitizeHidden(it.hiddenRows, ROWS);
+    if (Object.keys(hiddenRows).length) sheet.hiddenRows = hiddenRows;
+    const hiddenCols = sanitizeHidden(it.hiddenCols, COLS);
+    if (Object.keys(hiddenCols).length) sheet.hiddenCols = hiddenCols;
     const frozenRows = sanitizeFrozen(it.frozenRows, ROWS);
     const frozenCols = sanitizeFrozen(it.frozenCols, COLS);
     if (frozenRows) sheet.frozenRows = frozenRows;
@@ -1860,6 +2125,9 @@ export function importXLSX(bytes, fileName = '导入.xlsx') {
     name: s.name,
     cells: sanitizeCells(s.cells),
     colWidths: sanitizeWidths(s.colWidths),
+    rowHeights: sanitizeRowHeights(s.rowHeights),
+    hiddenRows: sanitizeHidden(s.hiddenRows, ROWS),
+    hiddenCols: sanitizeHidden(s.hiddenCols, COLS),
     frozenRows: sanitizeFrozen(s.frozenRows, ROWS),
     frozenCols: sanitizeFrozen(s.frozenCols, COLS),
     merges: sanitizeMerges(s.merges),
