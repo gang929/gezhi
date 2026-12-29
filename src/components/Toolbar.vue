@@ -16,6 +16,7 @@ import {
   clearSelectionFormatting,
   setDefaultFont,
   DEFAULT_FONT,
+  applySelectionBorder,
   insertRows,
   deleteRows,
   insertCols,
@@ -51,6 +52,15 @@ const FORMATS = [
 const fmtLabel = (id) => (FORMATS.find((f) => f.id === id) || FORMATS[0]).label;
 
 const FONT_FAMILIES = ['宋体', '黑体', '微软雅黑', '楷体', 'Arial', 'Times New Roman', 'Courier New'];
+const BORDER_LINES = [
+  { id: 'thin', label: '细实线' },
+  { id: 'medium', label: '中粗线' },
+  { id: 'thick', label: '粗线' },
+  { id: 'dashed', label: '虚线' },
+  { id: 'dotted', label: '点线' },
+  { id: 'double', label: '双线' },
+];
+const BORDER_COLORS = ['#1b2a23', '#56655c', '#b42318', '#1d4ed8', '#0e5c46', '#b45309'];
 const FONT_SIZES = [9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 36];
 
 const TEXT_COLORS = ['#1b2a23', '#0e5c46', '#14795c', '#1d4ed8', '#0e7490', '#7c3aed', '#b42318', '#b45309', '#56655c'];
@@ -74,6 +84,22 @@ const fillColor = computed(() => style.value.fill || '#ffffff');
 const currentFont = computed(() => style.value.font || state.defaultFont.font || '');
 const currentSize = computed(() => style.value.size || state.defaultFont.size);
 const fontLabel = computed(() => currentFont.value || '默认字体');
+
+const borderLine = ref('thin');
+const borderColor = ref('#1b2a23');
+const borderPainting = computed(() => !!ui.borderPaint);
+
+function applyBorder(mode) {
+  applySelectionBorder(mode, { s: borderLine.value, c: borderColor.value });
+  if (!mode.startsWith('diag')) openPanel.value = null;
+  focusGrid();
+}
+function toggleBorderPaint() {
+  if (ui.borderPaint) ui.borderPaint = null;
+  else ui.borderPaint = { s: borderLine.value, c: borderColor.value };
+  openPanel.value = null;
+  focusGrid();
+}
 
 function pickFont(family) {
   applyStyleToSelection({ font: family || null });
@@ -664,6 +690,68 @@ watch(activeKey, () => {
             <span class="flex-1 text-left tabular-nums">{{ n }}</span>
           </button>
         </div>
+      </div>
+    </div>
+
+    <span class="tb-sep" aria-hidden="true"></span>
+
+    <!-- 单元格边框 -->
+    <div class="relative">
+      <button
+        type="button"
+        class="fmt-btn tb-border-btn"
+        :class="{ 'is-open': openPanel === 'border', 'icon-btn-on': borderPainting }"
+        title="单元格边框"
+        aria-label="单元格边框"
+        aria-haspopup="true"
+        :aria-expanded="openPanel === 'border'"
+        @mousedown.prevent
+        @click="togglePanel('border')"
+      >
+        <span class="inline-flex items-center gap-5px">
+          <span class="tb-border-glyph inline-block w-13px h-13px border-2 border-solid border-current rounded-2px"></span>
+          <span>边框</span>
+        </span>
+        <Icon name="chevronDown" :size="14" :stroke="2" />
+      </button>
+      <div v-if="openPanel === 'border'" class="tb-panel tb-border-panel" role="group" aria-label="单元格边框">
+        <div class="tb-border-row">
+          <label class="text-12px text-muted w-34px" for="tb-border-line">线型</label>
+          <select id="tb-border-line" v-model="borderLine" class="tb-border-select flex-1">
+            <option v-for="l in BORDER_LINES" :key="l.id" :value="l.id">{{ l.label }}</option>
+          </select>
+        </div>
+        <div class="tb-border-row">
+          <span class="text-12px text-muted w-34px">颜色</span>
+          <button
+            v-for="c in BORDER_COLORS"
+            :key="c"
+            type="button"
+            class="tb-border-color w-18px h-18px rounded-4px border border-solid border-black/10"
+            :class="{ 'is-on': borderColor === c }"
+            :style="{ background: c }"
+            :title="'边框颜色 ' + c"
+            :aria-label="'边框颜色 ' + c"
+            :aria-pressed="borderColor === c"
+            @mousedown.prevent
+            @click="borderColor = c"
+          ></button>
+        </div>
+        <div class="tb-border-presets">
+          <button type="button" class="fmt-item tb-border-all" @mousedown.prevent @click="applyBorder('all')">全部边框</button>
+          <button type="button" class="fmt-item tb-border-outer" @mousedown.prevent @click="applyBorder('outer')">外侧框线</button>
+          <button type="button" class="fmt-item tb-border-none" @mousedown.prevent @click="applyBorder('none')">无边框</button>
+          <button type="button" class="fmt-item tb-border-top" @mousedown.prevent @click="applyBorder('top')">上边框</button>
+          <button type="button" class="fmt-item tb-border-bottom" @mousedown.prevent @click="applyBorder('bottom')">下边框</button>
+          <button type="button" class="fmt-item tb-border-left" @mousedown.prevent @click="applyBorder('left')">左边框</button>
+          <button type="button" class="fmt-item tb-border-right" @mousedown.prevent @click="applyBorder('right')">右边框</button>
+          <button type="button" class="fmt-item tb-diag-up" @mousedown.prevent @click="applyBorder('diagUp')">斜线上</button>
+          <button type="button" class="fmt-item tb-diag-down" @mousedown.prevent @click="applyBorder('diagDown')">斜线下</button>
+          <button type="button" class="fmt-item tb-diag-none" @mousedown.prevent @click="applyBorder('diagNone')">清除斜线</button>
+        </div>
+        <button type="button" class="fmt-item tb-border-paint" :class="{ 'is-on': borderPainting }" :aria-pressed="borderPainting" @mousedown.prevent @click="toggleBorderPaint">
+          <span>{{ borderPainting ? '绘制边框（进行中，点击退出）' : '绘制边框' }}</span>
+        </button>
       </div>
     </div>
 

@@ -42,6 +42,7 @@ import {
   redo,
   flushSave,
   toast,
+  applyBorderToCells,
 } from '../stores/workbook.js';
 import { colName, keyOf, clamp, displayOf } from '../core/utils.js';
 import { gridBridge } from '../core/bridge.js';
@@ -133,6 +134,41 @@ const rowHeads = computed(() => {
   return list;
 });
 
+// 边框样式 → 内联 CSS（四边 + 斜线；斜线用线性渐变画）
+const BORDER_CSS = {
+  thin: [1, 'solid'],
+  medium: [2, 'solid'],
+  thick: [3, 'solid'],
+  dashed: [1, 'dashed'],
+  dotted: [1, 'dotted'],
+  double: [3, 'double'],
+};
+function sideBorderCss(v) {
+  if (!v || !BORDER_CSS[v.s]) return null;
+  const [w, st] = BORDER_CSS[v.s];
+  return `${w}px ${st} ${v.c || '#1b2a23'}`;
+}
+function borderCssOf(bd) {
+  if (!bd) return null;
+  const out = {};
+  const map = [
+    ['borderTop', bd.t],
+    ['borderRight', bd.r],
+    ['borderBottom', bd.b],
+    ['borderLeft', bd.l],
+  ];
+  for (const [prop, v] of map) {
+    const css = sideBorderCss(v);
+    if (css) out[prop] = css;
+  }
+  if (bd.d) {
+    const col = bd.d.c || '#1b2a23';
+    const angle = bd.d.dir === 'up' ? 'to bottom right' : 'to top right';
+    out.backgroundImage = `linear-gradient(${angle}, transparent calc(50% - 0.7px), ${col} calc(50% - 0.7px), ${col} calc(50% + 0.7px), transparent calc(50% + 0.7px))`;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 // ---------- 可见单元格 ----------
 const cells = computed(() => {
   const res = results.value;
@@ -188,6 +224,7 @@ const cells = computed(() => {
         ...(size && size !== 13 ? { fontSize: size + 'px' } : null),
         ...(ink ? { color: ink } : null),
         ...(cf && cf.fill ? { background: cf.fill } : hasFill ? { background: style.fill } : null),
+        ...(borderCssOf(style && style.border) || null),
       },
     });
   };
@@ -591,8 +628,9 @@ watch(
 );
 
 // ---------- 指针操作：点选、拖选、触屏点选 ----------
-let dragMode = null; // 'cells' | null
+let dragMode = null; // 'cells' | 'borderPaint' | null
 let dragMoved = false;
+let borderPaintKeys = new Set();
 let cellTracking = false;
 let touchTracking = false;
 let touchStart = null; // { r, c, x, y }
@@ -645,6 +683,13 @@ function onPointerDown(e) {
   }
   if (e.button !== 0) return;
   if (ui.editing) commitEditing(0);
+  if (ui.borderPaint) {
+    // 绘制边框模式：按下开始收集经过的单元格，抬手时一次提交
+    borderPaintKeys = new Set([pos.r + ',' + pos.c]);
+    dragMode = 'borderPaint';
+    startCellTracking();
+    return;
+  }
   dragMode = 'cells';
   dragMoved = false;
   if (e.shiftKey) {
@@ -663,6 +708,11 @@ function onPointerMove(e) {
       touchStart = null;
       stopTouchTracking();
     }
+    return;
+  }
+  if (dragMode === 'borderPaint') {
+    const pos = pointerToCell(e);
+    if (pos) borderPaintKeys.add(pos.r + ',' + pos.c);
     return;
   }
   if (dragMode !== 'cells') return;
@@ -706,6 +756,15 @@ function onPointerUp(e) {
     touchStart = null;
     stopTouchTracking();
     if (e.type !== 'pointercancel') onTouchTap(t);
+    return;
+  }
+  if (dragMode === 'borderPaint' && cellTracking) {
+    stopCellTracking();
+    dragMode = null;
+    suppressClick = Date.now();
+    const keys = [...borderPaintKeys];
+    borderPaintKeys = new Set();
+    if (ui.borderPaint && keys.length) applyBorderToCells(keys, { s: ui.borderPaint.s, c: ui.borderPaint.c });
     return;
   }
   if (dragMode !== 'cells' || !cellTracking) return;
@@ -1115,6 +1174,7 @@ function onPaste(e) {
     <div
       ref="scrollEl"
       class="grid-scroll"
+      :class="{ 'is-border-paint': !!ui.borderPaint }"
       tabindex="0"
       role="grid"
       aria-label="表格"

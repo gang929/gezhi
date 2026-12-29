@@ -787,6 +787,57 @@ body.is-resizing * {
   min-width: 108px;
 }
 
+/* 单元格边框面板 */
+.tb-border-btn {
+  min-width: 82px;
+}
+
+.tb-border-panel {
+  width: 268px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tb-border-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tb-border-presets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.tb-border-presets .fmt-item {
+  justify-content: center;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+
+.tb-border-presets .fmt-item.is-on,
+.tb-border-paint.is-on {
+  border-color: var(--accent-2);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tb-border-paint {
+  justify-content: center;
+  border: 1px dashed var(--line-strong);
+  border-radius: 7px;
+}
+
+.grid-scroll.is-border-paint,
+.grid-scroll.is-border-paint .cell {
+  cursor: crosshair;
+}
+
 .tb-font-panel {
   display: flex;
   gap: 4px;

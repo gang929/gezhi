@@ -88,6 +88,7 @@ export const ui = reactive({
   saveError: false,
   toast: '', // 短暂提示文字
   clipboardActive: false, // 复制后让选区显示流动虚线
+  borderPaint: null, // 绘制边框模式：{ s: 线型, c: 颜色 } | null
 });
 
 // 内部剪贴板是响应式的：复制后网格要在源区域画一圈流动虚线
@@ -263,6 +264,27 @@ function getStorage() {
 
 const FMT_KEYS = ['general', 'number', 'integer', 'percent', 'currency'];
 const HEX = /^#[0-9a-fA-F]{6}$/;
+export const BORDER_STYLES = ['thin', 'medium', 'thick', 'dashed', 'dotted', 'double'];
+export const BORDER_DEFAULT_COLOR = '#1b2a23';
+
+// 清洗单元格边框：{ t/r/b/l: { s, c }, d: { s, c, dir: 'up'|'down' } }
+export function sanitizeBorder(b) {
+  if (!b || typeof b !== 'object') return null;
+  const side = (v, diag) => {
+    if (!v || typeof v !== 'object' || !BORDER_STYLES.includes(v.s)) return null;
+    const out = { s: v.s, c: typeof v.c === 'string' && HEX.test(v.c) ? v.c : BORDER_DEFAULT_COLOR };
+    if (diag) out.dir = v.dir === 'up' ? 'up' : 'down';
+    return out;
+  };
+  const out = {};
+  for (const k of ['t', 'r', 'b', 'l']) {
+    const v = side(b[k], false);
+    if (v) out[k] = v;
+  }
+  const d = side(b.d, true);
+  if (d) out.d = d;
+  return Object.keys(out).length ? out : null;
+}
 
 // 清洗样式对象：只保留认识且合法的字段
 export function sanitizeStyle(s) {
@@ -281,6 +303,8 @@ export function sanitizeStyle(s) {
   if (typeof s.size === 'number' && Number.isFinite(s.size) && s.size >= 6 && s.size <= 96) out.size = Math.trunc(s.size);
   if (s.strike === true) out.strike = true;
   if (s.script === 'super' || s.script === 'sub') out.script = s.script;
+  const border = sanitizeBorder(s.border);
+  if (border) out.border = border;
   if (FMT_KEYS.includes(s.fmt)) out.fmt = s.fmt;
   else if (typeof s.fmt === 'string') {
     // 受控的自定义数字格式 / 日期格式代码（来自 xlsx 导入）：限长、去掉控制字符
@@ -1295,6 +1319,60 @@ export function applyStyleToSelection(patch) {
 }
 
 // 工具栏开关：选区里所有单元格都有该样式则整体取消，否则整体加上
+// 对选区应用边框预设：all / outer / top / bottom / left / right / none / diagUp / diagDown / diagNone
+export function applySelectionBorder(mode, opts = {}) {
+  const { r1, r2, c1, c2 } = selBounds.value;
+  const s = BORDER_STYLES.includes(opts.s) ? opts.s : 'thin';
+  const c = typeof opts.c === 'string' && HEX.test(opts.c) ? opts.c : BORDER_DEFAULT_COLOR;
+  const side = { s, c };
+  return transact(() => {
+    for (let r = r1; r <= r2; r++) {
+      for (let cc = c1; cc <= c2; cc++) {
+        const key = keyOf(r, cc);
+        const cell = state.cells[key];
+        if (!cell) continue;
+        const bd = { ...((cell.style && cell.style.border) || {}) };
+        if (mode === 'all') Object.assign(bd, { t: { ...side }, r: { ...side }, b: { ...side }, l: { ...side } });
+        else if (mode === 'outer') {
+          for (const k of ['t', 'r', 'b', 'l']) delete bd[k];
+          if (r === r1) bd.t = { ...side };
+          if (r === r2) bd.b = { ...side };
+          if (cc === c1) bd.l = { ...side };
+          if (cc === c2) bd.r = { ...side };
+        } else if (mode === 'top' && r === r1) bd.t = { ...side };
+        else if (mode === 'bottom' && r === r2) bd.b = { ...side };
+        else if (mode === 'left' && cc === c1) bd.l = { ...side };
+        else if (mode === 'right' && cc === c2) bd.r = { ...side };
+        else if (mode === 'diagUp') bd.d = { ...side, dir: 'up' };
+        else if (mode === 'diagDown') bd.d = { ...side, dir: 'down' };
+        else if (mode === 'diagNone') delete bd.d;
+        else if (mode === 'none') {
+          styleCell(state.cells, r, cc, { ...(cell.style || {}), border: null });
+          continue;
+        }
+        styleCell(state.cells, r, cc, { ...(cell.style || {}), border: Object.keys(bd).length ? bd : null });
+      }
+    }
+  });
+}
+
+// 绘制边框：一次拖动经过的单元格统一加四边边框（一步撤销）
+export function applyBorderToCells(keys, opts = {}) {
+  const s = BORDER_STYLES.includes(opts.s) ? opts.s : 'thin';
+  const c = typeof opts.c === 'string' && HEX.test(opts.c) ? opts.c : BORDER_DEFAULT_COLOR;
+  return transact(() => {
+    for (const key of keys || []) {
+      const pos = parseKey(String(key));
+      if (!pos) continue;
+      const cell = state.cells[keyOf(pos.r, pos.c)];
+      if (!cell) continue;
+      const bd = { ...((cell.style && cell.style.border) || {}) };
+      Object.assign(bd, { t: { s, c }, r: { s, c }, b: { s, c }, l: { s, c } });
+      styleCell(state.cells, pos.r, pos.c, { ...(cell.style || {}), border: bd });
+    }
+  });
+}
+
 export function toggleStyleOnSelection(prop) {
   const { r1, r2, c1, c2 } = selBounds.value;
   let all = true;

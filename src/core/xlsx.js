@@ -100,7 +100,9 @@ function buildXfOf(sheets) {
   const fontMap = new Map([[fontKey(fonts[0]), 0]]);
   const fills = ['', '']; // 0 = none，1 = gray125（Excel 要求的占位填充）
   const fillMap = new Map();
-  const xfs = [{ numFmtId: 0, fontId: 0, fillId: 0, align: '' }];
+  const borders = [null];
+  const borderMap = new Map([['', 0]]);
+  const xfs = [{ numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, align: '' }];
   const xfMap = new Map([[styleKey(null), 0]]);
   const numFmts = []; // { id, code }
   const numFmtByCode = new Map();
@@ -170,19 +172,44 @@ function buildXfOf(sheets) {
       }
     }
     const numFmtId = fmtIdOf(style.fmt);
+    let borderId = 0;
+    const bk = borderKeyOf(style.border);
+    if (bk) {
+      if (borderMap.has(bk)) borderId = borderMap.get(bk);
+      else {
+        borderId = borders.length;
+        borders.push(style.border);
+        borderMap.set(bk, borderId);
+      }
+    }
     const id = xfs.length;
-    xfs.push({ numFmtId, fontId, fillId, align: style.align || '' });
+    xfs.push({ numFmtId, fontId, fillId, borderId, align: style.align || '' });
     xfMap.set(key, id);
     return id;
   };
   // 遍历完单元格与条件格式后由 stylesXml 读取最终用到的字体 / 填充 / 格式 / dxf 列表
-  xfOf.__state = { fonts, fills, xfs, numFmts, dxfs };
+  xfOf.__state = { fonts, fills, borders, xfs, numFmts, dxfs };
   xfOf.dxfOf = dxfOf;
   return xfOf;
 }
 
 function fontKey(f) {
   return `${f.bold ? 1 : 0}${f.italic ? 1 : 0}${f.underline ? 1 : 0}${f.strike ? 1 : 0}|${f.script || ''}|${f.font || ''}|${f.size || ''}|${f.color || ''}`;
+}
+
+function borderSideKey(v) {
+  return v && v.s ? `${v.s}:${v.c || ''}` : '';
+}
+function borderKeyOf(b) {
+  if (!b || typeof b !== 'object') return '';
+  const parts = [
+    borderSideKey(b.t),
+    borderSideKey(b.r),
+    borderSideKey(b.b),
+    borderSideKey(b.l),
+    b.d && b.d.s ? `${b.d.s}:${b.d.c || ''}:${b.d.dir === 'up' ? 'up' : 'down'}` : '',
+  ];
+  return parts.join('|').replace(/\|+$/, '');
 }
 
 function styleKey(style) {
@@ -199,13 +226,14 @@ function styleKey(style) {
     style.color || '',
     style.fill || '',
     style.align || '',
+    borderKeyOf(style.border),
   ].join('|');
 }
 
 // 收集所有用到的样式后生成 styles.xml（xfOf 在遍历单元格时被调用，必须先生成完表格再调用本函数）
 function stylesXml(xfOf) {
   const state = xfOf.__state;
-  const { fonts, fills, xfs, numFmts, dxfs } = state;
+  const { fonts, fills, borders, xfs, numFmts, dxfs } = state;
   const numFmtsXml = numFmts.length
     ? `<numFmts count="${numFmts.length}">` +
       numFmts.map(({ id, code }) => `<numFmt numFmtId="${id}" formatCode="${escXml(code)}"/>`).join('') +
@@ -251,15 +279,36 @@ function stylesXml(xfOf) {
       })
       .join('') +
     '</fills>';
-  const bordersXml = '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>';
+  const borderSideXml = (tag, v) =>
+    v && v.s ? `<${tag} style="${v.s}"><color rgb="${toArgb(v.c || '#1b2a23')}"/></${tag}>` : `<${tag}/>`;
+  const bordersXml =
+    `<borders count="${borders.length}">` +
+    borders
+      .map((b) => {
+        if (!b) return '<border><left/><right/><top/><bottom/><diagonal/></border>';
+        const up = !!(b.d && b.d.dir === 'up');
+        const dn = !!(b.d && b.d.dir !== 'up');
+        return (
+          `<border${up ? ' diagonalUp="1"' : ''}${dn ? ' diagonalDown="1"' : ''}>` +
+          borderSideXml('left', b.l) +
+          borderSideXml('right', b.r) +
+          borderSideXml('top', b.t) +
+          borderSideXml('bottom', b.b) +
+          (b.d ? borderSideXml('diagonal', b.d) : '<diagonal/>') +
+          '</border>'
+        );
+      })
+      .join('') +
+    '</borders>';
   const xfsXml =
     `<cellXfs count="${xfs.length}">` +
     xfs
       .map((x) => {
-        const a = [`numFmtId="${x.numFmtId}"`, `fontId="${x.fontId}"`, `fillId="${x.fillId}"`, 'borderId="0"', 'xfId="0"'];
+        const a = [`numFmtId="${x.numFmtId}"`, `fontId="${x.fontId}"`, `fillId="${x.fillId}"`, `borderId="${x.borderId || 0}"`, 'xfId="0"'];
         if (x.numFmtId) a.push('applyNumberFormat="1"');
         if (x.fontId) a.push('applyFont="1"');
         if (x.fillId) a.push('applyFill="1"');
+        if (x.borderId) a.push('applyBorder="1"');
         if (x.align) a.push('applyAlignment="1"');
         return x.align ? `<xf ${a.join(' ')}><alignment horizontal="${x.align}"/></xf>` : `<xf ${a.join(' ')}/>`;
       })
@@ -575,7 +624,7 @@ function colorFromAttrs(a) {
 }
 
 function parseStyles(xml) {
-  const styles = { xfs: [], fonts: [], fills: [], numFmts: {}, dxfs: [] };
+  const styles = { xfs: [], fonts: [], fills: [], borders: [], numFmts: {}, dxfs: [] };
   if (!xml) return styles;
   for (const m of xml.matchAll(/<numFmt\b[^>]*\/?>/g)) {
     const a = attrs(m[0]);
@@ -623,6 +672,39 @@ function parseStyles(xml) {
       styles.fills.push(color);
     }
   }
+  // 边框：<borders><border diagonalUp/Down><left style=…><color rgb=…/></left>…</border></borders>
+  const bordersBlock = /<borders\b[^>]*>([\s\S]*?)<\/borders>/.exec(xml);
+  if (bordersBlock) {
+    for (const m of bordersBlock[1].matchAll(/<border\b([^>]*)\/>|<border\b([^>]*)>([\s\S]*?)<\/border>/g)) {
+      const ba = attrs('<x ' + (m[1] || m[2] || '') + '/>');
+      const inner = m[3] || '';
+      const parseSide = (tag) => {
+        const sm = new RegExp(`<${tag}\\b([^>]*?)(?:\\/>|>([\\s\\S]*?)<\\/${tag}>)`).exec(inner);
+        if (!sm) return null;
+        const a = attrs('<x ' + (sm[1] || '') + '/>');
+        if (!a.style) return null;
+        const c = /<color\b[^>]*\/?>/.exec(sm[2] || '');
+        const color = c ? colorFromAttrs(attrs(c[0])) : '';
+        return { s: a.style, c: color || '#1b2a23' };
+      };
+      const b = {};
+      const left = parseSide('left');
+      if (left) b.l = left;
+      const right = parseSide('right');
+      if (right) b.r = right;
+      const top = parseSide('top');
+      if (top) b.t = top;
+      const bottom = parseSide('bottom');
+      if (bottom) b.b = bottom;
+      const diag = parseSide('diagonal');
+      if (diag) {
+        const up = ba.diagonalUp === '1' || ba.diagonalUp === 'true';
+        diag.dir = up ? 'up' : 'down';
+        b.d = diag;
+      }
+      styles.borders.push(Object.keys(b).length ? b : null);
+    }
+  }
   const xfsBlock = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(xml);
   if (xfsBlock) {
     for (const m of xfsBlock[1].matchAll(/<xf\b[^>]*\/>|<xf\b[^>]*>([\s\S]*?)<\/xf>/g)) {
@@ -639,6 +721,8 @@ function parseStyles(xml) {
       if (font.color) style.color = font.color;
       const fill = styles.fills[Number(a.fillId) || 0];
       if (fill) style.fill = fill;
+      const border = styles.borders[Number(a.borderId) || 0];
+      if (border) style.border = { ...border };
       if (a.horizontal === 'left' || a.horizontal === 'center' || a.horizontal === 'right') style.align = a.horizontal;
       const numFmtId = Number(a.numFmtId) || 0;
       const fmt = fmtFromNumFmt(numFmtId, styles.numFmts[numFmtId]);

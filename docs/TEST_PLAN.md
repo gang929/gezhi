@@ -11,7 +11,15 @@
 | 持续集成 | GitHub Actions | `.github/workflows/ci.yml`、`release.yml` | push / PR / `v*` 标签 |
 | 浏览器冒烟与交互验证 | 预览检查 | 预览地址 | 人工或自动化脚本 |
 
-## 二、测试范围（324 项）
+## 二、测试范围（329 项）
+
+### `tests/border.test.js`（5 项，node）
+
+- `sanitizeBorder` / `sanitizeStyle` 清洗四边与斜线、非法值回退与拒绝。
+- 全部 / 外侧 / 上 / 下 / 左 / 右 / 无边框按选区应用与撤销。
+- 斜线上 / 斜线下 / 清除斜线；`applyBorderToCells` 绘制边框一步撤销并跳过空格。
+- xlsx 边框往返：样式 / 颜色 / diagonalUp-Down 导出与回读，默认无边框不产生 border。
+- 导入外部 xlsx 边框（thick / dashed / diagonalUp）映射到 `style.border`。
 
 ### `tests/font.test.js`（6 项，happy-dom）
 
@@ -208,7 +216,7 @@
 
 ```sh
 npm install
-npm test          # 期望 15 个文件、324 项全部通过
+npm test          # 期望 16 个文件、329 项全部通过
 npm run build     # 产物在 public/
 npm run preview   # 本地静态预览 http://localhost:4173
 ```
