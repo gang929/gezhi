@@ -11,7 +11,7 @@
 | 持续集成 | GitHub Actions | `.github/workflows/ci.yml`、`release.yml` | push / PR / `v*` 标签 |
 | 浏览器冒烟与交互验证 | 预览检查 | 预览地址 | 人工或自动化脚本 |
 
-## 二、测试范围（336 项）
+## 二、测试范围（343 项）
 
 ### `tests/border.test.js`（5 项，node）
 
@@ -20,6 +20,15 @@
 - 斜线上 / 斜线下 / 清除斜线；`applyBorderToCells` 绘制边框一步撤销并跳过空格。
 - xlsx 边框往返：样式 / 颜色 / diagonalUp-Down 导出与回读，默认无边框不产生 border。
 - 导入外部 xlsx 边框（thick / dashed / diagonalUp）映射到 `style.border`。
+
+### `tests/number-format.test.js`（7 项，happy-dom）
+
+- 千位分隔、会计专用、日期 / 时间、分数（含自定义 `# ?/?`）、科学计数、文本与 `@` 渲染。
+- `stepFormatDecimals` 处理命名格式与自定义数值代码，日期 / 文本 / 分数不变；`store.stepDecimals` 批量调整选区小数位、撤销重做。
+- `sanitizeStyle` / `isValidFmtCode` 接受新命名格式与合法自定义代码，拒绝非法代码。
+- xlsx 导出命名格式与自定义代码，导入还原（会计 / 文本 / 科学计数 / 分数 / 日期与自定义）。
+- 工具栏格式面板列表、选择会计专用、增加 / 减少小数位、自定义格式输入与非法代码提示。
+- 网格按会计专用 / 分数 / 日期 / 科学计数显示文本。
 
 ### `tests/layout.test.js`（7 项，happy-dom）
 
@@ -226,7 +235,7 @@
 
 ```sh
 npm install
-npm test          # 期望 17 个文件、336 项全部通过
+npm test          # 期望 18 个文件、343 项全部通过
 npm run build     # 产物在 public/
 npm run preview   # 本地静态预览 http://localhost:4173
 ```

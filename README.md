@@ -11,7 +11,7 @@
 ```sh
 npm install        # 安装依赖（package-lock.json 已锁定版本）
 npm run dev        # 开发服务器 http://localhost:5173
-npm test           # 单元与组件测试（Vitest，17 个文件 336 项）
+npm test           # 单元与组件测试（Vitest，18 个文件 343 项）
 npm run build      # 构建到 public/
 npm run preview    # 本地预览构建产物 http://localhost:4173
 ```
@@ -76,7 +76,7 @@ src/
       index.js           求值、循环引用检测、translateFormula、shiftFormulaRefs、evaluateWorkbook
   stores/workbook.js     全部业务状态与动作（不依赖 DOM，可在 Node 中测试）
   components/            TopBar / Toolbar / FormulaBar / FindBar / Grid / SheetTabs / StatusBar / Icon
-tests/                   utils / engine / workbook / io / find 等（node 环境）与 components / find-components / layout 等（happy-dom 组件测试）
+tests/                   utils / engine / workbook / io / find 等（node 环境）与 components / find-components / layout / number-format 等（happy-dom 组件测试）
 docs/                    FEATURES.md、PLAN.md、TEST_PLAN.md，iterations/find-replace/（试点需求、设计与测试报告）
 public/                  构建产物（不入库）
 .git/                    Git 仓库：main 分支，直接管理本目录
@@ -101,11 +101,11 @@ public/                  构建产物（不入库）
 
 - **CI**（`.github/workflows/ci.yml`）：推送到 `main` 或提 Pull Request 时在 Node 24 上执行 `npm ci`、`npm test`、`npm run build`，并检查 `public/index.html`、`public/assets/app.js`、`public/assets/style.css` 存在。
 - **发布**（`.github/workflows/release.yml`）：推送形如 `v0.2.0` 的标签时跑测试与构建，把 `public/` 打成 `gezhi-public.zip`，用 `gh release create` 创建 GitHub Release 并上传 zip。真正部署到 Cloudflare 还需额外配置密钥，工作流只产出可上传的静态产物。
-- 本地没有浏览器也能跑全部 336 项测试（含 73 项 happy-dom 组件测试：components 19 + find-components 31 + freeze-components 10 + font 6 + layout 7）验证交互逻辑；真实浏览器检查项见 [docs/TEST_PLAN.md](docs/TEST_PLAN.md)。
+- 本地没有浏览器也能跑全部 343 项测试（含 80 项 happy-dom 组件测试：components 19 + find-components 31 + freeze-components 10 + font 6 + layout 7 + number-format 7）验证交互逻辑；真实浏览器检查项见 [docs/TEST_PLAN.md](docs/TEST_PLAN.md)。
 
 ## Git 版本管理
 
-项目目录直接由 Git 管理：`main` 分支包含 47 个提交（按功能、修复、组件测试与文档同步划分），提交清单见 [docs/PLAN.md](docs/PLAN.md)。日常用法和普通仓库一样：
+项目目录直接由 Git 管理：`main` 分支包含 50 个提交（按功能、修复、组件测试与文档同步划分），提交清单见 [docs/PLAN.md](docs/PLAN.md)。日常用法和普通仓库一样：
 
 ```sh
 git status
@@ -115,7 +115,7 @@ git add -A && git commit -m "说明"
 
 - 仓库里的提交身份是本地配置的 `Freecode <dev@freecode.local>`；要换成自己的，执行 `git config user.name "你的名字"` 与 `git config user.email "你的邮箱"`。
 - `.gitignore` 忽略 `node_modules/`、`public/`（构建产物，由 `npm run build` 重新生成）、`coverage/` 与 `git-history/repo.tgz`；`.git/info/exclude` 另外只在本地忽略工作区内部文件 `.freecode/`、`.freecode-source-ready`。
-- 测试数随提交演进：16 → 61 → 81 → 88 → 93（初始 13 个提交）→ 94（列宽拖拽回归）→ 104（CI 与组件测试）→ 117（多工作表）→ 135（行列插入删除引擎、store 动作与工具栏）→ 141（填充柄）→ 148（4 个新函数）→ 162（CSV / xlsx 导入导出）→ 164（顶栏文件菜单组件测试）→ 165（界面修复：调色板组件测试）→ 263（查找与替换：find 67 + find-components 31）→ 289（冻结窗格：freeze 16 + freeze-components 10）→ 293（合并单元格：merge 4）→ 299（条件格式首版：cf 6）→ 304（拖动移动区域：move 5）→ 312（查找与替换增强：find-enhance 8）→ 318（导入导出补全：io-enhance 6）→ 324（字体与字符格式：font 6）→ 329（单元格边框：border 5）→ 336（单元格布局：layout 7，含 `tests/layout.test.js` 7 项）。提交 1–6 之后纯逻辑测试即可运行；提交 12 起界面组件齐全，可完整构建。
+- 测试数随提交演进：16 → 61 → 81 → 88 → 93（初始 13 个提交）→ 94（列宽拖拽回归）→ 104（CI 与组件测试）→ 117（多工作表）→ 135（行列插入删除引擎、store 动作与工具栏）→ 141（填充柄）→ 148（4 个新函数）→ 162（CSV / xlsx 导入导出）→ 164（顶栏文件菜单组件测试）→ 165（界面修复：调色板组件测试）→ 263（查找与替换：find 67 + find-components 31）→ 289（冻结窗格：freeze 16 + freeze-components 10）→ 293（合并单元格：merge 4）→ 299（条件格式首版：cf 6）→ 304（拖动移动区域：move 5）→ 312（查找与替换增强：find-enhance 8）→ 318（导入导出补全：io-enhance 6）→ 324（字体与字符格式：font 6）→ 329（单元格边框：border 5）→ 336（单元格布局：layout 7）→ 343（数字格式扩展：number-format 7）。提交 1–6 之后纯逻辑测试即可运行；提交 12 起界面组件齐全，可完整构建。
 
 ### 没有 .git 时的备用传递
 
