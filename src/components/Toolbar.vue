@@ -14,6 +14,8 @@ import {
   toggleStyleOnSelection,
   applyStyleToSelection,
   clearSelectionFormatting,
+  setDefaultFont,
+  DEFAULT_FONT,
   insertRows,
   deleteRows,
   insertCols,
@@ -48,6 +50,9 @@ const FORMATS = [
 ];
 const fmtLabel = (id) => (FORMATS.find((f) => f.id === id) || FORMATS[0]).label;
 
+const FONT_FAMILIES = ['宋体', '黑体', '微软雅黑', '楷体', 'Arial', 'Times New Roman', 'Courier New'];
+const FONT_SIZES = [9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 36];
+
 const TEXT_COLORS = ['#1b2a23', '#0e5c46', '#14795c', '#1d4ed8', '#0e7490', '#7c3aed', '#b42318', '#b45309', '#56655c'];
 const FILL_COLORS = ['#f2b84b', '#e3efe8', '#d5e8de', '#fdf3d8', '#fde8d7', '#fbe3e3', '#e6e0f8', '#dbeafe', '#f3f5f1', '#e9ede7', '#ffffff'];
 
@@ -65,6 +70,37 @@ const align = computed(() => style.value.align || naturalAlign.value);
 
 const textColor = computed(() => style.value.color || '#1b2a23');
 const fillColor = computed(() => style.value.fill || '#ffffff');
+
+const currentFont = computed(() => style.value.font || state.defaultFont.font || '');
+const currentSize = computed(() => style.value.size || state.defaultFont.size);
+const fontLabel = computed(() => currentFont.value || '默认字体');
+
+function pickFont(family) {
+  applyStyleToSelection({ font: family || null });
+  focusGrid();
+}
+function pickSize(size) {
+  applyStyleToSelection({ size: size === state.defaultFont.size ? null : size });
+  focusGrid();
+}
+function bumpSize(dir) {
+  const cur = currentSize.value;
+  const sorted = FONT_SIZES;
+  let next = cur;
+  if (dir > 0) next = sorted.find((n) => n > cur) || cur;
+  else next = [...sorted].reverse().find((n) => n < cur) || cur;
+  if (next !== cur) pickSize(next);
+}
+function useAsDefaultFont() {
+  setDefaultFont({ font: currentFont.value, size: currentSize.value });
+  openPanel.value = null;
+  focusGrid();
+}
+function resetDefaultFont() {
+  setDefaultFont({ ...DEFAULT_FONT });
+  openPanel.value = null;
+  focusGrid();
+}
 
 const openPanel = ref(null); // 'fmt' | 'color' | 'fill' | 'cells' | 'freeze' | null
 const rootEl = ref(null);
@@ -213,6 +249,14 @@ function toggleItalic() {
 }
 function toggleUnderline() {
   toggleStyleOnSelection('underline');
+  focusGrid();
+}
+function toggleStrike() {
+  toggleStyleOnSelection('strike');
+  focusGrid();
+}
+function toggleScript(kind) {
+  applyStyleToSelection({ script: style.value.script === kind ? null : kind });
   focusGrid();
 }
 function doUndo() {
@@ -548,6 +592,83 @@ watch(activeKey, () => {
 
     <span class="tb-sep" aria-hidden="true"></span>
 
+    <!-- 字体与字号 -->
+    <div class="relative">
+      <button
+        type="button"
+        class="fmt-btn tb-font-btn"
+        :class="{ 'is-open': openPanel === 'font' }"
+        title="字体与字号"
+        aria-label="字体与字号"
+        aria-haspopup="true"
+        :aria-expanded="openPanel === 'font'"
+        @mousedown.prevent
+        @click="togglePanel('font')"
+      >
+        <span class="tb-font-label">
+          <span class="truncate max-w-90px">{{ fontLabel }}</span>
+          <span class="text-12px text-muted tabular-nums">{{ currentSize }}</span>
+        </span>
+        <Icon name="chevronDown" :size="14" :stroke="2" />
+      </button>
+      <div v-if="openPanel === 'font'" class="tb-panel tb-font-panel" role="group" aria-label="字体与字号">
+        <div class="tb-font-col" role="listbox" aria-label="字体">
+          <button
+            type="button"
+            class="fmt-item tb-font-item"
+            :class="{ 'is-on': currentFont === '' }"
+            role="option"
+            :aria-selected="currentFont === ''"
+            @mousedown.prevent
+            @click="pickFont('')"
+          >
+            <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="currentFont === ''" name="check" :size="15" :stroke="2.2" /></span>
+            <span class="flex-1 text-left">默认</span>
+          </button>
+          <button
+            v-for="f in FONT_FAMILIES"
+            :key="f"
+            type="button"
+            class="fmt-item tb-font-item"
+            :class="{ 'is-on': currentFont === f }"
+            role="option"
+            :aria-selected="currentFont === f"
+            :style="{ fontFamily: f }"
+            @mousedown.prevent
+            @click="pickFont(f)"
+          >
+            <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="currentFont === f" name="check" :size="15" :stroke="2.2" /></span>
+            <span class="flex-1 text-left">{{ f }}</span>
+          </button>
+          <div class="tb-panel-rule" aria-hidden="true"></div>
+          <button type="button" class="fmt-item tb-font-item tb-font-default" @mousedown.prevent @click="useAsDefaultFont">
+            <span class="flex-1 text-left">设为默认字体</span>
+          </button>
+          <button type="button" class="fmt-item tb-font-item tb-font-reset" @mousedown.prevent @click="resetDefaultFont">
+            <span class="flex-1 text-left">恢复默认字体</span>
+          </button>
+        </div>
+        <div class="tb-font-col tb-font-size-col" role="listbox" aria-label="字号">
+          <button
+            v-for="n in FONT_SIZES"
+            :key="n"
+            type="button"
+            class="fmt-item tb-font-item tb-font-size"
+            :class="{ 'is-on': currentSize === n }"
+            role="option"
+            :aria-selected="currentSize === n"
+            @mousedown.prevent
+            @click="pickSize(n)"
+          >
+            <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="currentSize === n" name="check" :size="15" :stroke="2.2" /></span>
+            <span class="flex-1 text-left tabular-nums">{{ n }}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <span class="tb-sep" aria-hidden="true"></span>
+
     <!-- 数字格式 -->
     <div class="relative">
       <button
@@ -593,6 +714,21 @@ watch(activeKey, () => {
     </button>
     <button type="button" class="icon-btn" :class="{ 'icon-btn-on': style.underline }" title="下划线 (Ctrl+U)" aria-label="下划线" :aria-pressed="!!style.underline" @mousedown.prevent @click="toggleUnderline">
       <Icon name="underline" />
+    </button>
+    <button type="button" class="icon-btn tb-strike" :class="{ 'icon-btn-on': style.strike }" title="删除线" aria-label="删除线" :aria-pressed="!!style.strike" @mousedown.prevent @click="toggleStrike">
+      <span class="glyph-strike text-15px font-600 leading-none">S</span>
+    </button>
+    <button type="button" class="icon-btn tb-super" :class="{ 'icon-btn-on': style.script === 'super' }" title="上标" aria-label="上标" :aria-pressed="style.script === 'super'" @mousedown.prevent @click="toggleScript('super')">
+      <span class="text-15px font-600 leading-none">x<sup class="text-10px">2</sup></span>
+    </button>
+    <button type="button" class="icon-btn tb-sub" :class="{ 'icon-btn-on': style.script === 'sub' }" title="下标" aria-label="下标" :aria-pressed="style.script === 'sub'" @mousedown.prevent @click="toggleScript('sub')">
+      <span class="text-15px font-600 leading-none">x<sub class="text-10px">2</sub></span>
+    </button>
+    <button type="button" class="icon-btn tb-size-up" title="增大字号" aria-label="增大字号" @mousedown.prevent @click="bumpSize(1)">
+      <span class="text-14px font-600 leading-none">A+</span>
+    </button>
+    <button type="button" class="icon-btn tb-size-down" title="减小字号" aria-label="减小字号" @mousedown.prevent @click="bumpSize(-1)">
+      <span class="text-14px font-600 leading-none">A−</span>
     </button>
 
     <span class="tb-sep" aria-hidden="true"></span>

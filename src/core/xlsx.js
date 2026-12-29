@@ -96,7 +96,7 @@ const FMT_EXPORT = {
 const CUSTOM_FMT_START = 166;
 
 function buildXfOf(sheets) {
-  const fonts = [{ bold: false, italic: false, underline: false, color: '' }];
+  const fonts = [{ bold: false, italic: false, underline: false, color: '', strike: false, script: '', font: '', size: 0 }];
   const fontMap = new Map([[fontKey(fonts[0]), 0]]);
   const fills = ['', '']; // 0 = none，1 = gray125（Excel 要求的占位填充）
   const fillMap = new Map();
@@ -142,7 +142,16 @@ function buildXfOf(sheets) {
     if (!style) return 0;
     const key = styleKey(style);
     if (xfMap.has(key)) return xfMap.get(key);
-    const font = { bold: !!style.bold, italic: !!style.italic, underline: !!style.underline, color: style.color || '' };
+    const font = {
+      bold: !!style.bold,
+      italic: !!style.italic,
+      underline: !!style.underline,
+      color: style.color || '',
+      strike: !!style.strike,
+      script: style.script === 'super' || style.script === 'sub' ? style.script : '',
+      font: style.font || '',
+      size: style.size || 0,
+    };
     const fk = fontKey(font);
     let fontId = fontMap.get(fk);
     if (fontId === undefined) {
@@ -173,12 +182,24 @@ function buildXfOf(sheets) {
 }
 
 function fontKey(f) {
-  return `${f.bold ? 1 : 0}${f.italic ? 1 : 0}${f.underline ? 1 : 0}|${f.color || ''}`;
+  return `${f.bold ? 1 : 0}${f.italic ? 1 : 0}${f.underline ? 1 : 0}${f.strike ? 1 : 0}|${f.script || ''}|${f.font || ''}|${f.size || ''}|${f.color || ''}`;
 }
 
 function styleKey(style) {
   if (!style) return '';
-  return [style.fmt || '', style.bold ? 1 : 0, style.italic ? 1 : 0, style.underline ? 1 : 0, style.color || '', style.fill || '', style.align || ''].join('|');
+  return [
+    style.fmt || '',
+    style.bold ? 1 : 0,
+    style.italic ? 1 : 0,
+    style.underline ? 1 : 0,
+    style.strike ? 1 : 0,
+    style.script || '',
+    style.font || '',
+    style.size || '',
+    style.color || '',
+    style.fill || '',
+    style.align || '',
+  ].join('|');
 }
 
 // 收集所有用到的样式后生成 styles.xml（xfOf 在遍历单元格时被调用，必须先生成完表格再调用本函数）
@@ -203,13 +224,20 @@ function stylesXml(xfOf) {
         .join('') +
       '</dxfs>'
     : '<dxfs count="0"/>';
+  const fontSzOf = (px) => {
+    if (!px) return 11; // 未指定字号：沿用 Calibri 11pt
+    const pt = Math.round(px * 0.75 * 100) / 100;
+    return Math.min(72, Math.max(4.5, pt));
+  };
   const fontsXml =
     `<fonts count="${fonts.length}">` +
     fonts
       .map(
         (f) =>
-          `<font>${f.bold ? '<b/>' : ''}${f.italic ? '<i/>' : ''}${f.underline ? '<u/>' : ''}<sz val="11"/>` +
-          `${f.color ? `<color rgb="${toArgb(f.color)}"/>` : ''}<name val="Calibri"/><family val="2"/></font>`
+          `<font>${f.bold ? '<b/>' : ''}${f.italic ? '<i/>' : ''}${f.underline ? '<u/>' : ''}${f.strike ? '<strike/>' : ''}` +
+          `${f.script === 'super' ? '<vertAlign val="superscript"/>' : f.script === 'sub' ? '<vertAlign val="subscript"/>' : ''}` +
+          `<sz val="${fontSzOf(f.size)}"/>` +
+          `${f.color ? `<color rgb="${toArgb(f.color)}"/>` : ''}<name val="${escXml(f.font || 'Calibri')}"/><family val="2"/></font>`
       )
       .join('') +
     '</fonts>';
@@ -561,7 +589,26 @@ function parseStyles(xml) {
       let color = '';
       const c = /<color\b[^>]*\/?>/.exec(inner);
       if (c) color = colorFromAttrs(attrs(c[0]));
-      styles.fonts.push({ bold: on('b'), italic: on('i'), underline: on('u'), color });
+      const strike = on('strike');
+      const va = /<vertAlign\b[^>]*\/?>/.exec(inner);
+      const vam = va ? attrs(va[0]).val : '';
+      const script = vam === 'superscript' ? 'super' : vam === 'subscript' ? 'sub' : '';
+      // 字号：xlsx 用 pt；忽略默认 11pt（对应旧默认样式），其余换算成 CSS px 并收拢到 6–96
+      let size = 0;
+      const sz = /<sz\b[^>]*\/?>/.exec(inner);
+      if (sz) {
+        const pt = Number(attrs(sz[0]).val);
+        if (Number.isFinite(pt) && pt > 0 && pt !== 11) {
+          size = Math.min(96, Math.max(6, Math.round((pt * 4) / 3)));
+        }
+      }
+      let font = '';
+      const nm = /<name\b[^>]*\/?>/.exec(inner);
+      if (nm) {
+        const v = attrs(nm[0]).val || '';
+        if (v && v !== 'Calibri' && v.length <= 40 && !/[<>]/.test(v)) font = v;
+      }
+      styles.fonts.push({ bold: on('b'), italic: on('i'), underline: on('u'), color, strike, script, font, size });
     }
   }
   const fillsBlock = /<fills\b[^>]*>([\s\S]*?)<\/fills>/.exec(xml);
@@ -585,6 +632,10 @@ function parseStyles(xml) {
       if (font.bold) style.bold = true;
       if (font.italic) style.italic = true;
       if (font.underline) style.underline = true;
+      if (font.strike) style.strike = true;
+      if (font.script) style.script = font.script;
+      if (font.font) style.font = font.font;
+      if (font.size) style.size = font.size;
       if (font.color) style.color = font.color;
       const fill = styles.fills[Number(a.fillId) || 0];
       if (fill) style.fill = fill;

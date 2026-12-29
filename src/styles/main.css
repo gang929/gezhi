@@ -757,6 +757,83 @@ body.is-resizing * {
   text-underline-offset: 3px;
 }
 
+.cell.is-strike {
+  text-decoration: line-through;
+}
+
+.cell.is-underline.is-strike {
+  text-decoration: underline line-through;
+  text-underline-offset: 3px;
+}
+
+/* 上标 / 下标：缩小字号并上移或下移，行高不变 */
+.cell.is-super .cell-content,
+.cell.is-sub .cell-content {
+  font-size: 0.72em;
+  position: relative;
+  line-height: 1;
+}
+
+.cell.is-super .cell-content {
+  top: -0.42em;
+}
+
+.cell.is-sub .cell-content {
+  bottom: -0.28em;
+}
+
+/* 字体面板：字体族列表 + 字号列表并排 */
+.tb-font-btn {
+  min-width: 108px;
+}
+
+.tb-font-panel {
+  display: flex;
+  gap: 4px;
+  padding: 6px;
+}
+
+.tb-font-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 112px;
+  max-height: 264px;
+  overflow-y: auto;
+}
+
+.tb-font-size-col {
+  min-width: 66px;
+  border-left: 1px solid var(--line);
+  padding-left: 4px;
+}
+
+.tb-font-item {
+  justify-content: flex-start;
+}
+
+.tb-font-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 140px;
+}
+
+.glyph-strike {
+  position: relative;
+}
+
+.glyph-strike::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 50%;
+  height: 1.5px;
+  background: currentColor;
+  border-radius: 1px;
+}
+
 /* 正在编辑的单元格：原文由编辑框显示，本体文字隐藏 */
 .cell.is-editing {
   color: transparent !important;

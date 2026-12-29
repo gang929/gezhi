@@ -166,6 +166,8 @@ const cells = computed(() => {
     const hasFill = !!(style && style.fill);
     const cf = cfMap[key] || null;
     const ink = (cf && cf.color) || (style && style.color);
+    const family = (style && style.font) || state.defaultFont.font;
+    const size = (style && style.size) || state.defaultFont.size;
     list.push({
       key,
       r,
@@ -182,6 +184,8 @@ const cells = computed(() => {
         top: top + 'px',
         width: width + 'px',
         height: height + 'px',
+        ...(family ? { fontFamily: family } : null),
+        ...(size && size !== 13 ? { fontSize: size + 'px' } : null),
         ...(ink ? { color: ink } : null),
         ...(cf && cf.fill ? { background: cf.fill } : hasFill ? { background: style.fill } : null),
       },
@@ -237,6 +241,9 @@ function cellClass(cell) {
       'is-bold': st.bold || cell.cfBold,
       'is-italic': st.italic,
       'is-underline': st.underline,
+      'is-strike': st.strike,
+      'is-super': st.script === 'super',
+      'is-sub': st.script === 'sub',
       'is-editing': cell.editing,
       'is-frozen': cell.frozen,
       'is-merged': cell.merged,
@@ -423,7 +430,18 @@ const editorStyle = computed(() => {
   const w = Math.max(offs[c2 + 1] - offs[ed.c], textWidthOf(ed.draft) + 34);
   const left = offs[ed.c] + (ed.c < fc.value ? view.left : 0);
   const top = ed.r * ROW_H + (ed.r < fr.value ? view.top : 0);
-  return { left: left + 'px', top: top + 'px', width: w + 'px', height: rowsN * ROW_H + 'px' };
+  const cell = state.cells[keyOf(ed.r, ed.c)];
+  const st = (cell && cell.style) || {};
+  const family = st.font || state.defaultFont.font;
+  const size = st.size || state.defaultFont.size;
+  return {
+    left: left + 'px',
+    top: top + 'px',
+    width: w + 'px',
+    height: rowsN * ROW_H + 'px',
+    ...(family ? { fontFamily: family } : null),
+    ...(size && size !== 13 ? { fontSize: size + 'px' } : null),
+  };
 });
 
 // ---------- 滚动与尺寸 ----------
@@ -1119,7 +1137,7 @@ function onPaste(e) {
           :data-r="cell.r"
           :data-c="cell.c"
           role="gridcell"
-        >{{ cell.text }}</div>
+        ><span class="cell-content">{{ cell.text }}</span></div>
 
         <div v-for="b in selBoxes" :key="'sel-' + b.key" class="sel-box" :style="b.css" aria-hidden="true"></div>
         <div v-for="b in activeBoxes" :key="'act-' + b.key" class="active-box" :style="b.css" aria-hidden="true"></div>

@@ -40,10 +40,13 @@ function curSheet() {
   return activeSheet() || { cells: EMPTY_MAP, colWidths: EMPTY_MAP };
 }
 
+export const DEFAULT_FONT = Object.freeze({ font: '', size: 13 });
+
 export const state = reactive({
   title: '',
   sheets: [], // [{ id, name, cells: { A1: { raw, style? } }, colWidths: { [列号]: 像素 } }]
   activeSheetId: '',
+  defaultFont: { ...DEFAULT_FONT }, // 工作簿默认字体：单元格未显式指定字体 / 字号时使用
   updatedAt: 0,
   get cells() {
     return curSheet().cells;
@@ -179,6 +182,7 @@ function snapshot() {
     title: state.title,
     sheets: state.sheets,
     activeSheetId: state.activeSheetId,
+    defaultFont: state.defaultFont,
   });
 }
 
@@ -187,6 +191,27 @@ function restore(json) {
   state.title = snap.title;
   state.sheets = snap.sheets;
   state.activeSheetId = snap.sheets.some((s) => s.id === snap.activeSheetId) ? snap.activeSheetId : (snap.sheets[0] && snap.sheets[0].id) || '';
+  state.defaultFont = sanitizeDefaultFont(snap.defaultFont);
+}
+
+export function sanitizeDefaultFont(input) {
+  const out = { ...DEFAULT_FONT };
+  if (!input || typeof input !== 'object') return out;
+  if (typeof input.font === 'string') {
+    const f = input.font.trim();
+    if (f && f.length <= 40 && !/[\u0000-\u001f<>]/.test(f)) out.font = f;
+  }
+  const size = Number(input.size);
+  if (Number.isFinite(size) && size >= 6 && size <= 96) out.size = Math.trunc(size);
+  return out;
+}
+
+// 设置工作簿默认字体（撤销一步生效；只影响没有显式字体 / 字号的单元格）
+export function setDefaultFont(patch) {
+  const next = sanitizeDefaultFont({ ...state.defaultFont, ...(patch || {}) });
+  return transact(() => {
+    state.defaultFont = next;
+  });
 }
 
 // 所有会改动 state 的动作都包在 transact 里：先拍快照，结束后与快照比较，
@@ -249,6 +274,13 @@ export function sanitizeStyle(s) {
   if (typeof s.color === 'string' && HEX.test(s.color)) out.color = s.color;
   if (typeof s.fill === 'string' && HEX.test(s.fill)) out.fill = s.fill;
   if (s.align === 'left' || s.align === 'center' || s.align === 'right') out.align = s.align;
+  if (typeof s.font === 'string') {
+    const font = s.font.trim();
+    if (font && font.length <= 40 && !/[\u0000-\u001f<>]/.test(font)) out.font = font;
+  }
+  if (typeof s.size === 'number' && Number.isFinite(s.size) && s.size >= 6 && s.size <= 96) out.size = Math.trunc(s.size);
+  if (s.strike === true) out.strike = true;
+  if (s.script === 'super' || s.script === 'sub') out.script = s.script;
   if (FMT_KEYS.includes(s.fmt)) out.fmt = s.fmt;
   else if (typeof s.fmt === 'string') {
     // 受控的自定义数字格式 / 日期格式代码（来自 xlsx 导入）：限长、去掉控制字符
@@ -402,6 +434,7 @@ export function flushSave() {
         title: state.title,
         activeSheetId: state.activeSheetId,
         sheets: state.sheets,
+        defaultFont: state.defaultFont,
         updatedAt: state.updatedAt || Date.now(),
       })
     );
@@ -540,6 +573,7 @@ export function initWorkbook() {
       state.title = typeof saved.title === 'string' && saved.title.trim() ? saved.title.trim().slice(0, 60) : '未命名表格';
       state.sheets = sheets;
       state.activeSheetId = sheets.some((s) => s.id === saved.activeSheetId) ? saved.activeSheetId : sheets[0].id;
+      state.defaultFont = sanitizeDefaultFont(saved.defaultFont);
       state.updatedAt = Number(saved.updatedAt) || Date.now();
       ui.savedAt = state.updatedAt;
       bindLifecycle();

@@ -11,7 +11,15 @@
 | 持续集成 | GitHub Actions | `.github/workflows/ci.yml`、`release.yml` | push / PR / `v*` 标签 |
 | 浏览器冒烟与交互验证 | 预览检查 | 预览地址 | 人工或自动化脚本 |
 
-## 二、测试范围（318 项）
+## 二、测试范围（324 项）
+
+### `tests/font.test.js`（6 项，happy-dom）
+
+- `sanitizeStyle` 接受合法字体 / 字号 / 删除线 / 上下标并拒绝非法值。
+- 删除线切换与上标 / 下标互斥、清除及撤销。
+- `setDefaultFont` 持久化 / 撤销重做 / 存档恢复；`sanitizeDefaultFont` 过滤非法值。
+- xlsx 字体往返：字体族、px→pt 字号、删除线、上下标；默认 Calibri 11 不产生显式样式；外部 xlsx pt→px 导入。
+- 工具栏字体面板选择字体 / 字号、A+ / A−、删除线与上下标按钮；网格内联字体与字符格式类渲染。
 
 ### `tests/io-enhance.test.js`（6 项，node）
 
@@ -200,7 +208,7 @@
 
 ```sh
 npm install
-npm test          # 期望 14 个文件、318 项全部通过
+npm test          # 期望 15 个文件、324 项全部通过
 npm run build     # 产物在 public/
 npm run preview   # 本地静态预览 http://localhost:4173
 ```
