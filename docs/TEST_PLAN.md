@@ -11,7 +11,13 @@
 | 持续集成 | GitHub Actions | `.github/workflows/ci.yml`、`release.yml` | push / PR / `v*` 标签 |
 | 浏览器冒烟与交互验证 | 预览检查 | 预览地址 | 人工或自动化脚本 |
 
-## 二、测试范围（312 项）
+## 二、测试范围（318 项）
+
+### `tests/io-enhance.test.js`（6 项，node）
+
+- 日期序列号与自定义数值格式渲染；xlsx 动态 numFmt 往返与内置日期格式识别。
+- 共享公式平移展开为活公式、数组公式主格成活公式且其余格按缓存值，导入后可重算。
+- store 导出导入保留冻结窗格 / 合并单元格 / 条件格式并一步撤销；解析 Excel 风格条件格式 XML（多 sqref、dxf、文本 / 表达式 / 重复值，忽略色阶 / 数据条）。
 
 ### `tests/utils.test.js`（16 项）
 
@@ -194,7 +200,7 @@
 
 ```sh
 npm install
-npm test          # 期望 13 个文件、312 项全部通过
+npm test          # 期望 14 个文件、318 项全部通过
 npm run build     # 产物在 public/
 npm run preview   # 本地静态预览 http://localhost:4173
 ```

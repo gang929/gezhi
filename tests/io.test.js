@@ -278,7 +278,7 @@ describe('导入导出 .xlsx', () => {
     expect(S.ui.toast).toContain('最多 20 张工作表');
   });
 
-  it('readXLSX：兼容 Excel 常见写法（共享字符串、共享公式按缓存值、布尔、错误值、内置与自定义格式、隐藏工作表跳过图表页）', () => {
+  it('readXLSX：兼容 Excel 常见写法（共享字符串、共享公式展开为活公式、布尔、错误值、内置与自定义格式、隐藏工作表跳过图表页）', () => {
     const xmlHead = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
     const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
     const relNs = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -306,7 +306,7 @@ describe('导入导出 .xlsx', () => {
       `${xmlHead}<worksheet xmlns="${ns}"><cols><col min="1" max="2" width="13.857" customWidth="1"/><col min="3" max="3" width="20" hidden="0" customWidth="0"/></cols><sheetData>` +
       '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="D1" t="b"><v>1</v></c><c r="E1" t="e"><v>#N/A</v></c></row>' +
       '<row r="2"><c r="A2" s="1"><v>0.5</v></c><c r="B2" s="2"><v>1234.5</v></c><c r="C2" s="3"><v>7</v></c><c r="D2" s="4"><v>1000</v></c></row>' +
-      // 共享公式：主格带公式文本，从属格没有文本 → 都按缓存值作为普通值导入
+      // 共享公式：主格带公式文本，从属格按主公式平移展开成活公式
       '<row r="3"><c r="A3"><f t="shared" ref="A3:A4" si="0">B1*2</f><v>20</v></c><c r="B3"><f>SUM(A1:A2)</f><v>3</v></c></row>' +
       '<row r="4"><c r="A4"><f t="shared" si="0"/><v>30</v></c></row>' +
       '</sheetData></worksheet>';
@@ -329,8 +329,8 @@ describe('导入导出 .xlsx', () => {
     expect(cells.B2).toEqual({ raw: '1234.5', style: { fmt: 'currency', bold: true, italic: true, underline: true, color: '#b42318', fill: '#fdf3d8' } });
     expect(cells.C2).toEqual({ raw: '7', style: { fmt: 'number', align: 'right' } }); // 内置 2 = 0.00
     expect(cells.D2).toEqual({ raw: '1000' }); // 无法识别的自定义格式按常规处理
-    expect(cells.A3).toEqual({ raw: '20' });
-    expect(cells.A4).toEqual({ raw: '30' });
+    expect(cells.A3).toEqual({ raw: '=B1*2' });
+    expect(cells.A4).toEqual({ raw: '=B2*2' });
     expect(cells.B3).toEqual({ raw: '=SUM(A1:A2)' });
     // 合并的列范围还原成像素：13.857 → 102；customWidth="0" 的列忽略
     expect(colWidths).toEqual({ 0: 102, 1: 102 });

@@ -250,6 +250,11 @@ export function sanitizeStyle(s) {
   if (typeof s.fill === 'string' && HEX.test(s.fill)) out.fill = s.fill;
   if (s.align === 'left' || s.align === 'center' || s.align === 'right') out.align = s.align;
   if (FMT_KEYS.includes(s.fmt)) out.fmt = s.fmt;
+  else if (typeof s.fmt === 'string') {
+    // 受控的自定义数字格式 / 日期格式代码（来自 xlsx 导入）：限长、去掉控制字符
+    const fmt = s.fmt.trim();
+    if (fmt && fmt.length <= 80 && !/[\u0000-\u001f]/.test(fmt) && !/[bcfgijklnoqrtuvwxz]/i.test(fmt)) out.fmt = fmt;
+  }
   return Object.keys(out).length ? out : null;
 }
 
@@ -1652,6 +1657,7 @@ export function exportXLSX() {
     frozenRows: s.frozenRows || 0,
     frozenCols: s.frozenCols || 0,
     merges: s.merges || [],
+    cf: s.cf || [],
     results: s.id === state.activeSheetId ? results.value : evaluateWorkbook(s.cells, ROWS, COLS),
   }));
   const bytes = buildXLSX(sheets);
@@ -1681,6 +1687,8 @@ function appendImportedSheets(items) {
     if (frozenCols) sheet.frozenCols = frozenCols;
     const merges = sanitizeMerges(it.merges);
     if (merges.length) sheet.merges = merges;
+    const cf = sanitizeCF(it.cf, ROWS, COLS);
+    if (cf.length) sheet.cf = cf;
     return sheet;
   });
   transact(() => {
@@ -1743,6 +1751,7 @@ export function importXLSX(bytes, fileName = '导入.xlsx') {
     frozenRows: sanitizeFrozen(s.frozenRows, ROWS),
     frozenCols: sanitizeFrozen(s.frozenCols, COLS),
     merges: sanitizeMerges(s.merges),
+    cf: sanitizeCF(s.cf, ROWS, COLS),
   }));
   const added = appendImportedSheets(items);
   if (!added.length) return null;

@@ -3,15 +3,18 @@
 // 导出（buildXLSX）：把工作簿的全部工作表写成一个标准 .xlsx：
 //   - 文本用 inlineStr，数字写成数值，公式写 <f> 并带上当前缓存结果（Excel 打开时还会重算）；
 //   - 样式（粗体/斜体/下划线/文字颜色/填充/对齐/数字格式）映射到 styles.xml；
-//   - 非默认列宽写进 <cols>；工作表名原样保留。
+//   - 自定义数字格式 / 日期格式写成动态 numFmt 代码；冻结窗格、列宽、合并单元格、条件格式（dxf + conditionalFormatting）一并写出；
+//   - 工作表名原样保留。
 // 导入（readXLSX）：读取工作簿里的全部工作表，尽量还原：
 //   - 共享字符串 / inlineStr / 布尔 / 错误值（转成 =#DIV/0! 这样的公式字面量保留错误显示）；
-//   - 公式：普通公式还原成 =公式文本；共享公式（shared）/数组公式没有各自的公式文本，按缓存值作为普通值导入；
-//   - 样式：字体、填充、水平对齐、内置与常见自定义数字格式映射回格纸的 fmt；
-//   - 列宽按 Excel 的「字符数 × 7 + 5」换算成像素，限制在格纸允许的范围内。
-// 只覆盖格纸用得到的子集（不支持合并单元格、图表、图片、条件格式等，导入时忽略）。
+//   - 公式：普通公式还原成 =公式文本；共享公式按主公式平移展开成各格活公式；
+//     数组公式主格还原成活公式，范围内其余格按缓存值作为普通值导入；
+//   - 样式：字体、填充、水平对齐、内置与自定义数字格式（含日期代码）映射回格纸的 fmt；
+//   - 冻结窗格、列宽（「字符数 × 7 + 5」换算成像素）、合并单元格与条件格式（cellIs / 文本 / 重复值 / 公式 + dxf 字体颜色填充）。
+// 只覆盖格纸用得到的子集（图表、图片、数据条 / 色阶 / 图标集等条件格式扩展导入时忽略）。
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { keyOf, parseKey, clamp } from './utils.js';
+import { translateFormula } from './engine/index.js';
 
 // 与 stores/workbook.js 的网格尺寸 / 列宽常量保持一致（这里不直接引用 store，避免循环依赖）
 const ROWS = 2000;
@@ -82,17 +85,15 @@ function argbToHex(rgb) {
 
 // ---------- 导出：样式表 ----------
 
-// 数字格式导出映射：内置 id 3 = #,##0，4 = #,##0.00；百分比和货币用自定义格式（164 起）
+// 数字格式导出映射：内置 id 3 = #,##0，4 = #,##0.00；百分比和货币用自定义格式（164 起）；
+// 其余自定义 / 日期格式代码从 166 起动态分配 id，与 FMT_EXPORT 的固定 id 不冲突
 const FMT_EXPORT = {
   number: { id: 4 },
   integer: { id: 3 },
   percent: { id: 164, code: '0.##%' },
   currency: { id: 165, code: '"¥"#,##0.00' },
 };
-const CUSTOM_NUM_FMTS = [
-  [164, '0.##%'],
-  [165, '"¥"#,##0.00'],
-];
+const CUSTOM_FMT_START = 166;
 
 function buildXfOf(sheets) {
   const fonts = [{ bold: false, italic: false, underline: false, color: '' }];
@@ -101,6 +102,41 @@ function buildXfOf(sheets) {
   const fillMap = new Map();
   const xfs = [{ numFmtId: 0, fontId: 0, fillId: 0, align: '' }];
   const xfMap = new Map([[styleKey(null), 0]]);
+  const numFmts = []; // { id, code }
+  const numFmtByCode = new Map();
+  const numFmtById = new Map();
+  const registerFmt = (id, code) => {
+    if (!numFmtById.has(id)) {
+      numFmtById.set(id, code);
+      numFmtByCode.set(code, id);
+      numFmts.push({ id, code });
+    }
+    return id;
+  };
+  const fmtIdOf = (fmt) => {
+    if (!fmt || fmt === 'general') return 0;
+    const named = FMT_EXPORT[fmt];
+    if (named) return named.code ? registerFmt(named.id, named.code) : named.id;
+    const code = String(fmt);
+    if (numFmtByCode.has(code)) return numFmtByCode.get(code);
+    let id = CUSTOM_FMT_START + numFmtByCode.size;
+    while (id === 164 || id === 165 || numFmtById.has(id)) id++;
+    numFmtById.set(id, code);
+    numFmtByCode.set(code, id);
+    numFmts.push({ id, code });
+    return id;
+  };
+  // 条件格式的 dxf（字体加粗 / 文字色 / 填充色）按视觉组合去重
+  const dxfs = [];
+  const dxfMap = new Map();
+  const dxfOf = (rule) => {
+    const key = [rule.fill || '', rule.color || '', rule.bold ? 1 : 0].join('|');
+    if (dxfMap.has(key)) return dxfMap.get(key);
+    const id = dxfs.length;
+    dxfs.push({ fill: rule.fill || '', color: rule.color || '', bold: !!rule.bold });
+    dxfMap.set(key, id);
+    return id;
+  };
 
   const xfOf = (style) => {
     if (!style) return 0;
@@ -124,14 +160,15 @@ function buildXfOf(sheets) {
         fillMap.set(hex, fillId);
       }
     }
-    const numFmtId = (FMT_EXPORT[style.fmt] || { id: 0 }).id;
+    const numFmtId = fmtIdOf(style.fmt);
     const id = xfs.length;
     xfs.push({ numFmtId, fontId, fillId, align: style.align || '' });
     xfMap.set(key, id);
     return id;
   };
-  // 遍历完单元格后由 stylesXml 读取最终用到的字体 / 填充 / 格式列表
-  xfOf.__state = { fonts, fills, xfs };
+  // 遍历完单元格与条件格式后由 stylesXml 读取最终用到的字体 / 填充 / 格式 / dxf 列表
+  xfOf.__state = { fonts, fills, xfs, numFmts, dxfs };
+  xfOf.dxfOf = dxfOf;
   return xfOf;
 }
 
@@ -147,11 +184,25 @@ function styleKey(style) {
 // 收集所有用到的样式后生成 styles.xml（xfOf 在遍历单元格时被调用，必须先生成完表格再调用本函数）
 function stylesXml(xfOf) {
   const state = xfOf.__state;
-  const { fonts, fills, xfs } = state;
-  const numFmts =
-    `<numFmts count="${CUSTOM_NUM_FMTS.length}">` +
-    CUSTOM_NUM_FMTS.map(([id, code]) => `<numFmt numFmtId="${id}" formatCode="${escXml(code)}"/>`).join('') +
-    '</numFmts>';
+  const { fonts, fills, xfs, numFmts, dxfs } = state;
+  const numFmtsXml = numFmts.length
+    ? `<numFmts count="${numFmts.length}">` +
+      numFmts.map(({ id, code }) => `<numFmt numFmtId="${id}" formatCode="${escXml(code)}"/>`).join('') +
+      '</numFmts>'
+    : '';
+  const dxfsXml = dxfs.length
+    ? `<dxfs count="${dxfs.length}">` +
+      dxfs
+        .map((d) => {
+          const font = d.bold || d.color ? `<font>${d.bold ? '<b/>' : ''}${d.color ? `<color rgb="${toArgb(d.color)}"/>` : ''}</font>` : '';
+          const fill = d.fill
+            ? `<fill><patternFill><bgColor rgb="${toArgb(d.fill)}"/></patternFill></fill>`
+            : '';
+          return `<dxf>${font}${fill}</dxf>`;
+        })
+        .join('') +
+      '</dxfs>'
+    : '<dxfs count="0"/>';
   const fontsXml =
     `<fonts count="${fonts.length}">` +
     fonts
@@ -187,10 +238,10 @@ function stylesXml(xfOf) {
       .join('') +
     '</cellXfs>';
   return (
-    `${XML_HEAD}<styleSheet xmlns="${NS_MAIN}">${numFmts}${fontsXml}${fillsXml}${bordersXml}` +
+    `${XML_HEAD}<styleSheet xmlns="${NS_MAIN}">${numFmtsXml}${fontsXml}${fillsXml}${bordersXml}` +
     '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
     `${xfsXml}<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
-    '<dxfs count="0"/><tableStyles count="0" defaultTableStyle="TableStyleMedium2" defaultPivotStyle="PivotStyleLight16"/></styleSheet>'
+    `${dxfsXml}<tableStyles count="0" defaultTableStyle="TableStyleMedium2" defaultPivotStyle="PivotStyleLight16"/></styleSheet>`
   );
 }
 
@@ -259,6 +310,75 @@ function colLetters(c) {
   return s;
 }
 
+// ---------- 导出：条件格式 ----------
+
+const CF_OP_OUT = {
+  gt: 'greaterThan',
+  ge: 'greaterThanOrEqual',
+  lt: 'lessThan',
+  le: 'lessThanOrEqual',
+  eq: 'equal',
+  ne: 'notEqual',
+  between: 'between',
+  notBetween: 'notBetween',
+};
+const CF_TEXT_OUT = {
+  contains: 'containsText',
+  notContains: 'notContainsText',
+  beginsWith: 'beginsWith',
+  endsWith: 'endsWith',
+};
+
+// 文本规则在 Excel 里必须带公式；以区域左上角为锚点单元格
+function cfTextFormula(op, text, ref) {
+  const lit = `"${String(text ?? '').replace(/"/g, '""')}"`;
+  if (op === 'contains') return `NOT(ISERROR(SEARCH(${lit},${ref})))`;
+  if (op === 'notContains') return `ISERROR(SEARCH(${lit},${ref}))`;
+  if (op === 'beginsWith') return `LEFT(${ref},LEN(${lit}))=${lit}`;
+  return `RIGHT(${ref},LEN(${lit}))=${lit}`;
+}
+
+function cfXml(sheet, dxfOf) {
+  const rules = Array.isArray(sheet.cf) ? sheet.cf : [];
+  if (!rules.length || typeof dxfOf !== 'function') return '';
+  const parts = [];
+  let priority = 1;
+  for (const rule of rules) {
+    if (!rule) continue;
+    const range = `${colLetters(rule.c1)}${rule.r1 + 1}:${colLetters(rule.c2)}${rule.r2 + 1}`;
+    const dxfId = dxfOf(rule);
+    const common = `dxfId="${dxfId}" priority="${priority}"${rule.stopIfTrue ? ' stopIfTrue="1"' : ''}`;
+    const formulas = [];
+    let attrsStr;
+    if (rule.type === 'cell') {
+      const op = CF_OP_OUT[rule.op];
+      if (!op) continue;
+      attrsStr = `type="cellIs" operator="${op}" ${common}`;
+      const lit = (s) => {
+        const t = String(s ?? '');
+        return t !== '' && Number.isFinite(Number(t)) ? String(Number(t)) : `"${t.replace(/"/g, '""')}"`;
+      };
+      formulas.push(lit(rule.v1));
+      if (rule.op === 'between' || rule.op === 'notBetween') formulas.push(lit(rule.v2));
+    } else if (rule.type === 'text') {
+      const op = CF_TEXT_OUT[rule.op];
+      if (!op) continue;
+      attrsStr = `type="${op}" operator="${op}" text="${escXml(rule.v1)}" ${common}`;
+      formulas.push(cfTextFormula(rule.op, rule.v1, `${colLetters(rule.c1)}${rule.r1 + 1}`));
+    } else if (rule.type === 'duplicate') {
+      attrsStr = `type="duplicateValues" ${common}`;
+    } else if (rule.type === 'formula') {
+      if (!rule.formula) continue;
+      attrsStr = `type="expression" ${common}`;
+      formulas.push(String(rule.formula).replace(/^=+/, ''));
+    } else continue;
+    const f = formulas.map((x) => `<formula>${escXml(x)}</formula>`).join('');
+    parts.push(`<conditionalFormatting sqref="${range}"><cfRule ${attrsStr}>${f}</cfRule></conditionalFormatting>`);
+    priority++;
+  }
+  return parts.join('');
+}
+
 function sheetXml(sheet, xfOf) {
   const cells = sheet.cells || {};
   const results = sheet.results || {};
@@ -290,7 +410,8 @@ function sheetXml(sheet, xfOf) {
   const mergeXml = merges.length
     ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${colLetters(m.c1)}${m.r1 + 1}:${colLetters(m.c2)}${m.r2 + 1}"/>`).join('')}</mergeCells>`
     : '';
-  return `${XML_HEAD}<worksheet xmlns="${NS_MAIN}">${sheetViewsXml(sheet)}${colsXml(sheet.colWidths)}<sheetData>${rows}</sheetData>${mergeXml}</worksheet>`;
+  const cf = cfXml(sheet, xfOf.dxfOf);
+  return `${XML_HEAD}<worksheet xmlns="${NS_MAIN}">${sheetViewsXml(sheet)}${colsXml(sheet.colWidths)}<sheetData>${rows}</sheetData>${mergeXml}${cf}</worksheet>`;
 }
 
 // sheets: [{ name, cells, colWidths, results }]，results 是该表的求值结果（公式缓存值用）
@@ -362,24 +483,42 @@ function richText(inner) {
   return s;
 }
 
-// 数字格式代码 → 格纸的 fmt（number / integer / percent / currency）；不支持的返回 null（按常规显示）
+// 数字格式代码 → 格纸的 fmt：百分比 / 货币沿用命名格式；日期时间与其他自定义数值格式保留代码原文
 function fmtFromCode(code) {
-  const c = String(code).split(';')[0]; // 只看正数段
+  const raw = String(code ?? '').trim();
+  if (!raw || /^general$/i.test(raw)) return null;
+  const c = raw.split(';')[0]; // 先看正数段
   if (/[%％]/.test(c)) return 'percent';
   if (/[¥￥$€£]/.test(c)) return 'currency';
-  // 去掉引号字面量、转义字符、[颜色]/[条件] 之类的方括号段
+  // 去掉引号字面量、转义字符、[颜色]/[条件] 之类的方括号段（[h]/[m]/[s] 经过时间保留字母）
   const plain = c
     .replace(/"[^"]*"/g, '')
     .replace(/\\./g, '')
+    .replace(/\[([hms]+)\]/gi, '$1')
     .replace(/\[[^\]]*\]/g, '');
-  if (!/[0#?]/.test(plain)) return null;
-  if (/[ymdhs]/i.test(plain)) return null; // 日期时间格式不还原
-  if (/\.0/.test(plain)) return 'number';
-  return 'integer';
+  if (!/[0#?]/.test(plain) && !/[ymdhs]/i.test(plain)) return null;
+  return raw;
 }
+
+// 内置数字格式 id → 格纸 fmt（没有自定义代码时使用）
+const BUILTIN_DATE_FMTS = {
+  14: 'yyyy/m/d',
+  15: 'd-mmm-yy',
+  16: 'd-mmm',
+  17: 'mmm-yy',
+  18: 'h:mm AM/PM',
+  19: 'h:mm:ss AM/PM',
+  20: 'h:mm',
+  21: 'h:mm:ss',
+  22: 'yyyy/m/d h:mm',
+  45: 'mm:ss',
+  46: '[h]:mm:ss',
+  47: 'mm:ss.0',
+};
 
 function fmtFromNumFmt(id, code) {
   if (code !== undefined && code !== '') return fmtFromCode(code);
+  if (BUILTIN_DATE_FMTS[id]) return BUILTIN_DATE_FMTS[id];
   switch (id) {
     case 1:
     case 3:
@@ -395,8 +534,20 @@ function fmtFromNumFmt(id, code) {
   }
 }
 
+// 颜色属性 → #rrggbb：优先 rgb；没有 rgb 时按主题色（0–9，带 tint 忽略）回退
+const THEME_COLORS = ['#ffffff', '#000000', '#e7e6e6', '#44546a', '#4472c4', '#ed7d31', '#a5a5a5', '#ffc000', '#5b9bd5', '#70ad47'];
+function colorFromAttrs(a) {
+  const rgb = argbToHex(a.rgb);
+  if (rgb) return rgb;
+  if (a.theme !== undefined) {
+    const t = Number(a.theme);
+    if (Number.isInteger(t) && t >= 0 && t < THEME_COLORS.length) return THEME_COLORS[t];
+  }
+  return '';
+}
+
 function parseStyles(xml) {
-  const styles = { xfs: [], fonts: [], fills: [], numFmts: {} };
+  const styles = { xfs: [], fonts: [], fills: [], numFmts: {}, dxfs: [] };
   if (!xml) return styles;
   for (const m of xml.matchAll(/<numFmt\b[^>]*\/?>/g)) {
     const a = attrs(m[0]);
@@ -409,7 +560,7 @@ function parseStyles(xml) {
       const on = (tag) => new RegExp(`<${tag}\\b(?![^>]*val="(?:0|false|none)")[^>]*/?>`).test(inner);
       let color = '';
       const c = /<color\b[^>]*\/?>/.exec(inner);
-      if (c) color = argbToHex(attrs(c[0]).rgb);
+      if (c) color = colorFromAttrs(attrs(c[0]));
       styles.fonts.push({ bold: on('b'), italic: on('i'), underline: on('u'), color });
     }
   }
@@ -420,7 +571,7 @@ function parseStyles(xml) {
       let color = '';
       if (/patternType="solid"/.test(inner)) {
         const fg = /<fgColor\b[^>]*\/?>/.exec(inner);
-        if (fg) color = argbToHex(attrs(fg[0]).rgb);
+        if (fg) color = colorFromAttrs(attrs(fg[0]));
       }
       styles.fills.push(color);
     }
@@ -444,6 +595,34 @@ function parseStyles(xml) {
       styles.xfs.push(Object.keys(style).length ? style : null);
     }
   }
+  // 条件格式的差异样式：<dxfs><dxf><font>…</font><fill><patternFill>…</patternFill></fill></dxf></dxfs>
+  const dxfsBlock = /<dxfs\b[^>]*>([\s\S]*?)<\/dxfs>/.exec(xml);
+  if (dxfsBlock) {
+    for (const m of dxfsBlock[1].matchAll(/<dxf\b[^>]*\/>|<dxf\b[^>]*>([\s\S]*?)<\/dxf>/g)) {
+      const inner = m[1] || '';
+      let bold = false;
+      let color = '';
+      const fontBlock = /<font\b[^>]*>([\s\S]*?)<\/font>/.exec(inner);
+      if (fontBlock) {
+        const f = fontBlock[1];
+        bold = /<b\b(?![^>]*val="(?:0|false)")[^>]*\/?>/.test(f);
+        const c = /<color\b[^>]*\/?>/.exec(f);
+        if (c) color = colorFromAttrs(attrs(c[0]));
+      }
+      let fill = '';
+      const fillBlock = /<fill\b[^>]*>([\s\S]*?)<\/fill>/.exec(inner);
+      if (fillBlock) {
+        const f = fillBlock[1];
+        const bg = /<bgColor\b[^>]*\/?>/.exec(f);
+        const fg = /<fgColor\b[^>]*\/?>/.exec(f);
+        // 实心填充取 fgColor；非实心（如 dxf 常用的 bgColor）取 bgColor
+        if (/patternType="solid"/.test(f) && fg) fill = colorFromAttrs(attrs(fg[0]));
+        if (!fill && bg) fill = colorFromAttrs(attrs(bg[0]));
+        if (!fill && fg) fill = colorFromAttrs(attrs(fg[0]));
+      }
+      styles.dxfs.push({ bold, color, fill });
+    }
+  }
   return styles;
 }
 
@@ -460,6 +639,88 @@ function cachedValue(innerXml, t, shared) {
   if (t === 'b') return text === '1' || String(text).toLowerCase() === 'true' ? 'TRUE' : 'FALSE';
   if (t === 'e') return text ? '=' + text : ''; // 错误值用公式字面量保留错误显示
   return text;
+}
+
+// 区域引用 "A1:B2" / "A1:B2 C3" → 矩形列表
+function parseSqref(sqref) {
+  const out = [];
+  for (const part of String(sqref || '').trim().split(/\s+/)) {
+    if (!part) continue;
+    const bits = part.toUpperCase().split(':');
+    const a = parseKey(bits[0]);
+    const b = bits[1] ? parseKey(bits[1]) : a;
+    if (!a || !b) continue;
+    const r1 = Math.min(a.r, b.r);
+    const r2 = Math.max(a.r, b.r);
+    const c1 = Math.min(a.c, b.c);
+    const c2 = Math.max(a.c, b.c);
+    if (r1 < 0 || c1 < 0 || r2 >= ROWS || c2 >= COLS) continue;
+    out.push({ r1, c1, r2, c2 });
+  }
+  return out;
+}
+
+// 条件格式 cfRule XML → 格纸规则（不含范围与 id；格式在 dxf 里）
+const CF_OP_IN = {
+  greaterThan: 'gt',
+  greaterThanOrEqual: 'ge',
+  lessThan: 'lt',
+  lessThanOrEqual: 'le',
+  equal: 'eq',
+  notEqual: 'ne',
+  between: 'between',
+  notBetween: 'notBetween',
+};
+const CF_TEXT_IN = {
+  containsText: 'contains',
+  notContainsText: 'notContains',
+  beginsWith: 'beginsWith',
+  endsWith: 'endsWith',
+};
+
+function unquoteCfFormula(s) {
+  const t = String(s ?? '').trim();
+  if (t.length >= 2 && t[0] === '"' && t[t.length - 1] === '"') return t.slice(1, -1).replace(/""/g, '"');
+  return t;
+}
+
+function cfRuleFromXml(a, formulas, styles) {
+  const type = a.type || '';
+  let rule = null;
+  if (type === 'cellIs') {
+    const op = CF_OP_IN[a.operator];
+    if (!op) return null;
+    const v1 = formulas[0] !== undefined ? unquoteCfFormula(formulas[0]) : '';
+    const v2 = op === 'between' || op === 'notBetween' ? (formulas[1] !== undefined ? unquoteCfFormula(formulas[1]) : '') : '';
+    rule = { type: 'cell', op, v1, v2 };
+  } else if (CF_TEXT_IN[type]) {
+    let text = a.text !== undefined ? a.text : '';
+    if (text === '' && formulas[0]) {
+      // 没有 text 属性时从常见公式反推文本：SEARCH("x",…) / LEN("x")
+      const m = /SEARCH\("((?:[^"]|"")*)"/.exec(formulas[0]) || /LEN\("((?:[^"]|"")*)"\)/.exec(formulas[0]);
+      if (m) text = m[1].replace(/""/g, '"');
+    }
+    rule = { type: 'text', op: CF_TEXT_IN[type], v1: text, v2: '' };
+  } else if (type === 'duplicateValues') {
+    rule = { type: 'duplicate', op: '', v1: '', v2: '' };
+  } else if (type === 'expression') {
+    if (!formulas[0]) return null;
+    rule = { type: 'formula', op: '', v1: '', v2: '', formula: String(formulas[0]).replace(/^=+/, '') };
+  } else {
+    return null; // colorScale / dataBar / iconSet / top10 / aboveAverage 等暂不导入
+  }
+  const dxf = styles.dxfs[Number(a.dxfId)] || null;
+  const fill = dxf && dxf.fill ? dxf.fill : '';
+  const color = dxf && dxf.color ? dxf.color : '';
+  const bold = !!(dxf && dxf.bold);
+  if (!fill && !color && !bold) return null;
+  return {
+    ...rule,
+    fill,
+    color,
+    bold,
+    stopIfTrue: a.stopIfTrue === '1' || a.stopIfTrue === 'true',
+  };
 }
 
 function parseSheet(xml, shared, styles) {
@@ -494,6 +755,7 @@ function parseSheet(xml, shared, styles) {
 
   const sheetData = /<sheetData\b[^>]*>([\s\S]*?)<\/sheetData>/.exec(xml);
   const body = sheetData ? sheetData[1] : '';
+  const records = [];
   let lastRow = -1;
   for (const rm of body.matchAll(/<row\b[^>]*\/>|<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
     const openTag = rm[0].slice(0, rm[0].indexOf('>') + 1);
@@ -521,20 +783,48 @@ function parseSheet(xml, shared, styles) {
       const style = (styles.xfs[Number(ca.s) || 0] && { ...styles.xfs[Number(ca.s) || 0] }) || null;
       const t = ca.t || '';
       const fMatch = /<f\b([^>]*?)(?:\/>|>([\s\S]*?)<\/f>)/.exec(innerXml);
-      let raw;
-      if (fMatch) {
-        const fa = attrs('<f ' + (fMatch[1] || '') + '/>');
-        const ftext = fMatch[2] ? unescXml(fMatch[2]) : '';
-        // 普通公式还原成公式；共享公式 / 数组公式没有各自的公式文本，按缓存值作为普通值导入
-        raw = !fa.t && ftext ? '=' + ftext : cachedValue(innerXml, t, shared);
-      } else {
-        raw = cachedValue(innerXml, t, shared);
-      }
-      if (raw === '' && !style) continue;
-      const cell = { raw: String(raw) };
-      if (style) cell.style = style;
-      cells[keyOf(r, c)] = cell;
+      records.push({ r, c, style, t, innerXml, fMatch });
     }
+  }
+  // 共享公式主格登记：si → 主格位置与公式原文（没有前导 =）
+  const sharedMasters = new Map();
+  for (const rec of records) {
+    if (!rec.fMatch) continue;
+    const fa = attrs('<f ' + (rec.fMatch[1] || '') + '/>');
+    const ftext = rec.fMatch[2] ? unescXml(rec.fMatch[2]) : '';
+    if (fa.t === 'shared' && fa.si !== undefined && ftext) {
+      sharedMasters.set(String(fa.si), { r: rec.r, c: rec.c, formula: ftext });
+    }
+  }
+  for (const rec of records) {
+    let raw;
+    if (rec.fMatch) {
+      const fa = attrs('<f ' + (rec.fMatch[1] || '') + '/>');
+      const ftext = rec.fMatch[2] ? unescXml(rec.fMatch[2]) : '';
+      if (fa.t === 'shared') {
+        if (fa.si !== undefined && ftext) {
+          raw = '=' + ftext; // 主格
+        } else if (fa.si !== undefined && sharedMasters.has(String(fa.si))) {
+          const master = sharedMasters.get(String(fa.si));
+          raw = translateFormula('=' + master.formula, rec.r - master.r, rec.c - master.c); // 从属格按偏移平移
+        } else {
+          raw = cachedValue(rec.innerXml, rec.t, shared);
+        }
+      } else if (fa.t === 'array') {
+        // 数组公式只把带公式文本的主格还原成活公式；范围内其余格没有 <f>，按缓存值导入
+        raw = ftext ? '=' + ftext : cachedValue(rec.innerXml, rec.t, shared);
+      } else if (fa.t === 'dataTable') {
+        raw = cachedValue(rec.innerXml, rec.t, shared);
+      } else {
+        raw = ftext ? '=' + ftext : cachedValue(rec.innerXml, rec.t, shared);
+      }
+    } else {
+      raw = cachedValue(rec.innerXml, rec.t, shared);
+    }
+    if (raw === '' && !rec.style) continue;
+    const cell = { raw: String(raw) };
+    if (rec.style) cell.style = rec.style;
+    cells[keyOf(rec.r, rec.c)] = cell;
   }
   // 合并单元格：<mergeCells><mergeCell ref="A1:B2"/></mergeCells>
   const merges = [];
@@ -557,7 +847,25 @@ function parseSheet(xml, shared, styles) {
       merges.push({ r1, c1, r2, c2 });
     }
   }
-  return { cells, colWidths, frozenRows, frozenCols, merges };
+  // 条件格式：<conditionalFormatting sqref="A1:A3"><cfRule type=… dxfId=… priority=…>…</cfRule></conditionalFormatting>
+  const cf = [];
+  for (const block of xml.matchAll(/<conditionalFormatting\b([^>]*)>([\s\S]*?)<\/conditionalFormatting>/g)) {
+    const ba = attrs('<x ' + (block[1] || '') + '/>');
+    const rects = parseSqref(ba.sqref);
+    if (!rects.length) continue;
+    for (const rm of block[2].matchAll(/<cfRule\b([^>]*?)\/>|<cfRule\b([^>]*)>([\s\S]*?)<\/cfRule>/g)) {
+      const ra = attrs('<x ' + (rm[1] || rm[2] || '') + '/>');
+      const inner = rm[3] || '';
+      const formulas = [...inner.matchAll(/<formula\b[^>]*>([\s\S]*?)<\/formula>/g)].map((m) => unescXml(m[1]).trim());
+      const rule = cfRuleFromXml(ra, formulas, styles);
+      if (!rule) continue;
+      for (const rect of rects) {
+        if (cf.length >= 200) break;
+        cf.push({ ...rect, ...rule });
+      }
+    }
+  }
+  return { cells, colWidths, frozenRows, frozenCols, merges, cf };
 }
 
 // bytes: Uint8Array（或 ArrayBuffer）→ { sheets: [{ name, cells, colWidths }] }；格式不对时抛 Error
@@ -600,6 +908,7 @@ export function readXLSX(bytes) {
     if (parsed.frozenRows) sheet.frozenRows = parsed.frozenRows;
     if (parsed.frozenCols) sheet.frozenCols = parsed.frozenCols;
     if (parsed.merges && parsed.merges.length) sheet.merges = parsed.merges;
+    if (parsed.cf && parsed.cf.length) sheet.cf = parsed.cf;
     sheets.push(sheet);
   }
   return { sheets };
