@@ -433,12 +433,21 @@ function doStepDecimals(delta) {
 
 // 格式刷：单击用一次，双击锁定连续使用；再次点击按钮或 Esc 退出
 function doFormatPainter(e) {
+  const detail = (e && e.detail) || 1;
+  // 真实双击会依次触发 detail=1、detail=2 两次 click：第二次应升级为锁定，而不是当作「再次点击」取消
+  if (detail >= 2) {
+    if (ui.formatPainter && ui.formatPainter.locked) cancelFormatPainter();
+    else startFormatPainter(true);
+    openPanel.value = null;
+    focusGrid();
+    return;
+  }
   if (ui.formatPainter) {
     cancelFormatPainter();
     focusGrid();
     return;
   }
-  startFormatPainter(!!(e && e.detail >= 2));
+  startFormatPainter(false);
   openPanel.value = null;
   focusGrid();
 }

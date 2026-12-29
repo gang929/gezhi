@@ -673,6 +673,29 @@ describe('数据验证：store 动作与校验', () => {
     expect(tl).toMatchObject({ type: 'textLength', op: 'le', v1: 5 });
   });
 
+  it('store 导入 xlsx（importXLSX）：数据验证规则随导入工作表一起还原，整次导入一步撤销', async () => {
+    const { S } = await setup('验证导入');
+    S.setRaw(0, 0, '红');
+    S.setRaw(1, 0, '黄');
+    S.saveValidation({ r1: 0, c1: 1, r2: 2, c2: 1, type: 'list', v1: '红,黄,绿', allowBlank: false, style: 'warning', title: '选颜色', message: '只能选列表里' });
+    S.saveValidation({ r1: 0, c1: 2, r2: 4, c2: 2, type: 'whole', op: 'between', v1: 1, v2: 10, errorTitle: '错', errorMsg: '1 到 10' });
+    const out = S.exportXLSX();
+    const added = S.importXLSX(out.bytes, '验证导入.xlsx');
+    expect(added).toBeTruthy();
+    // 导入的工作表（重名加后缀）里规则已还原
+    const imported = S.state.sheets.find((x) => x.name === '验证导入 (2)');
+    expect(imported).toBeTruthy();
+    expect(imported.validations).toHaveLength(2);
+    const [list, whole] = imported.validations;
+    expect(list).toMatchObject({ r1: 0, c1: 1, r2: 2, c2: 1, type: 'list', v1: '红,黄,绿', allowBlank: false, style: 'warning', title: '选颜色', message: '只能选列表里' });
+    expect(whole).toMatchObject({ r1: 0, c1: 2, r2: 4, c2: 2, type: 'whole', op: 'between', v1: 1, v2: 10, errorTitle: '错', errorMsg: '1 到 10' });
+    // 一次撤销移除全部导入表，原表规则不受影响
+    expect(S.undo()).toBe(true);
+    expect(S.state.sheets.some((x) => x.name === '验证导入 (2)')).toBe(false);
+    const orig = S.state.sheets.find((x) => x.name === '验证导入');
+    expect(orig.validations).toHaveLength(2);
+  });
+
   it('外部 xlsx 导入：缺省 allowBlank / showInputMessage 按关闭处理，带引号的列表字面量反转义', async () => {
     const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
     const sheetXml =

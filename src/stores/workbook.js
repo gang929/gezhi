@@ -1684,6 +1684,7 @@ export function toggleAutoFilter() {
   const sheet = activeSheet();
   if (!sheet) return false;
   sheet.filter = { kind: 'auto', r1: range.r1, c1: range.c1, r2: range.r2, c2: range.c2, criteria: {} };
+  scheduleSave();
   return true;
 }
 
@@ -1698,6 +1699,7 @@ export function setFilterCriterion(col, crit) {
   if (!f.criteria) f.criteria = {};
   if (clean) f.criteria[c] = clean;
   else delete f.criteria[c];
+  scheduleSave();
   return true;
 }
 
@@ -1709,6 +1711,7 @@ export function clearFilter() {
   const sheet = activeSheet();
   if (!sheet || !sheet.filter) return false;
   delete sheet.filter;
+  scheduleSave();
   return true;
 }
 
@@ -1780,6 +1783,7 @@ export function applyAdvancedFilter(opts = {}) {
   if (!target) {
     sheet.filter = newFilter;
     toast('已应用高级筛选');
+    scheduleSave();
     return true;
   }
   // 复制到：表头 + 匹配行（复制原文与样式）
@@ -3918,6 +3922,7 @@ export function importXLSX(bytes, fileName = '导入.xlsx') {
     frozenCols: sanitizeFrozen(s.frozenCols, COLS),
     merges: sanitizeMerges(s.merges),
     cf: sanitizeCF(s.cf, ROWS, COLS),
+    validations: s.validations,
   }));
   const added = appendImportedSheets(items);
   if (!added.length) return null;

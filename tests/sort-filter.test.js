@@ -530,6 +530,46 @@ describe('筛选：store 动作', () => {
     expect(C.state.filter.criteria).toEqual({ 0: { type: 'text', op: 'equals', text: 'a' } });
   });
 
+  it('筛选变更自动落盘：开启 / 设条件 / 清除自动筛选与高级筛选无需手动 flushSave，刷新后仍生效', async () => {
+    const waitSave = () => new Promise((r) => setTimeout(r, 560));
+    const { S, storage } = await loadStore();
+    seed(S, [['名', '数'], ['a', '3'], ['b', '2'], ['c', '1']]);
+
+    // 开启自动筛选 + 设条件：不手动 flushSave，防抖到期后应已写入存档
+    S.toggleAutoFilter();
+    S.setFilterCriterion(1, { type: 'number', op: 'ge', v1: 2 });
+    await waitSave();
+    const savedRaw = storage.getItem(KEY);
+    const saved = JSON.parse(savedRaw);
+    expect(saved.sheets[activeIndex(saved)].filter).toMatchObject({ kind: 'auto', r1: 0, c1: 0, r2: 3, c2: 1, criteria: { 1: { type: 'number', op: 'ge', v1: 2 } } });
+
+    // 清除筛选也会落盘（存档里不再有 filter）
+    S.clearFilter();
+    await waitSave();
+    const cleared = JSON.parse(storage.getItem(KEY));
+    expect(cleared.sheets[activeIndex(cleared)].filter).toBeUndefined();
+
+    // 从「带自动筛选」的存档恢复：筛选与隐藏行保留
+    const { S: R } = await loadStore({ [KEY]: savedRaw });
+    expect(R.state.filter).toMatchObject({ kind: 'auto' });
+    expect(R.filterHiddenRows.value).toEqual({ 3: true });
+
+    // 高级筛选（原区域筛选）：自动保存
+    const { S: A, storage: st2 } = await loadStore();
+    seed(A, [['名', '数'], ['a', '3'], ['b', '2'], ['c', '1']]);
+    A.setRaw(0, 4, '数');
+    A.setRaw(1, 4, '>=2');
+    A.selectCell(0, 0);
+    A.moveSelection(3, 1, true);
+    expect(A.applyAdvancedFilter({ criteriaRange: 'E1:E2' })).toBe(true);
+    await waitSave();
+    const adv = JSON.parse(st2.getItem(KEY));
+    expect(adv.sheets[activeIndex(adv)].filter).toMatchObject({ kind: 'advanced', r1: 0, c1: 0, r2: 3, c2: 1, cr1: 0, cc1: 4, cr2: 1, cc2: 4 });
+    const { S: AR } = await loadStore({ [KEY]: st2.getItem(KEY) });
+    expect(AR.state.filter).toMatchObject({ kind: 'advanced' });
+    expect(AR.filterHiddenRows.value).toEqual({ 3: true });
+  });
+
   it('高级筛选：原区域筛选（AND / OR、通配符、比较符）与复制到目标位置', async () => {
     const { S } = await loadStore();
     seed(S, [

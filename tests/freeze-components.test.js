@@ -202,16 +202,42 @@ describe('冻结窗格：网格渲染与滚动', () => {
     // 冻结的 (0,0) 同时补偿 top 与 left
     expect(cellOf(w, 0, 0).element.style.top).toBe('140px');
     expect(cellOf(w, 0, 0).element.style.left).toBe('150px');
-    // (0,1)：冻结行 + 非冻结列 → top 补偿、left 不补偿（内容坐标 96）
-    expect(cellOf(w, 0, 1).element.style.top).toBe('140px');
-    expect(cellOf(w, 0, 1).element.style.left).toBe('96px');
-    // 冻结列里滚动后剩下的可见行（第 1 行已滚入冻结行下方，不渲染）：非冻结行 + 冻结列 → left 补偿、top 不补偿
+    // (0,1)：冻结行 + 非冻结列，left 96 整格在冻结列带（视口 0..96）里，不渲染；
+    // (0,2)：left 192（视口 42..138）→ top 补偿、left 不补偿（内容坐标 192），左 54px 被裁掉
+    expect(cellOf(w, 0, 1).exists()).toBe(false);
+    expect(cellOf(w, 0, 2).element.style.top).toBe('140px');
+    expect(cellOf(w, 0, 2).element.style.left).toBe('192px');
+    expect(cellOf(w, 0, 2).element.style.clipPath).toContain('54px');
+    // 冻结列里随垂直滚动上移的行：整格滚进冻结行带下方的不渲染（否则会盖住左上角冻结格）
     expect(cellOf(w, 1, 0).exists()).toBe(false);
-    const firstRow = Math.max(1, Math.floor((140 + 28) / 28) - 2); // 缓冲 2 行
-    expect(cellOf(w, firstRow, 0).classes()).toContain('is-frozen');
-    expect(cellOf(w, firstRow, 0).element.style.left).toBe('150px');
-    expect(cellOf(w, firstRow, 0).element.style.top).toBe(firstRow * 28 + 'px');
+    expect(cellOf(w, 4, 0).exists()).toBe(false); // 内容 top 112，整格在冻结行带（视口 0..28）上方
+    // 第 6 行（内容 top 168，视口 y=28）刚好从冻结行带下缘露出：非冻结行 + 冻结列 → left 补偿、top 不补偿、不裁剪
+    expect(cellOf(w, 6, 0).classes()).toContain('is-frozen');
+    expect(cellOf(w, 6, 0).element.style.left).toBe('150px');
+    expect(cellOf(w, 6, 0).element.style.top).toBe('168px');
+    expect(cellOf(w, 6, 0).element.style.clipPath).toBe('');
     expect(w.findAll('.freeze-line').length).toBe(2);
+  });
+
+  it('冻结行与冻结列同时生效时，滚入冻结带的半露格用 clip-path 裁掉被盖住的部分', async () => {
+    const w = mountComp(Grid, { before: () => { S.addSheet('测试'); S.freezeAt(1, 1); } });
+    await settle();
+    scrollGrid(w, { top: 150, left: 150 });
+    await settle();
+    // 第 6 行（内容 top 168）视口 y=18，落在冻结行带（视口 0..28）里的前 10px 应被裁掉
+    const c60 = cellOf(w, 6, 0);
+    expect(c60.exists()).toBe(true);
+    expect(c60.element.style.top).toBe('168px');
+    expect(c60.element.style.clipPath).toContain('inset(');
+    expect(c60.element.style.clipPath).toContain('10px');
+    // 冻结行上的非冻结列：left 96（视口 -54..42）整格在冻结列带里，不渲染
+    expect(cellOf(w, 0, 1).exists()).toBe(false);
+    // left 192 的列（视口 42..138）露出冻结列带右侧，左边被盖住的 54px 裁掉
+    const c02 = cellOf(w, 0, 2);
+    expect(c02.exists()).toBe(true);
+    expect(c02.element.style.clipPath).toContain('54px');
+    // 左上角冻结格 (0,0) 不裁剪，保证不被其他格盖住
+    expect(cellOf(w, 0, 0).element.style.clipPath).toBe('');
   });
 
   it('跨冻结区的选区拆成多块叠加层，每块都按冻结补偿定位', async () => {

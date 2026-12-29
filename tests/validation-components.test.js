@@ -2,6 +2,8 @@
 // 数据验证（批次 2 第 14 项）组件与接入测试：
 // DataValidationDialog、Grid 序列下拉 / 输入提示 / 无效数据红圈 / 右键入口、Toolbar 入口、App 快捷键屏蔽。
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import DataValidationDialog from '../src/components/DataValidationDialog.vue';
@@ -596,5 +598,16 @@ describe('Toolbar 入口与 App 快捷键屏蔽', () => {
     press(document.body, { key: 'f', ctrlKey: true });
     await flush();
     expect(S.find.open).toBe(true);
+  });
+
+  it('样式隔离：红圈定位样式只作用于网格内 .dv-circle，不命中对话框底部「圈释无效数据」按钮', () => {
+    // 回归：曾因 .dv-circle 同时命中对话框按钮与网格红圈，按钮被绝对定位、缩成红圈且 pointer-events:none，无法点击
+    const raw = readFileSync(resolve(process.cwd(), 'src/styles/main.css'), 'utf8');
+    const css = raw.replace(/\/\*[\s\S]*?\*\//g, '');
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => /\bdv-circle\b/.test(m[1]) && /position\s*:\s*absolute/.test(m[2]));
+    expect(rules.length).toBeGreaterThan(0);
+    for (const [, sel] of rules) {
+      for (const part of sel.split(',')) expect(part).toMatch(/\.grid-scroll\s+\.dv-circle\b/);
+    }
   });
 });

@@ -3125,7 +3125,8 @@ body.is-resizing-row * {
 }
 
 /* ---------------- 数据验证：网格内红圈 / 序列下拉 / 输入提示 ---------------- */
-.dv-circle {
+/* 仅作用于网格画布里的红圈；对话框底部同名按钮 .dv-btn.dv-circle 保持普通按钮样式 */
+.grid-scroll .dv-circle {
   position: absolute;
   z-index: 5;
   box-sizing: border-box;

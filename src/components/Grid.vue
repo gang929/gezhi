@@ -273,7 +273,22 @@ const cells = computed(() => {
     }
   }
   const list = [];
-  const push = (r, c, left, top, width, height, frozen, merged) => {
+  const fh = frozenH.value;
+  const fw = frozenW.value;
+  // rowFrozen / colFrozen 分别标记单元格是否位于冻结行带 / 冻结列带。
+  // 只冻结列的格随垂直滚动上移时会钻进冻结行带下面（只冻结行的格同理），
+  // 必须裁掉被冻结带盖住的部分，否则会盖住左上角冻结格（显示错内容、点选错格）。
+  const push = (r, c, left, top, width, height, rowFrozen, colFrozen, merged) => {
+    let clip = null;
+    if (colFrozen && !rowFrozen) {
+      const cut = fh + view.top - top;
+      if (cut >= height) return;
+      if (cut > 0) clip = `inset(${Math.ceil(cut)}px 0 0 0)`;
+    } else if (rowFrozen && !colFrozen) {
+      const cut = fw + view.left - left;
+      if (cut >= width) return;
+      if (cut > 0) clip = `inset(0 0 0 ${Math.ceil(cut)}px)`;
+    }
     const key = keyOf(r, c);
     const cell = state.cells[key];
     const style = (cell && cell.style) || null;
@@ -290,7 +305,7 @@ const cells = computed(() => {
       text: out.text,
       kind: out.kind,
       style,
-      frozen,
+      frozen: rowFrozen || colFrozen,
       merged,
       cfBold: !!(cf && cf.bold),
       editing: !!(ed && ed.r === r && ed.c === c),
@@ -304,6 +319,7 @@ const cells = computed(() => {
         ...(ink ? { color: ink } : null),
         ...(cf && cf.fill ? { background: cf.fill } : hasFill ? { background: style.fill } : null),
         ...(borderCssOf(style && style.border) || null),
+        ...(clip ? { clipPath: clip } : null),
       },
     });
   };
@@ -311,7 +327,7 @@ const cells = computed(() => {
     for (const col of cols) {
       const tag = row.r + ',' + col.c;
       if (hidden.has(tag) || anchors.has(tag)) continue;
-      push(row.r, col.c, col.left, row.top, col.width, row.height, row.frozen || col.frozen, false);
+      push(row.r, col.c, col.left, row.top, col.width, row.height, row.frozen, col.frozen, false);
     }
   }
   const firstRow = rows.length ? rows[0].r : 0;
@@ -322,7 +338,7 @@ const cells = computed(() => {
     if (m.r2 < firstRow || m.r1 > lastRow || m.c2 < firstCol || m.c1 > lastCol) continue;
     const rf = m.r1 <= vr.frozenLast;
     const cf = m.c1 <= vc.frozenLast;
-    push(m.r1, m.c1, offs[m.c1] + (cf ? view.left : 0), ro[m.r1] + (rf ? view.top : 0), offs[m.c2 + 1] - offs[m.c1], ro[m.r2 + 1] - ro[m.r1], rf || cf, true);
+    push(m.r1, m.c1, offs[m.c1] + (cf ? view.left : 0), ro[m.r1] + (rf ? view.top : 0), offs[m.c2 + 1] - offs[m.c1], ro[m.r2 + 1] - ro[m.r1], rf, cf, true);
   }
   return list;
 });
@@ -980,7 +996,7 @@ function onPointerDown(e) {
   }
   if (ui.borderPaint) {
     // 绘制边框模式：按下开始收集经过的单元格，抬手时一次提交
-    borderPaintKeys = new Set([pos.r + ',' + pos.c]);
+    borderPaintKeys = new Set([keyOf(pos.r, pos.c)]);
     dragMode = 'borderPaint';
     startCellTracking();
     return;
@@ -1007,7 +1023,7 @@ function onPointerMove(e) {
   }
   if (dragMode === 'borderPaint') {
     const pos = pointerToCell(e);
-    if (pos) borderPaintKeys.add(pos.r + ',' + pos.c);
+    if (pos) borderPaintKeys.add(keyOf(pos.r, pos.c));
     return;
   }
   if (dragMode === 'formatPainter') {

@@ -287,6 +287,13 @@ describe('编辑效率：工具栏与网格交互', () => {
     expect(S.ui.formatPainter.locked).toBe(true);
     await toolbar.find('.tb-format-painter').trigger('click');
     expect(S.ui.formatPainter).toBe(null);
+    // 真实双击的 click 序列（detail=1 后紧跟 detail=2）：应锁定而不是互相抵消
+    await toolbar.find('.tb-format-painter').trigger('click', { detail: 1 });
+    expect(S.ui.formatPainter).toEqual({ style: { bold: true }, locked: false });
+    await toolbar.find('.tb-format-painter').trigger('click', { detail: 2 });
+    expect(S.ui.formatPainter).toEqual({ style: { bold: true }, locked: true });
+    await toolbar.find('.tb-format-painter').trigger('click', { detail: 1 });
+    expect(S.ui.formatPainter).toBe(null);
 
     // 复制 A1 后，粘贴面板「只粘贴值」
     S.selectCell(0, 0);
