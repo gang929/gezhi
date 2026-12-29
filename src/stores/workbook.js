@@ -8,6 +8,22 @@ import { buildXLSX, readXLSX } from '../core/xlsx.js';
 import { scanCells, stepIndex, replaceOccurrences } from '../core/find.js';
 import { sanitizeCF, evaluateCF, CF_LIMIT } from '../core/cf.js';
 import { focusGrid, revealCell, dismissPanels } from '../core/bridge.js';
+import {
+  CUSTOM_LISTS,
+  sanitizeCustomLists,
+  sanitizeCriterion,
+  sanitizeFilter,
+  parseRangeRef,
+  evalCriterion,
+  top10Threshold,
+  matchTop10,
+  matchAdvancedRow,
+  compareSortCells,
+  compareSortValues,
+  sortValueOf,
+  colorRankMap,
+  sanitizeSortKey,
+} from '../core/sort.js';
 
 // ---------- 常量：网格尺寸。Grid.vue 的行列标题尺寸直接从 CSS 变量读取，改这里即可 ----------
 export const ROWS = 2000;
@@ -49,6 +65,7 @@ export const state = reactive({
   sheets: [], // [{ id, name, cells: { A1: { raw, style? } }, colWidths: { [列号]: 像素 } }]
   activeSheetId: '',
   defaultFont: { ...DEFAULT_FONT }, // 工作簿默认字体：单元格未显式指定字体 / 字号时使用
+  customLists: [], // 用户自定义排序序列：数组的数组（内置序列见 core/sort.js CUSTOM_LISTS）
   updatedAt: 0,
   get cells() {
     return curSheet().cells;
@@ -106,6 +123,10 @@ export const state = reactive({
   get cf() {
     return curSheet().cf || EMPTY_CF;
   },
+  // 排序与筛选：当前表的筛选状态（自动筛选 / 高级筛选，只读入口，修改走筛选动作）
+  get filter() {
+    return curSheet().filter || null;
+  },
 });
 
 export const ui = reactive({
@@ -120,6 +141,8 @@ export const ui = reactive({
   borderPaint: null, // 绘制边框模式：{ s: 线型, c: 颜色 } | null
   formatPainter: null, // 格式刷：{ style: 样式对象 | null, locked: 是否双击锁定 } | null
   formatDialog: false, // 「设置单元格格式」对话框是否打开（Ctrl+1 / 右键菜单「设置单元格格式…」）
+  sortDialog: false, // 「排序」对话框是否打开
+  advFilterDialog: false, // 「高级筛选」对话框是否打开
 });
 
 // 内部剪贴板是响应式的：复制后网格要在源区域画一圈流动虚线
@@ -215,6 +238,7 @@ function snapshot() {
     sheets: state.sheets,
     activeSheetId: state.activeSheetId,
     defaultFont: state.defaultFont,
+    customLists: state.customLists,
   });
 }
 
@@ -224,6 +248,7 @@ function restore(json) {
   state.sheets = snap.sheets;
   state.activeSheetId = snap.sheets.some((s) => s.id === snap.activeSheetId) ? snap.activeSheetId : (snap.sheets[0] && snap.sheets[0].id) || '';
   state.defaultFont = sanitizeDefaultFont(snap.defaultFont);
+  state.customLists = sanitizeCustomLists(snap.customLists);
 }
 
 export function sanitizeDefaultFont(input) {
@@ -478,6 +503,8 @@ export function sanitizeSheets(input) {
     if (merges.length) entry.merges = merges;
     const cf = sanitizeCF(raw.cf, ROWS, COLS);
     if (cf.length) entry.cf = cf;
+    const filter = sanitizeFilter(raw.filter, ROWS, COLS);
+    if (filter) entry.filter = filter;
     out.push(entry);
   }
   return out;
@@ -522,6 +549,7 @@ export function flushSave() {
         activeSheetId: state.activeSheetId,
         sheets: state.sheets,
         defaultFont: state.defaultFont,
+        customLists: state.customLists,
         updatedAt: state.updatedAt || Date.now(),
       })
     );
@@ -661,6 +689,7 @@ export function initWorkbook() {
       state.sheets = sheets;
       state.activeSheetId = sheets.some((s) => s.id === saved.activeSheetId) ? saved.activeSheetId : sheets[0].id;
       state.defaultFont = sanitizeDefaultFont(saved.defaultFont);
+      state.customLists = sanitizeCustomLists(saved.customLists);
       state.updatedAt = Number(saved.updatedAt) || Date.now();
       ui.savedAt = state.updatedAt;
       bindLifecycle();
@@ -686,6 +715,8 @@ export function resetTransient() {
   ui.formatPainter = null;
   ui.borderPaint = null;
   ui.formatDialog = false;
+  ui.sortDialog = false;
+  ui.advFilterDialog = false;
   clip.data = null;
   clip.sysText = null;
   ui.anchor.r = 0;
@@ -969,6 +1000,10 @@ function structuralEdit(axis, mode, at, count) {
     const nextCF = shiftCF(sheet.cf, op);
     if (nextCF.length) sheet.cf = nextCF;
     else delete sheet.cf;
+    // 筛选范围（含高级筛选的条件区域）跟着行列增删移动 / 收缩 / 丢弃
+    const nextFilter = shiftFilter(sheet.filter, op);
+    if (nextFilter) sheet.filter = nextFilter;
+    else delete sheet.filter;
   });
   if (!ok) return false;
 
@@ -1078,6 +1113,588 @@ export function moveRange(r1, c1, r2, c2, dr, dc) {
     ui.focus.r = tr2;
     ui.focus.c = tc2;
     toast(`已移动 ${w}×${h}`);
+  }
+  return ok;
+}
+
+// ---------- 排序与筛选 ----------
+// 单元格求值结果 + 原文 / 样式，供筛选与排序读取；空单元格也返回统一结构
+function cellInfoAt(cells, res, r, c) {
+  const key = keyOf(r, c);
+  const cell = cells[key];
+  const out = res ? res[key] : null;
+  const fmt = cell && cell.style ? cell.style.fmt : undefined;
+  return {
+    raw: cell && cell.raw !== undefined && cell.raw !== null ? String(cell.raw) : '',
+    value: out && !out.error ? out.value : null,
+    error: out && out.error ? out.error : null,
+    display: displayOf(out, fmt).text,
+    fmt: fmt || '',
+    style: (cell && cell.style) || null,
+  };
+}
+
+// 自动筛选 / 高级筛选隐藏的行（当前工作表，不包含手动隐藏行）
+function computeFilterHidden(sheet, res) {
+  const out = {};
+  const f = sheet && sheet.filter;
+  if (!f || !sheet.cells) return out;
+  if (f.kind === 'auto') {
+    const cols = Object.keys(f.criteria || {})
+      .map(Number)
+      .filter((c) => Number.isInteger(c) && c >= f.c1 && c <= f.c2);
+    if (!cols.length) return out;
+    const thresholds = {};
+    for (const c of cols) {
+      const cr = f.criteria[c];
+      if (cr && cr.type === 'top10') {
+        const vals = [];
+        for (let r = f.r1 + 1; r <= f.r2; r++) {
+          const info = cellInfoAt(sheet.cells, res, r, c);
+          if (typeof info.value === 'number' && !info.error) vals.push(info.value);
+        }
+        thresholds[c] = top10Threshold(vals, cr);
+      }
+    }
+    for (let r = f.r1 + 1; r <= f.r2; r++) {
+      let hide = false;
+      for (const c of cols) {
+        const cr = f.criteria[c];
+        const info = cellInfoAt(sheet.cells, res, r, c);
+        if (cr.type === 'top10') {
+          if (!matchTop10(info.value, thresholds[c], cr)) {
+            hide = true;
+            break;
+          }
+        } else if (!evalCriterion(info, cr)) {
+          hide = true;
+          break;
+        }
+      }
+      if (hide) out[r] = true;
+    }
+    return out;
+  }
+  // 高级筛选：表头 = 筛选范围首行，条件区域首行是字段名、下面每行是一组 AND 条件（行间 OR）
+  const headers = [];
+  for (let c = f.c1; c <= f.c2; c++) headers.push(cellInfoAt(sheet.cells, res, f.r1, c).display);
+  const critHeaders = [];
+  for (let c = f.cc1; c <= f.cc2; c++) critHeaders.push(cellInfoAt(sheet.cells, res, f.cr1, c).raw);
+  const critRows = [];
+  for (let r = f.cr1 + 1; r <= f.cr2; r++) {
+    const row = [];
+    for (let c = f.cc1; c <= f.cc2; c++) row.push(cellInfoAt(sheet.cells, res, r, c).raw);
+    critRows.push(row);
+  }
+  for (let r = f.r1 + 1; r <= f.r2; r++) {
+    const row = [];
+    for (let c = f.c1; c <= f.c2; c++) row.push(cellInfoAt(sheet.cells, res, r, c));
+    if (!matchAdvancedRow(row, headers, critHeaders, critRows)) out[r] = true;
+  }
+  return out;
+}
+
+export const filterHiddenRows = computed(() => computeFilterHidden(activeSheet(), results.value));
+// 网格渲染用：手动隐藏行 + 筛选隐藏行（只读）
+export const hiddenRowMap = computed(() => {
+  const manual = state.hiddenRows;
+  const filtered = filterHiddenRows.value;
+  if (!filtered || !Object.keys(filtered).length) return manual;
+  return { ...manual, ...filtered };
+});
+
+// 筛选范围 / 条件区域随行列增删调整
+function shiftFilter(f, op) {
+  if (!f) return null;
+  const nums = f.kind === 'advanced' ? ['cr1', 'cc1', 'cr2', 'cc2'] : null;
+  const shiftOne = (r1, c1, r2, c2, requireTwoRows) => {
+    if (op.axis === 'row') [r1, r2] = shiftSeg(r1, r2, op);
+    else [c1, c2] = shiftSeg(c1, c2, op);
+    if (r1 < 0 || c1 < 0 || r2 >= ROWS || c2 >= COLS || r1 > r2 || c1 > c2) return null;
+    if (requireTwoRows && r2 <= r1) return null;
+    return { r1, c1, r2, c2 };
+  };
+  const base = shiftOne(f.r1, f.c1, f.r2, f.c2, true);
+  if (!base) return null;
+  const out = { kind: f.kind, ...base };
+  if (f.kind === 'auto') {
+    const criteria = {};
+    for (const k of Object.keys(f.criteria || {})) {
+      let col = Number(k);
+      if (op.axis === 'col') {
+        if (op.mode === 'insert') {
+          if (col >= op.at) col += op.count;
+        } else {
+          if (col >= op.at && col < op.at + op.count) continue;
+          if (col >= op.at + op.count) col -= op.count;
+        }
+      }
+      if (col < base.c1 || col > base.c2) continue;
+      criteria[col] = f.criteria[k];
+    }
+    out.criteria = criteria;
+    return out;
+  }
+  if (nums) {
+    const cr = shiftOne(f.cr1, f.cc1, f.cr2, f.cc2, false);
+    if (!cr) return null;
+    Object.assign(out, { cr1: cr.r1, cc1: cr.c1, cr2: cr.r2, cc2: cr.c2 });
+  }
+  return out;
+}
+
+// 当前选区：单个单元格时按连续数据块（当前区域）扩张；空格返回 null
+export function currentRegionBounds(r, c) {
+  const cells = state.cells;
+  const has = (rr, cc) => {
+    const cell = cells[keyOf(rr, cc)];
+    return !!(cell && cell.raw !== undefined && cell.raw !== null && cell.raw !== '');
+  };
+  if (!inGrid(r, c) || !has(r, c)) return null;
+  let r1 = r, r2 = r, c1 = c, c2 = c;
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (let cc = c1; cc <= c2 && !grew; cc++) {
+      if (r1 > 0 && has(r1 - 1, cc)) {
+        r1--;
+        grew = true;
+      } else if (r2 < ROWS - 1 && has(r2 + 1, cc)) {
+        r2++;
+        grew = true;
+      }
+    }
+    for (let rr = r1; rr <= r2 && !grew; rr++) {
+      if (c1 > 0 && has(rr, c1 - 1)) {
+        c1--;
+        grew = true;
+      } else if (c2 < COLS - 1 && has(rr, c2 + 1)) {
+        c2++;
+        grew = true;
+      }
+    }
+  }
+  return { r1, c1, r2, c2 };
+}
+
+// 排序 / 筛选 / 条件求和等动作的作用范围：多格选区直接用选区，单格时用当前区域
+function actionRange() {
+  const b = selBounds.value;
+  if (b.r1 === b.r2 && b.c1 === b.c2) {
+    const reg = currentRegionBounds(b.r1, b.c1);
+    if (reg) return reg;
+  }
+  return { r1: b.r1, c1: b.c1, r2: b.r2, c2: b.c2 };
+}
+
+export function currentActionRange() {
+  return actionRange();
+}
+
+// 第一行 / 第一列是不是标题：全部非空且是文本，同时数据区里至少有一个数值
+export function detectHeader(range, byRow) {
+  if (!range) return false;
+  const res = results.value;
+  if (!byRow) {
+    if (range.r2 <= range.r1) return false;
+    let allText = true;
+    for (let c = range.c1; c <= range.c2; c++) {
+      const info = cellInfoAt(state.cells, res, range.r1, c);
+      if (!info.display.trim()) continue;
+      const sv = sortValueOf(res[keyOf(range.r1, c)]);
+      if (sv.rank !== 1) allText = false;
+    }
+    if (!allText) return false;
+    let hasNumber = false;
+    for (let r = range.r1 + 1; r <= range.r2 && !hasNumber; r++) {
+      for (let c = range.c1; c <= range.c2; c++) {
+        if (sortValueOf(res[keyOf(r, c)]).rank === 0) {
+          hasNumber = true;
+          break;
+        }
+      }
+    }
+    return hasNumber;
+  }
+  if (range.c2 <= range.c1) return false;
+  let allText = true;
+  for (let r = range.r1; r <= range.r2; r++) {
+    if (!cellInfoAt(state.cells, res, r, range.c1).display.trim()) continue;
+    if (sortValueOf(res[keyOf(r, range.c1)]).rank !== 1) allText = false;
+  }
+  if (!allText) return false;
+  let hasNumber = false;
+  for (let c = range.c1 + 1; c <= range.c2 && !hasNumber; c++) {
+    for (let r = range.r1; r <= range.r2; r++) {
+      if (sortValueOf(res[keyOf(r, c)]).rank === 0) {
+        hasNumber = true;
+        break;
+      }
+    }
+  }
+  return hasNumber;
+}
+
+// 排序范围里是否碰到合并单元格（碰到就拒绝排序，与常见表格软件一致）
+function rangeHasMerge(range) {
+  const merges = state.merges || [];
+  return merges.some((m) => overlaps(m, range));
+}
+
+// 排序核心：opts = { keys: [{ col|row, on, order, listId, color }], byRow, hasHeader, range? }
+// 按列排序时 keys[].col 是绝对列号；byRow 时 keys[].row 是绝对行号。
+// 只排可见行（手动隐藏 / 筛选隐藏的行留在原地不参与），被移动格里的公式随移动平移相对引用，样式随内容一起移动。一步撤销。
+export function applySort(opts = {}) {
+  const byRow = !!opts.byRow;
+  const range = opts.range ? { ...opts.range } : actionRange();
+  if (!range) return false;
+  const hasHeader = opts.hasHeader !== undefined ? !!opts.hasHeader : detectHeader(range, byRow);
+  const rawKeys = Array.isArray(opts.keys) ? opts.keys : [];
+  const keys = [];
+  for (const k of rawKeys) {
+    const clean = sanitizeSortKey(k);
+    if (!clean) continue;
+    if (byRow) {
+      if (clean.index < range.r1 || clean.index > range.r2) continue;
+    } else if (clean.index < range.c1 || clean.index > range.c2) continue;
+    keys.push(clean);
+  }
+  if (!keys.length) {
+    toast('没有可用的排序条件');
+    return false;
+  }
+  if (rangeHasMerge(range)) {
+    toast('排序区域包含合并单元格，无法排序');
+    return false;
+  }
+  const sheet = activeSheet();
+  if (!sheet) return false;
+  const hidden = hiddenRowMap.value;
+  const res = results.value;
+  const limits = {
+    rowStart: range.r1 + (hasHeader && !byRow ? 1 : 0),
+    rowEnd: range.r2,
+    colStart: range.c1 + (hasHeader && byRow ? 1 : 0),
+    colEnd: range.c2,
+  };
+  const lines = [];
+  if (!byRow) {
+    for (let r = limits.rowStart; r <= limits.rowEnd; r++) if (!hidden[r]) lines.push(r);
+  } else {
+    for (let c = limits.colStart; c <= limits.colEnd; c++) if (!sheet.hiddenCols || !sheet.hiddenCols[c]) lines.push(c);
+  }
+  if (lines.length <= 1) {
+    toast('排序区域没有可排序的数据行');
+    return false;
+  }
+  // 预计算每个排序键上各行的比较值
+  const colorRanks = keys.map((k) => {
+    if (k.on !== 'fill' && k.on !== 'font') return null;
+    const prop = k.on === 'font' ? 'color' : 'fill';
+    const colors = [];
+    for (const line of lines) {
+      const r = byRow ? k.index : line;
+      const c = byRow ? line : k.index;
+      const cell = sheet.cells[keyOf(r, c)];
+      if (cell && cell.style && cell.style[prop]) colors.push(cell.style[prop]);
+    }
+    return colorRankMap(colors);
+  });
+  const lineInfo = new Map();
+  for (const line of lines) {
+    const metas = keys.map((k, i) => {
+      const r = byRow ? k.index : line;
+      const c = byRow ? line : k.index;
+      const info = cellInfoAt(sheet.cells, res, r, c);
+      return { sv: sortValueOf(res[keyOf(r, c)]), style: info.style };
+    });
+    lineInfo.set(line, metas);
+  }
+  const order = lines
+    .map((line, idx) => ({ line, idx }))
+    .sort((a, b) => {
+      const ma = lineInfo.get(a.line);
+      const mb = lineInfo.get(b.line);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        const d = compareSortCells(ma[i], mb[i], k, state.customLists, colorRanks[i]);
+        if (d !== 0) {
+          // 空白单元格（按值 / 自定义序列）始终排在最后，不随升序降序翻转
+          if (k.on === 'value' || k.on === 'custom') {
+            const ba = ma[i].sv.rank === 4;
+            const bb = mb[i].sv.rank === 4;
+            if (ba !== bb) return ba ? 1 : -1;
+          }
+          return k.order === 'desc' ? -d : d;
+        }
+      }
+      return a.idx - b.idx; // 稳定排序
+    })
+    .map((o) => o.line);
+  // 顺序没有变化时不必记一步撤销，但仍给出「已排序」反馈
+  if (order.every((line, i) => line === lines[i])) {
+    toast('已排序');
+    return true;
+  }
+  const ok = transact(() => {
+    if (!byRow) {
+      const payload = [];
+      for (let i = 0; i < lines.length; i++) {
+        const src = order[i];
+        const dst = lines[i];
+        for (let c = range.c1; c <= range.c2; c++) {
+          const cell = sheet.cells[keyOf(src, c)];
+          if (cell) payload.push({ dst, c, cell: clone(cell), dr: dst - src, dc: 0 });
+        }
+      }
+      for (const dst of lines) for (let c = range.c1; c <= range.c2; c++) delete sheet.cells[keyOf(dst, c)];
+      for (const item of payload) {
+        const next = { raw: translateFormula(item.cell.raw, item.dr, item.dc) };
+        if (item.cell.style) next.style = item.cell.style;
+        sheet.cells[keyOf(item.dst, item.c)] = next;
+      }
+    } else {
+      const payload = [];
+      for (let i = 0; i < lines.length; i++) {
+        const src = order[i];
+        const dst = lines[i];
+        for (let r = range.r1; r <= range.r2; r++) {
+          const cell = sheet.cells[keyOf(r, src)];
+          if (cell) payload.push({ dst, r, cell: clone(cell), dr: 0, dc: dst - src });
+        }
+      }
+      for (const dst of lines) for (let r = range.r1; r <= range.r2; r++) delete sheet.cells[keyOf(r, dst)];
+      for (const item of payload) {
+        const next = { raw: translateFormula(item.cell.raw, item.dr, item.dc) };
+        if (item.cell.style) next.style = item.cell.style;
+        sheet.cells[keyOf(item.r, item.dst)] = next;
+      }
+    }
+  });
+  if (ok) toast('已排序');
+  return ok;
+}
+
+// 快速排序：按活动单元格所在列（或选区首列）升序 / 降序
+export function quickSort(order = 'asc') {
+  const b = selBounds.value;
+  const range = actionRange();
+  if (!range) return false;
+  const active = ui.anchor;
+  const idx = active.c >= range.c1 && active.c <= range.c2 ? active.c : range.c1;
+  return applySort({ keys: [{ col: idx, on: 'value', order }], byRow: false, range });
+}
+
+export function sortAsc() {
+  return quickSort('asc');
+}
+export function sortDesc() {
+  return quickSort('desc');
+}
+
+export function openSortDialog() {
+  ui.editing = null;
+  ui.sortDialog = true;
+}
+export function closeSortDialog() {
+  ui.sortDialog = false;
+}
+
+// 自定义序列：新增（返回序号） / 删除
+export function addCustomList(text) {
+  const parts = String(text ?? '').split(/[,，、\n\r;；\t]+/).map((t) => t.trim()).filter(Boolean);
+  // 借用 sanitizeCustomLists 的清洗规则
+  const clean = sanitizeCustomLists([parts])[0];
+  if (!clean) return -1;
+  const key = clean.join('\u0001').toLowerCase();
+  const dup = state.customLists.findIndex((l) => l.join('\u0001').toLowerCase() === key);
+  if (dup >= 0) return dup;
+  const next = sanitizeCustomLists([...state.customLists, clean]);
+  if (next.length === state.customLists.length && state.customLists.length >= 20) {
+    toast('自定义序列最多保存 20 组');
+    return -1;
+  }
+  transact(() => {
+    state.customLists = next;
+  });
+  return state.customLists.length - 1;
+}
+export function removeCustomList(index) {
+  const i = Math.trunc(Number(index));
+  if (!Number.isInteger(i) || i < 0 || i >= state.customLists.length) return false;
+  transact(() => {
+    state.customLists = state.customLists.filter((_, idx) => idx !== i);
+  });
+  return true;
+}
+
+// ---------- 自动筛选 / 高级筛选 ----------
+// 开关自动筛选（Ctrl+Shift+L）：已有筛选则清除；否则以选区（单格用当前区域）为范围，要求至少两行
+export function toggleAutoFilter() {
+  if (typeof ui.editing !== 'undefined' && ui.editing) commitEditing(0);
+  if (state.filter) {
+    clearFilter();
+    toast('已清除筛选');
+    return true;
+  }
+  const range = actionRange();
+  if (!range || range.r2 <= range.r1) {
+    toast('请先选中包含标题行的数据区域');
+    return false;
+  }
+  const sheet = activeSheet();
+  if (!sheet) return false;
+  sheet.filter = { kind: 'auto', r1: range.r1, c1: range.c1, r2: range.r2, c2: range.c2, criteria: {} };
+  return true;
+}
+
+// 设置某列的筛选条件（crit 为 null 表示清除该列条件）
+export function setFilterCriterion(col, crit) {
+  const f = state.filter;
+  if (!f || f.kind !== 'auto') return false;
+  const c = Math.trunc(Number(col));
+  if (!Number.isInteger(c) || c < f.c1 || c > f.c2) return false;
+  const clean = crit ? sanitizeCriterion(crit) : null;
+  if (crit && !clean) return false;
+  if (!f.criteria) f.criteria = {};
+  if (clean) f.criteria[c] = clean;
+  else delete f.criteria[c];
+  return true;
+}
+
+export function clearFilterColumn(col) {
+  return setFilterCriterion(col, null);
+}
+
+export function clearFilter() {
+  const sheet = activeSheet();
+  if (!sheet || !sheet.filter) return false;
+  delete sheet.filter;
+  return true;
+}
+
+// 某列可选的值（显示文本去重、按排序规则排序，空白排最后）：返回 [{ value, count }]
+export function filterColumnValues(col) {
+  const f = state.filter;
+  if (!f || f.kind !== 'auto') return [];
+  const c = Math.trunc(Number(col));
+  if (!Number.isInteger(c) || c < f.c1 || c > f.c2) return [];
+  const res = results.value;
+  const map = new Map();
+  for (let r = f.r1 + 1; r <= f.r2; r++) {
+    const info = cellInfoAt(state.cells, res, r, c);
+    const sv = sortValueOf(res[keyOf(r, c)]);
+    const cur = map.get(info.display);
+    if (cur) cur.count++;
+    else map.set(info.display, { value: info.display, count: 1, sv });
+  }
+  return [...map.values()]
+    .sort((a, b) => {
+      const ea = a.sv.rank === 4 ? 1 : 0;
+      const eb = b.sv.rank === 4 ? 1 : 0;
+      if (ea !== eb) return ea - eb;
+      const d = compareSortValues(a.sv, b.sv);
+      return d !== 0 ? d : a.value < b.value ? -1 : a.value > b.value ? 1 : 0;
+    })
+    .map(({ value, count }) => ({ value, count }));
+}
+
+export function openAdvancedFilterDialog() {
+  ui.editing = null;
+  ui.advFilterDialog = true;
+}
+export function closeAdvancedFilterDialog() {
+  ui.advFilterDialog = false;
+}
+
+// 应用高级筛选：opts = { criteriaRange: 'A10:C11', copyTo: 'F1' | '' }
+// 有 copyTo 时把表头与匹配行复制到目标位置（不隐藏原区域）；没有时在原区域隐藏不匹配的行。
+export function applyAdvancedFilter(opts = {}) {
+  const sheet = activeSheet();
+  if (!sheet) return false;
+  const crit = parseRangeRef(opts.criteriaRange, ROWS, COLS);
+  if (!crit) {
+    toast('条件区域地址无效，请输入如 A10:C11 的区域');
+    return false;
+  }
+  const range = actionRange();
+  if (!range || range.r2 <= range.r1) {
+    toast('请先选中包含标题行的数据区域');
+    return false;
+  }
+  if (overlaps(crit, range)) {
+    toast('条件区域不能与数据区域重叠');
+    return false;
+  }
+  const copyTo = String(opts.copyTo ?? '').trim();
+  let target = null;
+  if (copyTo) {
+    const m = /^\$?([A-Za-z]{1,3})\$?([1-9]\d*)$/.exec(copyTo);
+    const cell = m ? parseRangeRef(copyTo, ROWS, COLS) : null;
+    if (!cell || cell.r1 !== cell.r2 || cell.c1 !== cell.c2) {
+      toast('复制到地址无效，请输入单个单元格如 H1');
+      return false;
+    }
+    target = { r: cell.r1, c: cell.c1 };
+  }
+  const newFilter = { kind: 'advanced', r1: range.r1, c1: range.c1, r2: range.r2, c2: range.c2, cr1: crit.r1, cc1: crit.c1, cr2: crit.r2, cc2: crit.c2 };
+  if (!target) {
+    sheet.filter = newFilter;
+    toast('已应用高级筛选');
+    return true;
+  }
+  // 复制到：表头 + 匹配行（复制原文与样式）
+  const res = results.value;
+  const headers = [];
+  for (let c = range.c1; c <= range.c2; c++) headers.push(cellInfoAt(sheet.cells, res, range.r1, c).display);
+  const critHeaders = [];
+  for (let c = crit.c1; c <= crit.c2; c++) critHeaders.push(cellInfoAt(sheet.cells, res, crit.r1, c).raw);
+  const critRows = [];
+  for (let r = crit.r1 + 1; r <= crit.r2; r++) {
+    const row = [];
+    for (let c = crit.c1; c <= crit.c2; c++) row.push(cellInfoAt(sheet.cells, res, r, c).raw);
+    critRows.push(row);
+  }
+  const matched = [];
+  for (let r = range.r1 + 1; r <= range.r2; r++) {
+    const row = [];
+    for (let c = range.c1; c <= range.c2; c++) row.push(cellInfoAt(sheet.cells, res, r, c));
+    if (matchAdvancedRow(row, headers, critHeaders, critRows)) matched.push(r);
+  }
+  const width = range.c2 - range.c1 + 1;
+  const height = matched.length + 1;
+  if (target.r + height > ROWS || target.c + width > COLS) {
+    toast('目标区域超出表格范围');
+    return false;
+  }
+  const dest = { r1: target.r, c1: target.c, r2: target.r + height - 1, c2: target.c + width - 1 };
+  if (overlaps(dest, range) || overlaps(dest, crit)) {
+    toast('目标区域不能与数据区域或条件区域重叠');
+    return false;
+  }
+  const ok = transact(() => {
+    // 清空目标区，再写表头与匹配行
+    for (let r = target.r; r < target.r + height; r++) {
+      for (let c = target.c; c < target.c + width; c++) delete sheet.cells[keyOf(r, c)];
+    }
+    for (let i = 0; i < width; i++) {
+      const cell = sheet.cells[keyOf(range.r1, range.c1 + i)];
+      if (cell) sheet.cells[keyOf(target.r, target.c + i)] = clone(cell);
+    }
+    matched.forEach((srcRow, k) => {
+      for (let i = 0; i < width; i++) {
+        const cell = sheet.cells[keyOf(srcRow, range.c1 + i)];
+        if (!cell) continue;
+        const dr = target.r + 1 + k - srcRow;
+        const dc = target.c - range.c1;
+        const next = { raw: translateFormula(cell.raw, dr, dc) };
+        if (cell.style) next.style = cell.style;
+        sheet.cells[keyOf(target.r + 1 + k, target.c + i)] = next;
+      }
+    });
+  });
+  if (ok) {
+    toast(`已复制 ${matched.length} 条匹配记录到 ${keyOf(target.r, target.c)}`);
   }
   return ok;
 }

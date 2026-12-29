@@ -51,6 +51,11 @@ import {
   find,
   openFind,
   closeFind,
+  toggleAutoFilter,
+  sortAsc,
+  sortDesc,
+  openSortDialog,
+  openAdvancedFilterDialog,
 } from '../stores/workbook.js';
 import { displayOf, isValidFmtCode } from '../core/utils.js';
 import { describeCF, cfRangeLabel } from '../core/cf.js';
@@ -215,7 +220,30 @@ function resetDefaultFont() {
   focusGrid();
 }
 
-const openPanel = ref(null); // 'fmt' | 'color' | 'fill' | 'cells' | 'freeze' | null
+const hasFilter = computed(() => !!state.filter);
+
+// 排序与筛选面板：快速升序 / 降序、自定义排序对话框、自动筛选开关、高级筛选
+function doSort(order) {
+  openPanel.value = null;
+  if (order === 'asc') sortAsc();
+  else sortDesc();
+  focusGrid();
+}
+function doOpenSortDialog() {
+  openPanel.value = null;
+  openSortDialog();
+}
+function doToggleFilter() {
+  openPanel.value = null;
+  toggleAutoFilter();
+  focusGrid();
+}
+function doOpenAdvFilter() {
+  openPanel.value = null;
+  openAdvancedFilterDialog();
+}
+
+const openPanel = ref(null); // 'fmt' | 'color' | 'fill' | 'cells' | 'freeze' | 'sort' | null
 const rootEl = ref(null);
 
 function togglePanel(name) {
@@ -511,6 +539,45 @@ watch(activeKey, () => {
     >
       <Icon name="search" />
     </button>
+
+    <span class="tb-sep" aria-hidden="true"></span>
+
+    <!-- 排序与筛选 -->
+    <div class="relative">
+      <button
+        type="button"
+        class="fmt-btn tb-sort-btn"
+        :class="{ 'is-open': openPanel === 'sort', 'icon-btn-on': hasFilter }"
+        title="排序与筛选"
+        aria-label="排序与筛选"
+        aria-haspopup="true"
+        :aria-expanded="openPanel === 'sort'"
+        @mousedown.prevent
+        @click="togglePanel('sort')"
+      >
+        <span>排序筛选</span>
+        <Icon name="chevronDown" :size="14" :stroke="2" />
+      </button>
+      <div v-if="openPanel === 'sort'" class="tb-panel tb-sort-panel min-w-240px" role="group" aria-label="排序与筛选">
+        <button type="button" class="fmt-item tb-sort-asc" @mousedown.prevent @click="doSort('asc')">
+          <span class="flex-1 text-left">升序排序</span>
+        </button>
+        <button type="button" class="fmt-item tb-sort-desc" @mousedown.prevent @click="doSort('desc')">
+          <span class="flex-1 text-left">降序排序</span>
+        </button>
+        <button type="button" class="fmt-item tb-sort-custom" @mousedown.prevent @click="doOpenSortDialog">
+          <span class="flex-1 text-left">自定义排序…</span>
+        </button>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
+        <button type="button" class="fmt-item tb-auto-filter" :class="{ 'is-on': hasFilter }" @mousedown.prevent @click="doToggleFilter">
+          <span class="flex-1 text-left">{{ hasFilter ? '清除筛选' : '开启自动筛选' }}</span>
+          <span class="text-12px text-muted">Ctrl+Shift+L</span>
+        </button>
+        <button type="button" class="fmt-item tb-adv-filter" @mousedown.prevent @click="doOpenAdvFilter">
+          <span class="flex-1 text-left">高级筛选…</span>
+        </button>
+      </div>
+    </div>
 
     <span class="tb-sep" aria-hidden="true"></span>
 

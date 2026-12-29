@@ -360,7 +360,9 @@ describe('Grid 单元格右键菜单', () => {
     expect(menu).toBeTruthy();
     expect(menu.getAttribute('aria-label')).toBe('单元格操作');
     expect(menu.style.left).toBe('320px');
-    expect(menu.style.top).toBe('240px');
+    // 菜单变长后视口内会向上收，只要落在 0..240 且可见即可
+    expect(parseInt(menu.style.top, 10)).toBeGreaterThanOrEqual(0);
+    expect(parseInt(menu.style.top, 10)).toBeLessThanOrEqual(240);
     expect(menuItem('剪切').textContent).toContain('Ctrl+X');
     expect(menuItem('粘贴').disabled).toBe(true); // 剪贴板为空
     expect(menuItem('加粗').getAttribute('aria-checked')).toBe('false');

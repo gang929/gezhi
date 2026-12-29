@@ -9,7 +9,9 @@ import Grid from './components/Grid.vue';
 import SheetTabs from './components/SheetTabs.vue';
 import StatusBar from './components/StatusBar.vue';
 import FormatCellsDialog from './components/FormatCellsDialog.vue';
-import { ui, find, openFind, closeFind, openFormatDialog } from './stores/workbook.js';
+import SortDialog from './components/SortDialog.vue';
+import AdvancedFilterDialog from './components/AdvancedFilterDialog.vue';
+import { ui, find, openFind, closeFind, openFormatDialog, toggleAutoFilter } from './stores/workbook.js';
 import { focusGrid, dismissPanels, focusNameBox } from './core/bridge.js';
 
 // 是否是可输入文本的控件：文本类 INPUT、TEXTAREA、contenteditable。
@@ -34,8 +36,8 @@ function onWindowKeydown(e) {
   const editingText = isTextEntry(t);
   // 输入法组词中的按键不触发快捷键
   if (e.isComposing || e.keyCode === 229) return;
-  // 「设置单元格格式」对话框打开时快捷键交给对话框自己处理（Esc 关闭、按钮操作）
-  if (ui.formatDialog) return;
+  // 对话框打开时快捷键交给对话框自己处理（Esc 关闭、按钮操作）
+  if (ui.formatDialog || ui.sortDialog || ui.advFilterDialog) return;
 
   const rawKey = typeof e.key === 'string' ? e.key : '';
   const key = rawKey.length === 1 ? rawKey.toLowerCase() : rawKey;
@@ -71,6 +73,14 @@ function onWindowKeydown(e) {
       openFind('replace', inFindInput ? 'replace' : 'query');
       return;
     }
+  }
+
+  // Ctrl+Shift+L：开关自动筛选（已选数据区域或活动格所在的连续数据块）
+  if (key === 'l' && e.ctrlKey && !e.metaKey && !e.altKey && e.shiftKey) {
+    e.preventDefault();
+    dismissPanels();
+    toggleAutoFilter();
+    return;
   }
 
   // Ctrl+G：把焦点送到名称框（定位），输入 B2 或 B2:D7 后回车跳转
@@ -111,6 +121,8 @@ onUnmounted(() => {
     <SheetTabs />
     <StatusBar />
     <FormatCellsDialog />
+    <SortDialog />
+    <AdvancedFilterDialog />
 
     <Transition name="toast">
       <div v-if="ui.toast" class="toast" role="status" aria-live="polite">{{ ui.toast }}</div>

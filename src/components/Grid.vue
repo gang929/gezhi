@@ -68,10 +68,17 @@ import {
   fillSelectionFromActive,
   openFormatDialog,
   setRaw,
+  hiddenRowMap,
+  toggleAutoFilter,
+  sortAsc,
+  sortDesc,
+  openSortDialog,
+  openAdvancedFilterDialog,
 } from '../stores/workbook.js';
 import { colName, keyOf, clamp, displayOf, cycleRefAt } from '../core/utils.js';
 import { gridBridge, dismissPanels } from '../core/bridge.js';
 import ContextMenu from './ContextMenu.vue';
+import FilterMenu from './FilterMenu.vue';
 
 const scrollEl = ref(null);
 const editorEl = ref(null);
@@ -94,7 +101,7 @@ const rowOffsets = computed(() => {
   const out = new Array(ROWS + 1);
   out[0] = 0;
   const heights = state.rowHeights;
-  const hidden = state.hiddenRows;
+  const hidden = hiddenRowMap.value;
   for (let r = 0; r < ROWS; r++) out[r + 1] = out[r] + (hidden[r] ? 0 : (heights[r] || ROW_H));
   return out;
 });
@@ -171,7 +178,7 @@ const rowHeads = computed(() => {
   const b = selBounds.value;
   const vr = visibleRows.value;
   const offs = rowOffsets.value;
-  const hidden = state.hiddenRows;
+  const hidden = hiddenRowMap.value;
   const list = [];
   for (let r = 0; r <= vr.frozenLast; r++) {
     if (hidden[r]) continue;
@@ -229,7 +236,7 @@ const cells = computed(() => {
   const ed = ui.editing;
   const merges = state.merges;
   const cfMap = cfResults.value;
-  const hiddenRows = state.hiddenRows;
+  const hiddenRows = hiddenRowMap.value;
   const hiddenCols = state.hiddenCols;
   const rows = [];
   for (let r = 0; r <= vr.frozenLast; r++) {
@@ -312,6 +319,58 @@ const cells = computed(() => {
   }
   return list;
 });
+
+// 自动筛选表头上的漏斗按钮：只在可见的筛选列上渲染，位置跟单元格一致（含冻结补偿）
+const filterButtons = computed(() => {
+  const f = state.filter;
+  if (!f || f.kind !== 'auto') return [];
+  const offs = offsets.value;
+  const ro = rowOffsets.value;
+  const vc = visibleCols.value;
+  const vr = visibleRows.value;
+  const hiddenCols = state.hiddenCols;
+  const hidden = hiddenRowMap.value;
+  if (hidden[f.r1]) return [];
+  const frozenRow = f.r1 <= vr.frozenLast;
+  const rowVisible = frozenRow || (f.r1 >= vr.first && f.r1 <= vr.last);
+  if (!rowVisible) return [];
+  const top = ro[f.r1] + (frozenRow ? view.top : 0);
+  const h = ro[f.r1 + 1] - ro[f.r1];
+  const list = [];
+  for (let c = f.c1; c <= f.c2; c++) {
+    if (hiddenCols[c]) continue;
+    const frozenCol = c <= vc.frozenLast;
+    const colVisible = frozenCol || (c >= vc.first && c <= vc.last);
+    if (!colVisible) continue;
+    const left = offs[c] + (frozenCol ? view.left : 0);
+    const w = offs[c + 1] - offs[c];
+    if (w < 24) continue;
+    list.push({
+      c,
+      left: left + w - 21,
+      top: top + Math.max(2, (h - 18) / 2),
+      active: !!(f.criteria && f.criteria[c]),
+    });
+  }
+  return list;
+});
+
+const filterMenu = ref(null);
+let filterSeq = 0;
+const filterMenuOpenCol = computed(() => (filterMenu.value ? filterMenu.value.col : -1));
+function onFilterBtn(e, c) {
+  const el = e && e.currentTarget;
+  const rect = el && el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 100, bottom: 100 };
+  if (filterMenu.value && filterMenu.value.col === c) {
+    filterMenu.value = null;
+    return;
+  }
+  filterSeq += 1;
+  filterMenu.value = { key: filterSeq, col: c, x: rect.left, y: rect.bottom + 2 };
+}
+function closeFilterMenu() {
+  filterMenu.value = null;
+}
 
 // 查找命中高亮：只标当前工作表上的命中格；当前游标格单独一类。查找栏关闭后不显示。
 const findHitKeys = computed(() => {
@@ -1221,6 +1280,12 @@ function cellMenuItems() {
     { id: 'underline', label: '下划线', shortcut: 'Ctrl+U', checked: activeStyleProp('underline') },
     sep(),
     { id: 'format', label: '设置单元格格式…', shortcut: 'Ctrl+1' },
+    sep(),
+    { id: 'sortAsc', label: '升序排序' },
+    { id: 'sortDesc', label: '降序排序' },
+    { id: 'sortDialog', label: '自定义排序…' },
+    { id: 'autoFilter', label: state.filter ? '清除筛选' : '开启自动筛选', shortcut: 'Ctrl+Shift+L' },
+    { id: 'advFilter', label: '高级筛选…' },
   ];
 }
 
@@ -1317,6 +1382,15 @@ function onCtxSelect(id) {
     else if (id === 'format') {
       openFormatDialog();
       return;
+    } else if (id === 'sortAsc') sortAsc();
+    else if (id === 'sortDesc') sortDesc();
+    else if (id === 'sortDialog') {
+      openSortDialog();
+      return;
+    } else if (id === 'autoFilter') toggleAutoFilter();
+    else if (id === 'advFilter') {
+      openAdvancedFilterDialog();
+      return;
     }
   } else if (kind === 'row') {
     if (id === 'rowsAbove') insertRows(b.r1, rowCount);
@@ -1372,7 +1446,7 @@ function moveSel(dr, dc, extend) {
   let adc = dc;
   if (dr) {
     const base = extend ? ui.focus.r : ui.anchor.r;
-    adr = stepVisible(base, dr, state.hiddenRows, ROWS) - base;
+    adr = stepVisible(base, dr, hiddenRowMap.value, ROWS) - base;
   }
   if (dc) {
     const base = extend ? ui.focus.c : ui.anchor.c;
@@ -1667,6 +1741,22 @@ function onPaste(e) {
           role="gridcell"
         ><span class="cell-content">{{ cell.text }}</span></div>
 
+        <button
+          v-for="fb in filterButtons"
+          :key="'filter-' + fb.c"
+          type="button"
+          class="filter-btn"
+          :class="{ 'is-active': fb.active, 'is-open': filterMenuOpenCol === fb.c }"
+          :style="{ left: fb.left + 'px', top: fb.top + 'px' }"
+          :data-c="fb.c"
+          :title="'筛选 ' + colName(fb.c) + ' 列'"
+          :aria-label="'筛选 ' + colName(fb.c) + ' 列'"
+          :aria-expanded="filterMenuOpenCol === fb.c"
+          @pointerdown.stop.prevent
+          @click.stop="onFilterBtn($event, fb.c)"
+        >
+          <span class="filter-funnel" aria-hidden="true"></span>
+        </button>
         <div v-for="b in selBoxes" :key="'sel-' + b.key" class="sel-box" :style="b.css" aria-hidden="true"></div>
         <div v-for="b in activeBoxes" :key="'act-' + b.key" class="active-box" :style="b.css" aria-hidden="true"></div>
         <div v-for="b in antsBoxes" :key="'ants-' + b.key" class="ants-box" :style="b.css" aria-hidden="true"></div>
@@ -1724,6 +1814,15 @@ function onPaste(e) {
         ></textarea>
       </div>
     </div>
+
+    <FilterMenu
+      v-if="filterMenu"
+      :key="filterMenu.key"
+      :col="filterMenu.col"
+      :x="filterMenu.x"
+      :y="filterMenu.y"
+      @close="closeFilterMenu"
+    />
 
     <ContextMenu
       v-if="ctxMenu"

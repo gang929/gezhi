@@ -1,7 +1,7 @@
 <script setup>
 // 状态栏：左侧选区地址与操作提示，右侧选区统计与表格尺寸
 import { computed } from 'vue';
-import { selStats, selBounds, ROWS, COLS } from '../stores/workbook.js';
+import { state, selStats, selBounds, filterHiddenRows, ROWS, COLS } from '../stores/workbook.js';
 import { keyOf } from '../core/utils.js';
 
 const ADDR_ROWS = ROWS;
@@ -16,6 +16,21 @@ const statFmt = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6 });
 const fmt = (v) => (v === null || v === undefined ? '—' : statFmt.format(v));
 
 const stats = selStats;
+
+// 筛选状态：自动筛选 / 高级筛选生效时显示「筛选 可见/总数」
+const filterInfo = computed(() => {
+  const f = state.filter;
+  if (!f || f.kind !== 'auto') return null;
+  if (!f.criteria || !Object.keys(f.criteria).length) return null;
+  const hidden = filterHiddenRows.value || {};
+  let total = 0;
+  let shown = 0;
+  for (let r = f.r1 + 1; r <= f.r2; r++) {
+    total++;
+    if (!hidden[r]) shown++;
+  }
+  return { shown, total };
+});
 </script>
 
 <template>
@@ -32,6 +47,7 @@ const stats = selStats;
         <span class="stat hidden sm:inline-flex"><i>数值</i><b>{{ stats.numeric }}</b></span>
       </template>
       <span v-else-if="stats.count" class="stat"><i>计数</i><b>{{ stats.count }}</b></span>
+      <span v-if="filterInfo" class="stat status-filter"><i>筛选</i><b>{{ filterInfo.shown }}/{{ filterInfo.total }}</b></span>
       <span class="status-dims hidden md:inline">{{ ADDR_ROWS }} 行 × {{ ADDR_COLS }} 列</span>
     </div>
   </footer>
