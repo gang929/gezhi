@@ -15,6 +15,7 @@
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { keyOf, parseKey, clamp, ACCOUNTING_CODE } from './utils.js';
 import { translateFormula } from './engine/index.js';
+import { sanitizeValidations } from './validation.js';
 
 // 与 stores/workbook.js 的网格尺寸 / 列宽常量保持一致（这里不直接引用 store，避免循环依赖）
 const ROWS = 2000;
@@ -478,6 +479,68 @@ function cfXml(sheet, dxfOf) {
   return parts.join('');
 }
 
+// ---------- 导出：数据验证 ----------
+const DV_TYPE_OUT = {
+  whole: 'whole',
+  decimal: 'decimal',
+  list: 'list',
+  textLength: 'textLength',
+  date: 'date',
+  time: 'time',
+  custom: 'custom',
+};
+const DV_OP_OUT = {
+  between: 'between',
+  notBetween: 'notBetween',
+  eq: 'equal',
+  ne: 'notEqual',
+  gt: 'greaterThan',
+  ge: 'greaterThanOrEqual',
+  lt: 'lessThan',
+  le: 'lessThanOrEqual',
+};
+const DV_STYLE_OUT = { stop: 'stop', warning: 'warning', info: 'information' };
+
+function dvFormula(rule) {
+  if (rule.type === 'list') {
+    const src = String(rule.v1 || '').trim();
+    if (/^[$A-Za-z]/.test(src)) return src.replace(/^=/, '');
+    return `"${src.replace(/"/g, '""')}"`;
+  }
+  if (rule.type === 'custom') return String(rule.v1 || '').replace(/^=+/, '');
+  return String(rule.v1);
+}
+
+function dvXml(sheet) {
+  const list = Array.isArray(sheet.validations) ? sheet.validations : [];
+  if (!list.length) return '';
+  const parts = [];
+  for (const rule of list) {
+    if (!rule) continue;
+    const type = DV_TYPE_OUT[rule.type];
+    if (!type) continue;
+    const sqref = `${colLetters(rule.c1)}${rule.r1 + 1}:${colLetters(rule.c2)}${rule.r2 + 1}`;
+    const a = [`type="${type}"`];
+    if (rule.type !== 'list' && rule.type !== 'custom') a.push(`operator="${DV_OP_OUT[rule.op] || 'between'}"`);
+    a.push(`allowBlank="${rule.allowBlank === false ? '0' : '1'}"`);
+    a.push(`showInputMessage="${rule.showInput === false ? '0' : '1'}"`);
+    a.push('showErrorMessage="1"');
+    a.push(`errorStyle="${DV_STYLE_OUT[rule.style] || 'stop'}"`);
+    if (rule.errorTitle) a.push(`errorTitle="${escXml(rule.errorTitle)}"`);
+    if (rule.errorMsg) a.push(`error="${escXml(rule.errorMsg)}"`);
+    if (rule.showInput !== false && rule.title) a.push(`promptTitle="${escXml(rule.title)}"`);
+    if (rule.showInput !== false && rule.message) a.push(`prompt="${escXml(rule.message)}"`);
+    a.push(`sqref="${sqref}"`);
+    let formulas = `<formula1>${escXml(dvFormula(rule))}</formula1>`;
+    if ((rule.op === 'between' || rule.op === 'notBetween') && rule.type !== 'list' && rule.type !== 'custom') {
+      formulas += `<formula2>${escXml(String(rule.v2))}</formula2>`;
+    }
+    parts.push(`<dataValidation ${a.join(' ')}>${formulas}</dataValidation>`);
+  }
+  if (!parts.length) return '';
+  return `<dataValidations count="${parts.length}">${parts.join('')}</dataValidations>`;
+}
+
 function sheetXml(sheet, xfOf) {
   const cells = sheet.cells || {};
   const results = sheet.results || {};
@@ -532,7 +595,8 @@ function sheetXml(sheet, xfOf) {
     ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${colLetters(m.c1)}${m.r1 + 1}:${colLetters(m.c2)}${m.r2 + 1}"/>`).join('')}</mergeCells>`
     : '';
   const cf = cfXml(sheet, xfOf.dxfOf);
-  return `${XML_HEAD}<worksheet xmlns="${NS_MAIN}">${sheetViewsXml(sheet)}${colsXml(sheet.colWidths, sheet.hiddenCols)}<sheetData>${rows}</sheetData>${mergeXml}${cf}</worksheet>`;
+  const dv = dvXml(sheet);
+  return `${XML_HEAD}<worksheet xmlns="${NS_MAIN}">${sheetViewsXml(sheet)}${colsXml(sheet.colWidths, sheet.hiddenCols)}<sheetData>${rows}</sheetData>${mergeXml}${cf}${dv}</worksheet>`;
 }
 
 // sheets: [{ name, cells, colWidths, results }]，results 是该表的求值结果（公式缓存值用）
@@ -913,6 +977,62 @@ function cfRuleFromXml(a, formulas, styles) {
   };
 }
 
+// 数据验证 XML → 格纸规则（不含 id；范围由调用方按 sqref 展开）
+const DV_TYPE_IN = {
+  whole: 'whole',
+  decimal: 'decimal',
+  list: 'list',
+  textLength: 'textLength',
+  date: 'date',
+  time: 'time',
+  custom: 'custom',
+};
+const DV_OP_IN = {
+  between: 'between',
+  notBetween: 'notBetween',
+  equal: 'eq',
+  notEqual: 'ne',
+  greaterThan: 'gt',
+  greaterThanOrEqual: 'ge',
+  lessThan: 'lt',
+  lessThanOrEqual: 'le',
+};
+const DV_STYLE_IN = { stop: 'stop', warning: 'warning', information: 'info' };
+
+function dvRuleFromXml(da, inner) {
+  const type = DV_TYPE_IN[da.type];
+  if (!type) return null;
+  const f1m = /<formula1\b[^>]*>([\s\S]*?)<\/formula1>/.exec(inner);
+  const f2m = /<formula2\b[^>]*>([\s\S]*?)<\/formula2>/.exec(inner);
+  const f1 = f1m ? unescXml(f1m[1]).trim() : '';
+  const f2 = f2m ? unescXml(f2m[1]).trim() : '';
+  let v1;
+  let v2 = '';
+  if (type === 'list') {
+    if (/^".*"$/.test(f1)) v1 = f1.slice(1, -1).replace(/""/g, '"');
+    else v1 = f1.replace(/^=/, '');
+  } else if (type === 'custom') {
+    v1 = f1.replace(/^=+/, '');
+  } else {
+    v1 = f1 === '' ? '' : Number(f1);
+    v2 = f2 === '' ? '' : Number(f2);
+  }
+  const boolAttr = (v) => v === '1' || v === 'true';
+  return {
+    type,
+    op: type === 'list' || type === 'custom' ? '' : (DV_OP_IN[da.operator] || 'between'),
+    v1,
+    v2,
+    allowBlank: boolAttr(da.allowBlank),
+    style: DV_STYLE_IN[da.errorStyle] || 'stop',
+    showInput: boolAttr(da.showInputMessage),
+    title: da.promptTitle || '',
+    message: da.prompt || '',
+    errorTitle: da.errorTitle || '',
+    errorMsg: da.error || '',
+  };
+}
+
 function parseSheet(xml, shared, styles) {
   const cells = {};
   const colWidths = {};
@@ -1071,7 +1191,23 @@ function parseSheet(xml, shared, styles) {
       }
     }
   }
-  return { cells, colWidths, frozenRows, frozenCols, merges, cf, rowHeights, hiddenRows, hiddenCols };
+  // 数据验证：<dataValidations count="N"><dataValidation type=… sqref="A1:A5">…</dataValidation></dataValidations>
+  const dvRaw = [];
+  for (const block of xml.matchAll(/<dataValidations\b[^>]*>([\s\S]*?)<\/dataValidations>/g)) {
+    for (const m of block[1].matchAll(/<dataValidation\b([^>]*?)\/>|<dataValidation\b([^>]*)>([\s\S]*?)<\/dataValidation>/g)) {
+      const da = attrs('<x ' + (m[1] || m[2] || '') + '/>');
+      const rects = parseSqref(da.sqref);
+      if (!rects.length) continue;
+      const rule = dvRuleFromXml(da, m[3] || '');
+      if (!rule) continue;
+      for (const rect of rects) {
+        if (dvRaw.length >= 200) break;
+        dvRaw.push({ ...rect, ...rule });
+      }
+    }
+  }
+  const validations = sanitizeValidations(dvRaw, ROWS, COLS);
+  return { cells, colWidths, frozenRows, frozenCols, merges, cf, validations, rowHeights, hiddenRows, hiddenCols };
 }
 
 // bytes: Uint8Array（或 ArrayBuffer）→ { sheets: [{ name, cells, colWidths }] }；格式不对时抛 Error
@@ -1118,6 +1254,7 @@ export function readXLSX(bytes) {
     if (Object.keys(parsed.hiddenCols).length) sheet.hiddenCols = parsed.hiddenCols;
     if (parsed.merges && parsed.merges.length) sheet.merges = parsed.merges;
     if (parsed.cf && parsed.cf.length) sheet.cf = parsed.cf;
+    if (parsed.validations && parsed.validations.length) sheet.validations = parsed.validations;
     sheets.push(sheet);
   }
   return { sheets };

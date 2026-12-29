@@ -74,6 +74,11 @@ import {
   sortDesc,
   openSortDialog,
   openAdvancedFilterDialog,
+  openDataValidationDialog,
+  validationAt,
+  listItemsFor,
+  setValidatedValue,
+  invalidMap,
 } from '../stores/workbook.js';
 import { colName, keyOf, clamp, displayOf, cycleRefAt } from '../core/utils.js';
 import { gridBridge, dismissPanels } from '../core/bridge.js';
@@ -371,6 +376,97 @@ function onFilterBtn(e, c) {
 function closeFilterMenu() {
   filterMenu.value = null;
 }
+
+// ---------- 数据验证：序列下拉、输入提示、无效数据红圈 ----------
+const activeRect = computed(() => {
+  const r = ui.anchor.r;
+  const c = ui.anchor.c;
+  if (hiddenRowMap.value[r] || state.hiddenCols[c]) return null;
+  const vr = visibleRows.value;
+  const vc = visibleCols.value;
+  const rowFrozen = r <= vr.frozenLast;
+  const rowVisible = rowFrozen || (r >= vr.first && r <= vr.last);
+  const colFrozen = c <= vc.frozenLast;
+  const colVisible = colFrozen || (c >= vc.first && c <= vc.last);
+  if (!rowVisible || !colVisible) return null;
+  const offs = offsets.value;
+  const ro = rowOffsets.value;
+  return {
+    left: offs[c] + (colFrozen ? view.left : 0),
+    top: ro[r] + (rowFrozen ? view.top : 0),
+    width: offs[c + 1] - offs[c],
+    height: ro[r + 1] - ro[r],
+  };
+});
+
+const activeDvRule = computed(() => validationAt(ui.anchor.r, ui.anchor.c));
+const dvListItems = computed(() => {
+  const rule = activeDvRule.value;
+  return rule && rule.type === 'list' ? listItemsFor(rule) : [];
+});
+const dvListBtnStyle = computed(() => {
+  const rc = activeRect.value;
+  const rule = activeDvRule.value;
+  if (!rc || !rule || rule.type !== 'list' || ui.editing || !dvListItems.value.length) return null;
+  if (rc.width < 34 || rc.height < 16) return null;
+  return {
+    left: rc.left + rc.width - 18 + 'px',
+    top: rc.top + Math.max(1, Math.round((rc.height - 16) / 2)) + 'px',
+  };
+});
+const dvMenu = ref(null);
+function onDvListBtn(e) {
+  if (dvMenu.value) {
+    dvMenu.value = null;
+    return;
+  }
+  const el = e && e.currentTarget;
+  const rect = el && el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 100, bottom: 100 };
+  const width = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1024;
+  dvMenu.value = { x: Math.max(8, Math.min(rect.left - 140, width - 180)), y: rect.bottom + 2 };
+}
+function pickDvItem(item) {
+  const r = ui.anchor.r;
+  const c = ui.anchor.c;
+  dvMenu.value = null;
+  setValidatedValue(r, c, item);
+  focus();
+}
+function onDocPointerDown(e) {
+  if (!dvMenu.value) return;
+  const t = e.target;
+  if (t && t.closest && (t.closest('.dv-list-menu') || t.closest('.dv-list-btn'))) return;
+  dvMenu.value = null;
+}
+const dvPrompt = computed(() => {
+  if (ui.editing) return null;
+  const rule = activeDvRule.value;
+  const rc = activeRect.value;
+  if (!rule || !rc || rule.showInput === false) return null;
+  if (!rule.title && !rule.message) return null;
+  return {
+    title: rule.title,
+    message: rule.message,
+    style: { left: rc.left + 'px', top: rc.top + rc.height + 4 + 'px' },
+  };
+});
+const invalidCircles = computed(() => {
+  if (!ui.circleInvalid) return [];
+  const map = invalidMap.value;
+  if (!Object.keys(map).length) return [];
+  return cells.value
+    .filter((cell) => map[cell.key])
+    .map((cell) => ({
+      key: cell.key,
+      style: { left: cell.css.left, top: cell.css.top, width: cell.css.width, height: cell.css.height },
+    }));
+});
+watch(
+  () => ui.anchor.r + ',' + ui.anchor.c,
+  () => {
+    dvMenu.value = null;
+  }
+);
 
 // 查找命中高亮：只标当前工作表上的命中格；当前游标格单独一类。查找栏关闭后不显示。
 const findHitKeys = computed(() => {
@@ -692,6 +788,7 @@ onMounted(() => {
   }
   gridBridge.reveal = revealCell;
   gridBridge.focus = focus;
+  window.addEventListener('pointerdown', onDocPointerDown, true);
   nextTick(() => revealCell(ui.anchor.r, ui.anchor.c));
 });
 
@@ -699,6 +796,8 @@ onUnmounted(() => {
   if (ro) ro.disconnect();
   if (gridBridge.reveal === revealCell) gridBridge.reveal = null;
   if (gridBridge.focus === focus) gridBridge.focus = null;
+  window.removeEventListener('pointerdown', onDocPointerDown, true);
+  dvMenu.value = null;
   stopCellTracking();
   stopTouchTracking();
   stopResizeTracking();
@@ -1286,6 +1385,8 @@ function cellMenuItems() {
     { id: 'sortDialog', label: '自定义排序…' },
     { id: 'autoFilter', label: state.filter ? '清除筛选' : '开启自动筛选', shortcut: 'Ctrl+Shift+L' },
     { id: 'advFilter', label: '高级筛选…' },
+    sep(),
+    { id: 'validation', label: '数据验证…' },
   ];
 }
 
@@ -1390,6 +1491,9 @@ function onCtxSelect(id) {
     } else if (id === 'autoFilter') toggleAutoFilter();
     else if (id === 'advFilter') {
       openAdvancedFilterDialog();
+      return;
+    } else if (id === 'validation') {
+      openDataValidationDialog();
       return;
     }
   } else if (kind === 'row') {
@@ -1757,6 +1861,22 @@ function onPaste(e) {
         >
           <span class="filter-funnel" aria-hidden="true"></span>
         </button>
+        <span v-for="c in invalidCircles" :key="'dvc-' + c.key" class="dv-circle" :style="c.style" aria-hidden="true"></span>
+        <button
+          v-if="dvListBtnStyle"
+          type="button"
+          class="dv-list-btn"
+          tabindex="-1"
+          :style="dvListBtnStyle"
+          title="从序列中选择"
+          aria-label="从序列中选择"
+          @pointerdown.stop.prevent
+          @click.stop="onDvListBtn"
+        ><span class="dv-list-arrow" aria-hidden="true"></span></button>
+        <div v-if="dvPrompt" class="dv-prompt" :style="dvPrompt.style" role="tooltip">
+          <div v-if="dvPrompt.title" class="dv-prompt-title">{{ dvPrompt.title }}</div>
+          <div v-if="dvPrompt.message" class="dv-prompt-msg">{{ dvPrompt.message }}</div>
+        </div>
         <div v-for="b in selBoxes" :key="'sel-' + b.key" class="sel-box" :style="b.css" aria-hidden="true"></div>
         <div v-for="b in activeBoxes" :key="'act-' + b.key" class="active-box" :style="b.css" aria-hidden="true"></div>
         <div v-for="b in antsBoxes" :key="'ants-' + b.key" class="ants-box" :style="b.css" aria-hidden="true"></div>
@@ -1813,6 +1933,23 @@ function onPaste(e) {
           @blur="onEditorBlur"
         ></textarea>
       </div>
+    </div>
+
+    <div
+      v-if="dvMenu"
+      class="dv-list-menu"
+      :style="{ left: dvMenu.x + 'px', top: dvMenu.y + 'px' }"
+      role="listbox"
+      aria-label="数据验证序列"
+    >
+      <button
+        v-for="(item, i) in dvListItems"
+        :key="i"
+        type="button"
+        class="dv-list-item"
+        role="option"
+        @click.stop="pickDvItem(item)"
+      >{{ item }}</button>
     </div>
 
     <FilterMenu

@@ -56,6 +56,7 @@ import {
   sortDesc,
   openSortDialog,
   openAdvancedFilterDialog,
+  openDataValidationDialog,
 } from '../stores/workbook.js';
 import { displayOf, isValidFmtCode } from '../core/utils.js';
 import { describeCF, cfRangeLabel } from '../core/cf.js';
@@ -238,6 +239,11 @@ function doToggleFilter() {
   toggleAutoFilter();
   focusGrid();
 }
+function doOpenDataValidation() {
+  openPanel.value = null;
+  openDataValidationDialog();
+}
+
 function doOpenAdvFilter() {
   openPanel.value = null;
   openAdvancedFilterDialog();
@@ -578,6 +584,15 @@ watch(activeKey, () => {
         </button>
       </div>
     </div>
+
+    <button
+      type="button"
+      class="fmt-btn tb-dv-btn"
+      title="数据验证"
+      aria-label="数据验证"
+      @mousedown.prevent
+      @click="doOpenDataValidation"
+    ><span>数据验证</span></button>
 
     <span class="tb-sep" aria-hidden="true"></span>
 

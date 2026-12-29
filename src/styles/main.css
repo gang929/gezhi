@@ -2969,3 +2969,256 @@ body.is-resizing-row * {
     width: calc(100vw - 16px) !important;
   }
 }
+
+/* ---------------- 数据验证：对话框 ---------------- */
+.dv-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(18, 32, 26, 0.36);
+}
+
+.dv-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(520px, 100%);
+  max-height: min(88vh, 680px);
+  overflow-y: auto;
+  padding: 14px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: 0 18px 48px rgba(14, 40, 30, 0.28);
+  font-size: 13px;
+  color: var(--ink);
+  outline: none;
+}
+
+.dv-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.dv-range {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.dv-range-text {
+  color: var(--accent);
+  font-family: var(--font-mono);
+}
+
+.dv-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dv-label {
+  flex: 0 0 auto;
+  width: 72px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.dv-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+.dv-field:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.dv-grid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+}
+
+.dv-grid2 .dv-label {
+  width: 56px;
+}
+
+.dv-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.dv-check input {
+  accent-color: var(--accent);
+}
+
+.dv-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper-2);
+}
+
+.dv-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.dv-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.dv-btn {
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--ink);
+  background: var(--paper);
+  cursor: pointer;
+}
+
+.dv-btn:hover {
+  background: var(--paper-2);
+}
+
+.dv-btn.dv-danger {
+  margin-right: auto;
+  color: var(--danger);
+}
+
+.dv-btn.dv-ok {
+  border-color: var(--accent);
+  color: #fff;
+  background: var(--accent);
+}
+
+.dv-btn.dv-ok:hover {
+  background: var(--accent-2);
+}
+
+/* ---------------- 数据验证：网格内红圈 / 序列下拉 / 输入提示 ---------------- */
+.dv-circle {
+  position: absolute;
+  z-index: 5;
+  box-sizing: border-box;
+  border: 2px solid #d92d20;
+  border-radius: 50%;
+  pointer-events: none;
+  transform: scale(0.86);
+}
+
+.dv-list-btn {
+  position: absolute;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: var(--paper);
+  cursor: pointer;
+}
+
+.dv-list-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.dv-list-arrow {
+  display: block;
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid var(--ink-2);
+}
+
+.dv-list-menu {
+  position: fixed;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: 0 12px 32px rgba(14, 40, 30, 0.22);
+}
+
+.dv-list-item {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 5px;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--ink);
+  text-align: left;
+  background: transparent;
+  cursor: pointer;
+}
+
+.dv-list-item:hover {
+  background: var(--paper-2);
+}
+
+.dv-prompt {
+  position: absolute;
+  z-index: 9;
+  max-width: 240px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #fff;
+  background: #1b2a23;
+  box-shadow: 0 6px 18px rgba(14, 40, 30, 0.24);
+  pointer-events: none;
+}
+
+.dv-prompt-title {
+  font-weight: 600;
+}
+
+.dv-prompt-msg {
+  opacity: 0.92;
+}
+
+@media (max-width: 480px) {
+  .dv-grid2 {
+    grid-template-columns: 1fr;
+  }
+}

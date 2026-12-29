@@ -11,6 +11,7 @@ import StatusBar from './components/StatusBar.vue';
 import FormatCellsDialog from './components/FormatCellsDialog.vue';
 import SortDialog from './components/SortDialog.vue';
 import AdvancedFilterDialog from './components/AdvancedFilterDialog.vue';
+import DataValidationDialog from './components/DataValidationDialog.vue';
 import { ui, find, openFind, closeFind, openFormatDialog, toggleAutoFilter } from './stores/workbook.js';
 import { focusGrid, dismissPanels, focusNameBox } from './core/bridge.js';
 
@@ -37,7 +38,7 @@ function onWindowKeydown(e) {
   // 输入法组词中的按键不触发快捷键
   if (e.isComposing || e.keyCode === 229) return;
   // 对话框打开时快捷键交给对话框自己处理（Esc 关闭、按钮操作）
-  if (ui.formatDialog || ui.sortDialog || ui.advFilterDialog) return;
+  if (ui.formatDialog || ui.sortDialog || ui.advFilterDialog || ui.dvDialog) return;
 
   const rawKey = typeof e.key === 'string' ? e.key : '';
   const key = rawKey.length === 1 ? rawKey.toLowerCase() : rawKey;
@@ -123,6 +124,7 @@ onUnmounted(() => {
     <FormatCellsDialog />
     <SortDialog />
     <AdvancedFilterDialog />
+    <DataValidationDialog />
 
     <Transition name="toast">
       <div v-if="ui.toast" class="toast" role="status" aria-live="polite">{{ ui.toast }}</div>

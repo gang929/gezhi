@@ -7,6 +7,17 @@ import { parseCSV, toCSV, withBOM, safeFileName, sheetNameFromFile } from '../co
 import { buildXLSX, readXLSX } from '../core/xlsx.js';
 import { scanCells, stepIndex, replaceOccurrences } from '../core/find.js';
 import { sanitizeCF, evaluateCF, CF_LIMIT } from '../core/cf.js';
+import {
+  DV_LIMIT,
+  sanitizeValidation,
+  sanitizeValidations,
+  shiftValidations,
+  describeDV,
+  dvErrorText,
+  dvListValues,
+  checkDV,
+  parseRawResult,
+} from '../core/validation.js';
 import { focusGrid, revealCell, dismissPanels } from '../core/bridge.js';
 import {
   CUSTOM_LISTS,
@@ -51,6 +62,7 @@ export const SHEET_NAME_MAX = 31;
 const EMPTY_MAP = Object.freeze({});
 const EMPTY_MERGES = Object.freeze([]);
 const EMPTY_CF = Object.freeze([]);
+const EMPTY_VALIDATIONS = Object.freeze([]);
 export function activeSheet() {
   return state.sheets.find((s) => s.id === state.activeSheetId) || state.sheets[0] || null;
 }
@@ -123,6 +135,10 @@ export const state = reactive({
   get cf() {
     return curSheet().cf || EMPTY_CF;
   },
+  // 数据验证规则列表（数组顺序即优先级，只读入口，修改走数据验证动作）
+  get validations() {
+    return curSheet().validations || EMPTY_VALIDATIONS;
+  },
   // 排序与筛选：当前表的筛选状态（自动筛选 / 高级筛选，只读入口，修改走筛选动作）
   get filter() {
     return curSheet().filter || null;
@@ -143,6 +159,8 @@ export const ui = reactive({
   formatDialog: false, // 「设置单元格格式」对话框是否打开（Ctrl+1 / 右键菜单「设置单元格格式…」）
   sortDialog: false, // 「排序」对话框是否打开
   advFilterDialog: false, // 「高级筛选」对话框是否打开
+  dvDialog: false, // 「数据验证」对话框是否打开
+  circleInvalid: false, // 是否圈释无效数据（数据验证）
 });
 
 // 内部剪贴板是响应式的：复制后网格要在源区域画一圈流动虚线
@@ -170,6 +188,82 @@ export const activeCell = computed(() => state.cells[activeKey.value] || null);
 
 // 条件格式求值结果：{ [key]: { fill?, color?, bold? } }，随单元格数据 / 公式结果 / 规则变化实时重算
 export const cfResults = computed(() => evaluateCF(state.cf, state.cells, results.value, ROWS, COLS));
+
+// 数据验证：第一条覆盖该格的规则生效；空白单元格不在此列（只检查已有内容的格子）
+export function validationAt(r, c) {
+  for (const rule of state.validations) {
+    if (r >= rule.r1 && r <= rule.r2 && c >= rule.c1 && c <= rule.c2) return rule;
+  }
+  return null;
+}
+
+// 校验 (r, c) 处写入 raw 是否通过该格的数据验证规则；返回 { ok, rule }
+export function checkCellInput(rule, r, c, raw) {
+  if (!rule) return { ok: true, rule: null };
+  const text = raw === undefined || raw === null ? '' : String(raw);
+  let value;
+  let error = null;
+  if (text.startsWith('=')) {
+    if (text === '=') return { ok: true, rule }; // 只有 '=' 视为空公式
+    const temp = { ...state.cells, [keyOf(r, c)]: { raw: text } };
+    const out = evaluateWorkbook(temp, ROWS, COLS)[keyOf(r, c)];
+    if (out && out.error) error = out.error;
+    else value = out ? out.value : undefined;
+  } else {
+    const parsed = parseRawResult(text);
+    if (parsed && parsed.error) error = parsed.error;
+    else value = parsed ? parsed.value : undefined;
+  }
+  const list = rule.type === 'list' ? dvListValues(rule, state.cells, results.value, ROWS, COLS) : null;
+  const res = checkDV(rule, {
+    raw: text,
+    value,
+    error,
+    row: r,
+    col: c,
+    cells: state.cells,
+    results: results.value,
+    list,
+    rows: ROWS,
+    cols: COLS,
+  });
+  return { ok: res.ok, rule };
+}
+
+function dvFailToast(rule, prefix = '') {
+  const title = rule.errorTitle || '输入值无效';
+  toast(`${prefix}${title}：${dvErrorText(rule)}`, 2800);
+}
+
+// 无效数据映射：{ [key]: true }，供「圈释无效数据」在网格上描红圈
+export const invalidMap = computed(() => {
+  const out = {};
+  const rules = state.validations;
+  if (!rules.length) return out;
+  const cells = state.cells;
+  for (const key of Object.keys(cells)) {
+    const cell = cells[key];
+    if (!cell || cell.raw === '' || cell.raw === undefined || cell.raw === null) continue;
+    const pos = parseKey(key);
+    if (!pos) continue;
+    let rule = null;
+    for (const r of rules) {
+      if (pos.r >= r.r1 && pos.r <= r.r2 && pos.c >= r.c1 && pos.c <= r.c2) {
+        rule = r;
+        break;
+      }
+    }
+    if (!rule) continue;
+    if (!checkCellInput(rule, pos.r, pos.c, cell.raw).ok) out[key] = true;
+  }
+  return out;
+});
+
+// 规则的下拉列表值（序列规则）
+export function listItemsFor(rule) {
+  if (!rule || rule.type !== 'list') return [];
+  return dvListValues(rule, state.cells, results.value, ROWS, COLS);
+}
 
 // 选区统计：非空单元格数、数值个数、求和、平均值
 export const selStats = computed(() => {
@@ -503,6 +597,8 @@ export function sanitizeSheets(input) {
     if (merges.length) entry.merges = merges;
     const cf = sanitizeCF(raw.cf, ROWS, COLS);
     if (cf.length) entry.cf = cf;
+    const validations = sanitizeValidations(raw.validations, ROWS, COLS);
+    if (validations.length) entry.validations = validations;
     const filter = sanitizeFilter(raw.filter, ROWS, COLS);
     if (filter) entry.filter = filter;
     out.push(entry);
@@ -717,6 +813,8 @@ export function resetTransient() {
   ui.formatDialog = false;
   ui.sortDialog = false;
   ui.advFilterDialog = false;
+  ui.dvDialog = false;
+  ui.circleInvalid = false;
   clip.data = null;
   clip.sysText = null;
   ui.anchor.r = 0;
@@ -833,6 +931,24 @@ export function setDraft(text) {
 export function commitEditing(move = 0) {
   const ed = ui.editing;
   if (!ed) return false;
+  const rule = validationAt(ed.r, ed.c);
+  if (rule) {
+    const res = checkCellInput(rule, ed.r, ed.c, ed.draft);
+    if (!res.ok && rule.style === 'stop') {
+      // 停止样式：拒绝输入，丢弃草稿并保留原值，提示原因
+      ui.editing = null;
+      dvFailToast(rule);
+      return false;
+    }
+    if (!res.ok) {
+      // 警告 / 信息样式：允许写入，但给出提示（需要用户留意）
+      setRaw(ed.r, ed.c, ed.draft);
+      ui.editing = null;
+      dvFailToast(rule, rule.style === 'warning' ? '警告：' : '提示：');
+      if (move) selectCell(ed.r + move, ed.c);
+      return true;
+    }
+  }
   ui.editing = null;
   setRaw(ed.r, ed.c, ed.draft);
   if (move) selectCell(ed.r + move, ed.c);
@@ -1000,6 +1116,10 @@ function structuralEdit(axis, mode, at, count) {
     const nextCF = shiftCF(sheet.cf, op);
     if (nextCF.length) sheet.cf = nextCF;
     else delete sheet.cf;
+    // 数据验证规则的作用范围跟着行列增删移动 / 收缩 / 丢弃
+    const nextDV = shiftValidations(sheet.validations, op, ROWS, COLS);
+    if (nextDV.length) sheet.validations = nextDV;
+    else delete sheet.validations;
     // 筛选范围（含高级筛选的条件区域）跟着行列增删移动 / 收缩 / 丢弃
     const nextFilter = shiftFilter(sheet.filter, op);
     if (nextFilter) sheet.filter = nextFilter;
@@ -1800,6 +1920,88 @@ export function clearCFRules() {
   });
 }
 
+// ---------- 数据验证 ----------
+export function openDataValidationDialog() {
+  if (ui.editing) commitEditing(0);
+  ui.formatPainter = null;
+  ui.borderPaint = null;
+  ui.dvDialog = true;
+  return true;
+}
+
+export function closeDataValidationDialog() {
+  if (!ui.dvDialog) return false;
+  ui.dvDialog = false;
+  return true;
+}
+
+// 新增或更新一条数据验证规则（带 id 且已存在时替换，保持原顺序）；一步撤销。
+export function saveValidation(input) {
+  const clean = sanitizeValidation(input, ROWS, COLS);
+  if (!clean) {
+    toast('数据验证设置不完整：请填写合法的条件或数值');
+    return false;
+  }
+  if (ui.editing) commitEditing(0);
+  const s = activeSheet();
+  if (!s) return false;
+  const id = input && typeof input.id === 'string' ? input.id : '';
+  const list = s.validations || [];
+  const i = id ? list.findIndex((r) => r.id === id) : -1;
+  if (i >= 0 && JSON.stringify({ ...clean, id }) === JSON.stringify(list[i])) return true; // 未改动：不产生撤销步骤
+  return transact(() => {
+    const next = [...list];
+    if (i >= 0) {
+      next[i] = { ...clean, id };
+    } else {
+      next.push(clean);
+      if (next.length > DV_LIMIT) next.shift();
+    }
+    s.validations = next;
+  });
+}
+
+export function removeValidation(id) {
+  if (!state.validations.some((r) => r.id === id)) return false;
+  return transact(() => {
+    const s = activeSheet();
+    if (!s) return;
+    const next = (s.validations || []).filter((r) => r.id !== id);
+    if (next.length) s.validations = next;
+    else delete s.validations;
+  });
+}
+
+export function clearValidations() {
+  if (!state.validations.length) return false;
+  return transact(() => {
+    const s = activeSheet();
+    if (s) delete s.validations;
+  });
+}
+
+// 圈释无效数据：显示 / 隐藏无效格红圈；没有无效数据时给出提示
+export function toggleCircleInvalid() {
+  ui.circleInvalid = !ui.circleInvalid;
+  if (ui.circleInvalid && !Object.keys(invalidMap.value).length) toast('没有发现无效数据');
+  return ui.circleInvalid;
+}
+
+// 写入经过数据验证的单元格内容（序列下拉等界面入口用）：停止样式不通过时拒绝并提示
+export function setValidatedValue(r, c, raw) {
+  if (!inGrid(r, c)) return false;
+  const text = raw === undefined || raw === null ? '' : String(raw);
+  const rule = validationAt(r, c);
+  if (rule && rule.style === 'stop') {
+    const res = checkCellInput(rule, r, c, text);
+    if (!res.ok) {
+      dvFailToast(rule);
+      return false;
+    }
+  }
+  return setRaw(r, c, text);
+}
+
 // ---------- 合并单元格 ----------
 // 合并区随行列增删调整：插入时整体后移 / 被插入点切开的区扩大；删除时收缩，整区被删或缩成单格时丢弃
 function shiftMerges(merges, op) {
@@ -2443,6 +2645,16 @@ function isMultiSelection() {
   return b.r1 !== b.r2 || b.c1 !== b.c2;
 }
 
+// 粘贴 / 填充时遇到「停止」样式的数据验证：不合规的目标格跳过（保留原值），返回 true 表示跳过
+function dvBlocksWrite(r, c, raw) {
+  const rule = validationAt(r, c);
+  if (!rule || rule.style !== 'stop') return false;
+  return !checkCellInput(rule, r, c, raw).ok;
+}
+function dvSkipToast(n) {
+  if (n > 0) toast(`已跳过 ${n} 个不符合数据验证的单元格`, 2600);
+}
+
 // 内部粘贴：把剪贴板内容写到 (r, c) 起始的位置。
 // 单格复制且当前是多格选区时，填满整个选区（重复那一个格）；其余情况从 (r, c) 开始按原大小粘贴。
 // 公式里的相对引用按“源单元格 → 目标单元格”的行列偏移平移。
@@ -2457,7 +2669,8 @@ export function pasteInternal(r, c) {
   const c1 = fill ? b.c1 : c;
   const r2 = fill ? b.r2 : r + rowsN - 1;
   const c2 = fill ? b.c2 : c + colsN - 1;
-  return transact(() => {
+  let skipped = 0;
+  const ok = transact(() => {
     const sheet = activeSheet();
     if (sheet) clearMergesIn(sheet, r1, c1, Math.min(r2, ROWS - 1), Math.min(c2, COLS - 1));
     for (let rr = r1; rr <= Math.min(r2, ROWS - 1); rr++) {
@@ -2469,12 +2682,18 @@ export function pasteInternal(r, c) {
           continue;
         }
         const raw = translateFormula(src.raw, rr - data.r1, cc - data.c1);
+        if (dvBlocksWrite(rr, cc, raw)) {
+          skipped += 1;
+          continue;
+        }
         const next = { raw };
         if (src.style) next.style = clone(src.style);
         state.cells[key] = next;
       }
     }
   });
+  dvSkipToast(skipped);
+  return ok;
 }
 
 // 外部文本粘贴（制表符 / 换行分隔，也支持 "带引号的分隔符"）。
@@ -2491,17 +2710,24 @@ export function pasteExternalText(r, c, text) {
   const c1 = fill ? b.c1 : c;
   const r2 = fill ? b.r2 : r + rowsN - 1;
   const c2 = fill ? b.c2 : c + colsN - 1;
-  return transact(() => {
+  let skipped = 0;
+  const ok = transact(() => {
     const sheet = activeSheet();
     if (sheet) clearMergesIn(sheet, r1, c1, Math.min(r2, ROWS - 1), Math.min(c2, COLS - 1));
     for (let rr = r1; rr <= Math.min(r2, ROWS - 1); rr++) {
       const src = rows[(rr - r1) % rowsN];
       for (let cc = c1; cc <= Math.min(c2, COLS - 1); cc++) {
         const raw = src[(cc - c1) % src.length];
+        if (raw !== '' && dvBlocksWrite(rr, cc, raw)) {
+          skipped += 1;
+          continue;
+        }
         putCell(state.cells, rr, cc, raw, null);
       }
     }
   });
+  dvSkipToast(skipped);
+  return ok;
 }
 
 // ---------- 格式刷 ----------
@@ -2600,6 +2826,7 @@ export function pasteSpecial(opts = {}) {
     return String(v.value);
   };
 
+  let skipped = 0;
   const ok = transact(() => {
     const sheet = activeSheet();
     if (sheet && (what === 'all' || what === 'values' || what === 'formulas' || link)) {
@@ -2635,20 +2862,23 @@ export function pasteSpecial(opts = {}) {
           else if (operation === 'subtract') out = base - sv.value;
           else if (operation === 'multiply') out = base * sv.value;
           else out = sv.value === 0 ? null : base / sv.value;
-          if (out === null) {
-            const next = { raw: '=#DIV/0!' };
-            if (target && target.style) next.style = clone(target.style);
-            state.cells[key] = next;
-          } else {
-            const next = { raw: numberToText(out) };
-            if (target && target.style) next.style = clone(target.style);
-            state.cells[key] = next;
+          const outRaw = out === null ? '=#DIV/0!' : numberToText(out);
+          if (dvBlocksWrite(rr, cc, outRaw)) {
+            skipped += 1;
+            continue;
           }
+          const next = { raw: outRaw };
+          if (target && target.style) next.style = clone(target.style);
+          state.cells[key] = next;
           continue;
         }
 
         if (what === 'values' || link) {
           const raw = link ? `=${colName(data.c1 + j)}${data.r1 + i + 1}` : srcText(i, j);
+          if (raw !== '' && dvBlocksWrite(rr, cc, raw)) {
+            skipped += 1;
+            continue;
+          }
           if (raw === '' && !(target && target.style)) {
             delete state.cells[key];
             continue;
@@ -2671,6 +2901,10 @@ export function pasteSpecial(opts = {}) {
             continue;
           }
           const raw = translateFormula(src.raw, rr - (data.r1 + i), cc - (data.c1 + j));
+          if (dvBlocksWrite(rr, cc, raw)) {
+            skipped += 1;
+            continue;
+          }
           const next = { raw };
           if (target && target.style) next.style = clone(target.style);
           state.cells[key] = next;
@@ -2683,13 +2917,17 @@ export function pasteSpecial(opts = {}) {
           continue;
         }
         const raw = translateFormula(src.raw, rr - (data.r1 + i), cc - (data.c1 + j));
+        if (dvBlocksWrite(rr, cc, raw)) {
+          skipped += 1;
+          continue;
+        }
         const next = { raw };
         if (src.style) next.style = clone(src.style);
         state.cells[key] = next;
       }
     }
   });
-  toast('已粘贴');
+  toast(skipped ? `已粘贴，跳过 ${skipped} 个不符合数据验证的单元格` : '已粘贴');
   return ok;
 }
 
@@ -2766,7 +3004,8 @@ export function fillDirection(dir) {
     toast('请先选中要向右填充的区域（至少两列）');
     return false;
   }
-  return transact(() => {
+  let skipped = 0;
+  const ok = transact(() => {
     if (dir === 'down') {
       for (let c = b.c1; c <= b.c2; c++) {
         const src = state.cells[keyOf(b.r1, c)];
@@ -2777,7 +3016,12 @@ export function fillDirection(dir) {
             if (state.cells[key]) delete state.cells[key];
             continue;
           }
-          const next = { raw: translateFormula(src.raw || '', r - b.r1, 0) };
+          const raw = translateFormula(src.raw || '', r - b.r1, 0);
+          if (dvBlocksWrite(r, c, raw)) {
+            skipped += 1;
+            continue;
+          }
+          const next = { raw };
           if (src.style) next.style = clone(src.style);
           state.cells[key] = next;
         }
@@ -2792,13 +3036,20 @@ export function fillDirection(dir) {
             if (state.cells[key]) delete state.cells[key];
             continue;
           }
-          const next = { raw: translateFormula(src.raw || '', 0, c - b.c1) };
+          const raw = translateFormula(src.raw || '', 0, c - b.c1);
+          if (dvBlocksWrite(r, c, raw)) {
+            skipped += 1;
+            continue;
+          }
+          const next = { raw };
           if (src.style) next.style = clone(src.style);
           state.cells[key] = next;
         }
       }
     }
   });
+  dvSkipToast(skipped);
+  return ok;
 }
 
 // Ctrl+Enter：把活动单元格的内容填入整个选区（公式按到活动格的偏移平移），保留目标原有样式，一步撤销。
@@ -2814,18 +3065,26 @@ export function fillSelectionFromActive() {
     return false;
   }
   if (b.r1 === b.r2 && b.c1 === b.c2) return false;
-  return transact(() => {
+  let skipped = 0;
+  const ok = transact(() => {
     for (let r = b.r1; r <= b.r2; r++) {
       for (let c = b.c1; c <= b.c2; c++) {
         if (r === ar && c === ac) continue;
         const key = keyOf(r, c);
         const cur = state.cells[key];
-        const next = { raw: translateFormula(raw, r - ar, c - ac) };
+        const nextRaw = translateFormula(raw, r - ar, c - ac);
+        if (dvBlocksWrite(r, c, nextRaw)) {
+          skipped += 1;
+          continue;
+        }
+        const next = { raw: nextRaw };
         if (cur && cur.style) next.style = clone(cur.style);
         state.cells[key] = next;
       }
     }
   });
+  dvSkipToast(skipped);
+  return ok;
 }
 
 export function openFormatDialog() {
@@ -2938,6 +3197,7 @@ export function autoFillTo(r, c) {
   const h = src.length;
   const w = src[0].length;
 
+  let skipped = 0;
   const ok = transact(() => {
     const sheet = activeSheet();
     if (sheet) clearMergesIn(sheet, f.r1, f.c1, f.r2, f.c2);
@@ -2953,7 +3213,12 @@ export function autoFillTo(r, c) {
             const k = f.down ? rr - b.r2 : rr - b.r1;
             const base = f.down ? vals[h - 1] : vals[0];
             const baseCell = src[f.down ? h - 1 : 0][colIdx];
-            putCell(state.cells, rr, cc, formatSeriesNumber(base + step * k), baseCell && baseCell.style);
+            const outRaw = formatSeriesNumber(base + step * k);
+            if (dvBlocksWrite(rr, cc, outRaw)) {
+              skipped += 1;
+              continue;
+            }
+            putCell(state.cells, rr, cc, outRaw, baseCell && baseCell.style);
           } else {
             const si = mod(rr - b.r1, h);
             const scell = src[si][colIdx];
@@ -2961,7 +3226,12 @@ export function autoFillTo(r, c) {
               delete state.cells[keyOf(rr, cc)];
               continue;
             }
-            putCell(state.cells, rr, cc, translateFormula(scell.raw, rr - (b.r1 + si), 0), scell.style);
+            const outRaw = translateFormula(scell.raw, rr - (b.r1 + si), 0);
+            if (dvBlocksWrite(rr, cc, outRaw)) {
+              skipped += 1;
+              continue;
+            }
+            putCell(state.cells, rr, cc, outRaw, scell.style);
           }
         }
       }
@@ -2977,7 +3247,12 @@ export function autoFillTo(r, c) {
             const k = f.right ? cc - b.c2 : cc - b.c1;
             const base = f.right ? vals[w - 1] : vals[0];
             const baseCell = src[rowIdx][f.right ? w - 1 : 0];
-            putCell(state.cells, rr, cc, formatSeriesNumber(base + step * k), baseCell && baseCell.style);
+            const outRaw = formatSeriesNumber(base + step * k);
+            if (dvBlocksWrite(rr, cc, outRaw)) {
+              skipped += 1;
+              continue;
+            }
+            putCell(state.cells, rr, cc, outRaw, baseCell && baseCell.style);
           } else {
             const sj = mod(cc - b.c1, w);
             const scell = src[rowIdx][sj];
@@ -2985,17 +3260,26 @@ export function autoFillTo(r, c) {
               delete state.cells[keyOf(rr, cc)];
               continue;
             }
-            putCell(state.cells, rr, cc, translateFormula(scell.raw, 0, cc - (b.c1 + sj)), scell.style);
+            const outRaw = translateFormula(scell.raw, 0, cc - (b.c1 + sj));
+            if (dvBlocksWrite(rr, cc, outRaw)) {
+              skipped += 1;
+              continue;
+            }
+            putCell(state.cells, rr, cc, outRaw, scell.style);
           }
         }
       }
     }
   });
-  if (!ok) return false;
+  if (!ok) {
+    dvSkipToast(skipped);
+    return false;
+  }
   ui.anchor.r = f.r1;
   ui.anchor.c = f.c1;
   ui.focus.r = f.r2;
   ui.focus.c = f.c2;
+  dvSkipToast(skipped);
   return true;
 }
 
@@ -3052,6 +3336,7 @@ export function exportXLSX() {
     frozenCols: s.frozenCols || 0,
     merges: s.merges || [],
     cf: s.cf || [],
+    validations: s.validations || [],
     results: s.id === state.activeSheetId ? results.value : evaluateWorkbook(s.cells, ROWS, COLS),
   }));
   const bytes = buildXLSX(sheets);
@@ -3089,6 +3374,8 @@ function appendImportedSheets(items) {
     if (merges.length) sheet.merges = merges;
     const cf = sanitizeCF(it.cf, ROWS, COLS);
     if (cf.length) sheet.cf = cf;
+    const validations = sanitizeValidations(it.validations, ROWS, COLS);
+    if (validations.length) sheet.validations = validations;
     return sheet;
   });
   transact(() => {
