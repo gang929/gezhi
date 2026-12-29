@@ -7,6 +7,7 @@ import {
   results,
   selBounds,
   cfResults,
+  moveRange,
   mergeAt,
   mergeBounds,
   clip,
@@ -302,6 +303,79 @@ const fillHandleStyle = computed(() => {
     top: (b.r2 + 1) * ROW_H + (frow ? view.top : 0) + 'px',
   };
 });
+// ---------- 拖动移动选区 ----------
+// 选区左上角的小圆点手柄：按住拖到目标位置后松手，整块内容（含公式与样式）平移过去。
+const move = reactive({ on: false, dr: 0, dc: 0, r: 0, c: 0 });
+const moveBounds = computed(() => mergeBounds(selBounds.value.r1, selBounds.value.c1, selBounds.value.r2, selBounds.value.c2));
+const showMoveHandle = computed(() => !ui.editing && !resize.on && !fill.on && !move.on);
+const moveHandleStyle = computed(() => {
+  const b = moveBounds.value;
+  const frow = b.r1 < fr.value;
+  const fcol = b.c1 < fc.value;
+  return {
+    left: offsets.value[b.c1] + (fcol ? view.left : 0) - 7 + 'px',
+    top: b.r1 * ROW_H + (frow ? view.top : 0) - 7 + 'px',
+  };
+});
+const movePreviewBoxes = computed(() => {
+  if (!move.on) return [];
+  const b = moveBounds.value;
+  const r1 = b.r1 + move.dr;
+  const c1 = b.c1 + move.dc;
+  const r2 = b.r2 + move.dr;
+  const c2 = b.c2 + move.dc;
+  if (r1 < 0 || c1 < 0 || r2 >= ROWS || c2 >= COLS) return [];
+  return bandBoxes(r1, c1, r2, c2);
+});
+let moveTracking = false;
+function startMove(e) {
+  if (e.button !== undefined && e.button !== 0) return;
+  if (ui.editing) commitEditing(0);
+  const b = moveBounds.value;
+  move.on = true;
+  move.r = b.r1;
+  move.c = b.c1;
+  move.dr = 0;
+  move.dc = 0;
+  focus();
+  if (!moveTracking) {
+    moveTracking = true;
+    window.addEventListener('pointermove', onMoveMove);
+    window.addEventListener('pointerup', onMoveUp);
+    window.addEventListener('pointercancel', onMoveUp);
+  }
+}
+function onMoveMove(e) {
+  if (!move.on) return;
+  const el = scrollEl.value;
+  if (!el) return;
+  const pos = pointerToCell(e);
+  if (!pos) return;
+  move.dr = pos.r - move.r;
+  move.dc = pos.c - move.c;
+  autoScrollWhileDragging(e, el.getBoundingClientRect());
+}
+function onMoveUp(e) {
+  if (!move.on) return;
+  move.on = false;
+  if (moveTracking) {
+    moveTracking = false;
+    window.removeEventListener('pointermove', onMoveMove);
+    window.removeEventListener('pointerup', onMoveUp);
+    window.removeEventListener('pointercancel', onMoveUp);
+  }
+  const dr = move.dr;
+  const dc = move.dc;
+  move.dr = 0;
+  move.dc = 0;
+  if (e && e.type === 'pointercancel') return;
+  suppressClick = Date.now();
+  if (!dr && !dc) return;
+  const b = moveBounds.value;
+  moveRange(b.r1, b.c1, b.r2, b.c2, dr, dc);
+  focus();
+}
+
 // 拖动中可落点的范围（目标在选区内/超上限时为 null，不画预览框；跨冻结区时可能拆成多块）
 const fillPreviewBoxes = computed(() => {
   if (!fill.on) return [];
@@ -1027,6 +1101,7 @@ function onPaste(e) {
         <div v-for="b in activeBoxes" :key="'act-' + b.key" class="active-box" :style="b.css" aria-hidden="true"></div>
         <div v-for="b in antsBoxes" :key="'ants-' + b.key" class="ants-box" :style="b.css" aria-hidden="true"></div>
         <div v-for="b in fillPreviewBoxes" :key="'fp-' + b.key" class="fill-preview" :style="b.css" aria-hidden="true"></div>
+        <div v-for="b in movePreviewBoxes" :key="'mv-' + b.key" class="move-preview" :style="b.css" aria-hidden="true"></div>
         <div
           v-if="frozenH > 0 && frozenH < view.height"
           class="freeze-line freeze-line-h"
@@ -1039,6 +1114,16 @@ function onPaste(e) {
           :style="{ left: view.left + frozenW - 1 + 'px', height: totalH + 'px' }"
           aria-hidden="true"
         ></div>
+        <button
+          v-if="showMoveHandle"
+          type="button"
+          class="move-handle"
+          tabindex="-1"
+          :style="moveHandleStyle"
+          title="拖动移动选区（按住拖到目标位置）"
+          aria-label="拖动移动选区"
+          @pointerdown.stop.prevent="startMove($event)"
+        ></button>
         <button
           v-if="showFillHandle"
           type="button"

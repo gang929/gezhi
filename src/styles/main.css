@@ -1513,3 +1513,29 @@ body.is-resizing * {
     margin-left: auto;
   }
 }
+
+/* 拖动移动选区：左上角圆点手柄与目标位置预览框 */
+.move-handle {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: #14795c;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+  cursor: move;
+  z-index: 8;
+  touch-action: none;
+}
+.move-handle:hover {
+  background: #0e5c46;
+}
+.move-preview {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px dashed #14795c;
+  background: rgba(20, 121, 92, 0.08);
+  pointer-events: none;
+  z-index: 6;
+}

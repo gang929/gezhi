@@ -285,3 +285,46 @@ export function translateFormula(formula, dr, dc) {
   }
   return parts.join('');
 }
+
+// 移动单元格区域后，其他公式里指向源区域内的引用跟着移动（绝对引用同样跟随，字符串字面量不动）。
+export function moveFormulaRefs(formula, src, dr, dc) {
+  if (typeof formula !== 'string' || formula[0] !== '=') return formula;
+  if (!src || (!dr && !dc)) return formula;
+  const body = formula.slice(1);
+  let tokens;
+  try {
+    tokens = tokenize(body);
+  } catch {
+    return formula;
+  }
+  const inSrc = (r, c) => r >= src.r1 && r <= src.r2 && c >= src.c1 && c <= src.c2;
+  const fmtRef = (r, c, absC, absR) => (absC ? '$' : '') + colName(c) + (absR ? '$' : '') + (r + 1);
+  const edits = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.t !== 'ref') continue;
+    const mid = tokens[i + 1];
+    const to = tokens[i + 2];
+    if (mid && mid.t === 'colon' && to && to.t === 'ref') {
+      // 整个区域都在源区域里才随移动平移；只覆盖一部分的区域保持不变
+      if (inSrc(t.r, t.c) && inSrc(to.r, to.c)) {
+        const text = fmtRef(t.r + dr, t.c + dc, t.absC, t.absR) + ':' + fmtRef(to.r + dr, to.c + dc, to.absC, to.absR);
+        if (text !== body.slice(t.s, to.e)) edits.push({ s: t.s, e: to.e, text });
+      }
+      i += 2;
+      continue;
+    }
+    if (inSrc(t.r, t.c)) {
+      const text = fmtRef(t.r + dr, t.c + dc, t.absC, t.absR);
+      if (text !== body.slice(t.s, t.e)) edits.push({ s: t.s, e: t.e, text });
+    }
+  }
+  if (!edits.length) return formula;
+  let out = '';
+  let pos = 0;
+  for (const ed of edits) {
+    out += body.slice(pos, ed.s) + ed.text;
+    pos = ed.e;
+  }
+  return '=' + out + body.slice(pos);
+}

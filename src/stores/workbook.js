@@ -2,7 +2,7 @@
 // 纯逻辑（不依赖 DOM），可以在 Node 里配合 localStorage 垫片做单元测试。
 import { reactive, computed, watch, nextTick } from 'vue';
 import { keyOf, parseKey, clamp, displayOf, parseDelimited, toTSV } from '../core/utils.js';
-import { evaluateWorkbook, translateFormula, shiftFormulaRefs } from '../core/engine/index.js';
+import { evaluateWorkbook, translateFormula, shiftFormulaRefs, moveFormulaRefs } from '../core/engine/index.js';
 import { parseCSV, toCSV, withBOM, safeFileName, sheetNameFromFile } from '../core/csv.js';
 import { buildXLSX, readXLSX } from '../core/xlsx.js';
 import { isSearchable, scanCells, stepIndex, replaceOccurrences } from '../core/find.js';
@@ -863,6 +863,79 @@ export function insertCols(at, count = 1) {
 
 export function deleteCols(at, count = 1) {
   return structuralEdit('col', 'delete', at, count);
+}
+
+// ---------- 拖拽移动单元格区域 ----------
+// 把源矩形整体平移 (dr, dc)：内容与样式一起移动（覆盖目标区），源区清空；
+// 被移动格里的公式按偏移平移（绝对引用不动），其他公式里指向源区的引用跟着移动；合并区跟着走，
+// 与目标重叠的合并区清除。一步撤销，成功后选区跟到新位置。
+export function moveRange(r1, c1, r2, c2, dr, dc) {
+  const h = r2 - r1 + 1;
+  const w = c2 - c1 + 1;
+  if (h <= 0 || w <= 0 || (!dr && !dc)) return false;
+  const tr1 = r1 + dr;
+  const tc1 = c1 + dc;
+  const tr2 = r2 + dr;
+  const tc2 = c2 + dc;
+  if (tr1 < 0 || tc1 < 0 || tr2 >= ROWS || tc2 >= COLS) {
+    toast('不能移出表格范围');
+    return false;
+  }
+  if (ui.editing) commitEditing(0);
+  const src = { r1, c1, r2, c2 };
+  const dst = { r1: tr1, c1: tc1, r2: tr2, c2: tc2 };
+  const ok = transact(() => {
+    const sheet = activeSheet();
+    if (!sheet) return;
+    // 合并区：完全在源区域里的跟着平移，其余与源区或目标区相交的清除
+    const inside = (m) => m.r1 >= r1 && m.r2 <= r2 && m.c1 >= c1 && m.c2 <= c2;
+    const movedMerges = (sheet.merges || []).filter(inside).map((m) => ({ r1: m.r1 + dr, c1: m.c1 + dc, r2: m.r2 + dr, c2: m.c2 + dc }));
+    if (sheet.merges && sheet.merges.length) {
+      const rest = sheet.merges.filter((m) => !inside(m) && !overlaps(m, src) && !overlaps(m, dst));
+      const merged = sanitizeMerges([...rest, ...movedMerges]);
+      if (merged.length) sheet.merges = merged;
+      else delete sheet.merges;
+    }
+    // 取源区内容并清空源区与目标区
+    const payload = [];
+    for (let r = r1; r <= r2; r++) {
+      for (let c = c1; c <= c2; c++) {
+        const key = keyOf(r, c);
+        const cell = sheet.cells[key];
+        if (cell) {
+          payload.push([r, c, clone(cell)]);
+          delete sheet.cells[key];
+        }
+      }
+    }
+    for (let r = tr1; r <= tr2; r++) for (let c = tc1; c <= tc2; c++) delete sheet.cells[keyOf(r, c)];
+    // 写到目标位置：被移动格里的公式按偏移平移
+    const movedKeys = new Set();
+    for (const [r, c, cell] of payload) {
+      const key = keyOf(r + dr, c + dc);
+      const next = { raw: translateFormula(cell.raw, dr, dc) };
+      if (cell.style) next.style = cell.style;
+      sheet.cells[key] = next;
+      movedKeys.add(key);
+    }
+    // 其他公式里指向源区域的引用跟随移动
+    for (const key of Object.keys(sheet.cells)) {
+      if (movedKeys.has(key)) continue;
+      const pos = parseKey(key);
+      if (!pos || (pos.r >= r1 && pos.r <= r2 && pos.c >= c1 && pos.c <= c2)) continue;
+      const cell = sheet.cells[key];
+      if (!cell || typeof cell.raw !== 'string' || cell.raw[0] !== '=') continue;
+      const next = moveFormulaRefs(cell.raw, src, dr, dc);
+      if (next !== cell.raw) cell.raw = next;
+    }
+  });
+  if (ok) {
+    selectCell(tr1, tc1);
+    ui.focus.r = tr2;
+    ui.focus.c = tc2;
+    toast(`已移动 ${w}×${h}`);
+  }
+  return ok;
 }
 
 // ---------- 条件格式 ----------

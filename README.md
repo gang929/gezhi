@@ -11,7 +11,7 @@
 ```sh
 npm install        # 安装依赖（package-lock.json 已锁定版本）
 npm run dev        # 开发服务器 http://localhost:5173
-npm test           # 单元与组件测试（Vitest，11 个文件 299 项）
+npm test           # 单元与组件测试（Vitest，12 个文件 304 项）
 npm run build      # 构建到 public/
 npm run preview    # 本地预览构建产物 http://localhost:4173
 ```
@@ -31,6 +31,7 @@ npm run preview    # 本地预览构建产物 http://localhost:4173
 - 复制 / 剪切 / 粘贴：公式按源格平移相对引用、样式随行、单格复制填满多格选区、支持从别的程序粘贴 TSV 文本。
 - 撤销 / 重做 100 步（数据、样式、列宽、标题、工作表增删改、行列增删、填充、导入都可撤销；标题、工作表数组、当前表都在快照里，撤销别的表上的修改会自动切回去）。
 - 格式与样式：常规 / 数值 / 整数 / 百分比 / 货币、加粗 / 斜体 / 下划线、文字色、填充色、左中右对齐、清除格式、清除内容。
+- 拖动移动单元格区域：选中区域左上角出现小圆点手柄，按住拖到目标位置（带虚线预览与边缘自动滚动）松手即整体移动；被移动格公式按偏移平移，其他格公式里指向源区域的引用跟随（含绝对引用与整块区域）；目标区被覆盖、合并区随行、一步撤销。
 - 条件格式（首版）：工具栏「条件格式」可按当前选区添加单元格值（大于 / 介于 / 等于等）、文本包含、重复值、公式规则，选填充色 / 文字色 / 加粗、优先级与「停止如果为真」；规则列表可上移 / 下移 / 切换停止 / 删除 / 清空，实时重算、随存档恢复、一步撤销。
 - 合并单元格：工具栏「合并单元格」支持合并后居中 / 合并单元格 / 取消合并；只保留左上角内容，点选、键盘移动自动落到合并区锚点，选区与活动框按整块显示，行列增删自动调整，xlsx 以 `mergeCells` 读写，粘贴与填充覆盖时自动取消合并。
 - 冻结窗格：工具栏「冻结窗格」可冻结首行 / 首列 / 当前格上方与左侧行列 / 取消；每表独立、随存档恢复、一步撤销，行列增删自动调整边界，xlsx 以 `pane` 读写，冻结行列在滚动、选区、编辑与定位时固定在视口边缘。
@@ -97,11 +98,11 @@ public/                  构建产物（不入库）
 
 - **CI**（`.github/workflows/ci.yml`）：推送到 `main` 或提 Pull Request 时在 Node 24 上执行 `npm ci`、`npm test`、`npm run build`，并检查 `public/index.html`、`public/assets/app.js`、`public/assets/style.css` 存在。
 - **发布**（`.github/workflows/release.yml`）：推送形如 `v0.2.0` 的标签时跑测试与构建，把 `public/` 打成 `gezhi-public.zip`，用 `gh release create` 创建 GitHub Release 并上传 zip。真正部署到 Cloudflare 还需额外配置密钥，工作流只产出可上传的静态产物。
-- 本地没有浏览器也能跑全部 299 项测试（含 60 项 happy-dom 组件测试：components 19 + find-components 31 + freeze-components 10）验证交互逻辑；真实浏览器检查项见 [docs/TEST_PLAN.md](docs/TEST_PLAN.md)。
+- 本地没有浏览器也能跑全部 304 项测试（含 60 项 happy-dom 组件测试：components 19 + find-components 31 + freeze-components 10）验证交互逻辑；真实浏览器检查项见 [docs/TEST_PLAN.md](docs/TEST_PLAN.md)。
 
 ## Git 版本管理
 
-项目目录直接由 Git 管理：`main` 分支包含 41 个提交（按功能、修复、组件测试与文档同步划分），提交清单见 [docs/PLAN.md](docs/PLAN.md)。日常用法和普通仓库一样：
+项目目录直接由 Git 管理：`main` 分支包含 42 个提交（按功能、修复、组件测试与文档同步划分），提交清单见 [docs/PLAN.md](docs/PLAN.md)。日常用法和普通仓库一样：
 
 ```sh
 git status
@@ -111,7 +112,7 @@ git add -A && git commit -m "说明"
 
 - 仓库里的提交身份是本地配置的 `Freecode <dev@freecode.local>`；要换成自己的，执行 `git config user.name "你的名字"` 与 `git config user.email "你的邮箱"`。
 - `.gitignore` 忽略 `node_modules/`、`public/`（构建产物，由 `npm run build` 重新生成）、`coverage/` 与 `git-history/repo.tgz`；`.git/info/exclude` 另外只在本地忽略工作区内部文件 `.freecode/`、`.freecode-source-ready`。
-- 测试数随提交演进：16 → 61 → 81 → 88 → 93（初始 13 个提交）→ 94（列宽拖拽回归）→ 104（CI 与组件测试）→ 117（多工作表）→ 135（行列插入删除引擎、store 动作与工具栏）→ 141（填充柄）→ 148（4 个新函数）→ 162（CSV / xlsx 导入导出）→ 164（顶栏文件菜单组件测试）→ 165（界面修复：调色板组件测试）→ 263（查找与替换：find 67 + find-components 31）→ 289（冻结窗格：freeze 16 + freeze-components 10）→ 293（合并单元格：merge 4）→ 299（条件格式首版：cf 6）。提交 1–6 之后纯逻辑测试即可运行；提交 12 起界面组件齐全，可完整构建。
+- 测试数随提交演进：16 → 61 → 81 → 88 → 93（初始 13 个提交）→ 94（列宽拖拽回归）→ 104（CI 与组件测试）→ 117（多工作表）→ 135（行列插入删除引擎、store 动作与工具栏）→ 141（填充柄）→ 148（4 个新函数）→ 162（CSV / xlsx 导入导出）→ 164（顶栏文件菜单组件测试）→ 165（界面修复：调色板组件测试）→ 263（查找与替换：find 67 + find-components 31）→ 289（冻结窗格：freeze 16 + freeze-components 10）→ 293（合并单元格：merge 4）→ 299（条件格式首版：cf 6）→ 304（拖动移动区域：move 5）。提交 1–6 之后纯逻辑测试即可运行；提交 12 起界面组件齐全，可完整构建。
 
 ### 没有 .git 时的备用传递
 
@@ -131,6 +132,6 @@ bundle 只包含受版本管理的文件（`node_modules/`、`public/` 不会进
 
 - [docs/FEATURES.md](docs/FEATURES.md) — 功能列表与边界
 - [docs/PLAN.md](docs/PLAN.md) — 开发计划、提交清单、关键设计决策、Excel 功能对照与分批开发计划
-- [docs/TEST_PLAN.md](docs/TEST_PLAN.md) — 测试分层、299 项测试范围、浏览器验证清单与回归流程
+- [docs/TEST_PLAN.md](docs/TEST_PLAN.md) — 测试分层、304 项测试范围、浏览器验证清单与回归流程
 - [docs/iterations/find-replace/](docs/iterations/find-replace/) — 试点「查找与替换」的需求分析、功能设计与测试报告
 - [AGENTS.md](AGENTS.md) — 给后续协作者 / 智能体的项目速记
