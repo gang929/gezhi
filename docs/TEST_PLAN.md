@@ -11,7 +11,7 @@
 | 持续集成 | GitHub Actions | `.github/workflows/ci.yml`、`release.yml` | push / PR / `v*` 标签 |
 | 浏览器冒烟与交互验证 | 预览检查 | 预览地址 | 人工或自动化脚本 |
 
-## 二、测试范围（343 项）
+## 二、测试范围（348 项）
 
 ### `tests/border.test.js`（5 项，node）
 
@@ -20,6 +20,14 @@
 - 斜线上 / 斜线下 / 清除斜线；`applyBorderToCells` 绘制边框一步撤销并跳过空格。
 - xlsx 边框往返：样式 / 颜色 / diagonalUp-Down 导出与回读，默认无边框不产生 border。
 - 导入外部 xlsx 边框（thick / dashed / diagonalUp）映射到 `style.border`。
+
+### `tests/edit-efficiency.test.js`（5 项，happy-dom）
+
+- 格式刷：单击用一次后退出、双击锁定连续应用、无样式源格清除目标样式、空格不新建单元格、可撤销。
+- 选择性粘贴：值 / 公式（平移）/ 格式 / 列宽 / 转置 / 链接 / 运算（乘、除零错误）/ 跳过空单元格、剪贴板为空返回 false。
+- 自动求和：单格向上 / 向左找连续数字、多格写到下方、平均值 / 计数 / 最大 / 最小、无数据返回 false。
+- 工具栏：格式刷按钮（单击 / 双击锁定 / 再次点击退出）、粘贴面板、自动求和面板。
+- 网格：格式刷指针拖动应用样式、`Esc` 取消格式刷、`Alt+=` 自动求和。
 
 ### `tests/number-format.test.js`（7 项，happy-dom）
 
@@ -235,7 +243,7 @@
 
 ```sh
 npm install
-npm test          # 期望 18 个文件、343 项全部通过
+npm test          # 期望 19 个文件、348 项全部通过
 npm run build     # 产物在 public/
 npm run preview   # 本地静态预览 http://localhost:4173
 ```
