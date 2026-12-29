@@ -8,8 +8,9 @@ import FindBar from './components/FindBar.vue';
 import Grid from './components/Grid.vue';
 import SheetTabs from './components/SheetTabs.vue';
 import StatusBar from './components/StatusBar.vue';
-import { ui, find, openFind, closeFind } from './stores/workbook.js';
-import { focusGrid, dismissPanels } from './core/bridge.js';
+import FormatCellsDialog from './components/FormatCellsDialog.vue';
+import { ui, find, openFind, closeFind, openFormatDialog } from './stores/workbook.js';
+import { focusGrid, dismissPanels, focusNameBox } from './core/bridge.js';
 
 // 是否是可输入文本的控件：文本类 INPUT、TEXTAREA、contenteditable。
 // checkbox / radio / button / file 等不算，焦点在这些控件上时 Ctrl+F / Ctrl+H 仍然归格纸处理。
@@ -31,13 +32,24 @@ function onWindowKeydown(e) {
   const t = e.target;
   const inFind = !!(t && typeof t.closest === 'function' && t.closest('.find-bar'));
   const editingText = isTextEntry(t);
-  // 标题框、工作表重命名框、公式栏、行内编辑器、查找栏以外的任意文本控件：不拦截，保持原行为
-  if (!inFind && editingText) return;
   // 输入法组词中的按键不触发快捷键
   if (e.isComposing || e.keyCode === 229) return;
+  // 「设置单元格格式」对话框打开时快捷键交给对话框自己处理（Esc 关闭、按钮操作）
+  if (ui.formatDialog) return;
 
   const rawKey = typeof e.key === 'string' ? e.key : '';
   const key = rawKey.length === 1 ? rawKey.toLowerCase() : rawKey;
+
+  // Ctrl+1：打开「设置单元格格式」对话框；焦点在行内编辑器 / 公式栏 / 名称框里时同样生效
+  if (key === '1' && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+    e.preventDefault();
+    dismissPanels();
+    openFormatDialog();
+    return;
+  }
+
+  // 标题框、工作表重命名框、公式栏、行内编辑器、查找栏以外的任意文本控件：不拦截，保持原行为
+  if (!inFind && editingText) return;
 
   // 只在没有按 Alt / Shift 时识别；Ctrl+Shift+F/H、Cmd+Shift+F/H 交给浏览器
   if (!e.altKey && !e.shiftKey) {
@@ -59,6 +71,14 @@ function onWindowKeydown(e) {
       openFind('replace', inFindInput ? 'replace' : 'query');
       return;
     }
+  }
+
+  // Ctrl+G：把焦点送到名称框（定位），输入 B2 或 B2:D7 后回车跳转
+  if (key === 'g' && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+    e.preventDefault();
+    dismissPanels();
+    focusNameBox();
+    return;
   }
 
   // Esc：焦点在网格或页面空白处（不在可编辑控件、不在查找栏内）时关闭查找栏并归还网格焦点。
@@ -90,6 +110,7 @@ onUnmounted(() => {
     <Grid />
     <SheetTabs />
     <StatusBar />
+    <FormatCellsDialog />
 
     <Transition name="toast">
       <div v-if="ui.toast" class="toast" role="status" aria-live="polite">{{ ui.toast }}</div>

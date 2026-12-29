@@ -617,3 +617,61 @@ export function toTSV(matrix) {
     )
     .join('\n');
 }
+
+// F4：切换光标附近引用的绝对 / 相对形式（A1 → $A$1 → A$1 → $A1 → A1）。
+// pos 为光标位置（0..text.length）。返回 { text, start, end }（end 为切换后引用末尾，便于放回光标）或 null。
+export function cycleRefAt(text, pos) {
+  const src = String(text || '');
+  const p = Math.max(0, Math.min(Number.isFinite(pos) ? pos : src.length, src.length));
+  const re = /(\$?)([A-Za-z]{1,3})(\$?)([1-9]\d*)/g;
+  let m;
+  let contain = null;
+  let before = null;
+  let after = null;
+  while ((m = re.exec(src))) {
+    const start = m.index;
+    const end = start + m[0].length;
+    const prev = start > 0 ? src[start - 1] : '';
+    const next = src[end] || '';
+    // 排除标识符 / 函数名 / 字符串片段：前后紧挨着字母、数字、下划线、$ 或点的不算引用
+    if (/[A-Za-z0-9_$.]/.test(prev)) continue;
+    if (next === '(' || /[A-Za-z0-9_$]/.test(next)) continue;
+    const colAbs = m[1] === '$';
+    const col = m[2];
+    const rowAbs = m[3] === '$';
+    const row = m[4];
+    // 超出当前表格范围（52 列 / 2000 行）的当普通文本
+    const colNum = colIndex(col);
+    if (colNum < 0 || colNum >= 52 || Number(row) < 1 || Number(row) > 2000) continue;
+    const item = { start, end, colAbs, col, rowAbs, row };
+    if (p >= start && p <= end) {
+      contain = item;
+      break;
+    }
+    if (end <= p) before = item;
+    else if (!after) after = item;
+  }
+  const target = contain || before || after;
+  if (!target) return null;
+  let nextColAbs;
+  let nextRowAbs;
+  if (!target.colAbs && !target.rowAbs) {
+    nextColAbs = true;
+    nextRowAbs = true;
+  } else if (target.colAbs && target.rowAbs) {
+    nextColAbs = false;
+    nextRowAbs = true;
+  } else if (!target.colAbs && target.rowAbs) {
+    nextColAbs = true;
+    nextRowAbs = false;
+  } else {
+    nextColAbs = false;
+    nextRowAbs = false;
+  }
+  const ref = (nextColAbs ? '$' : '') + target.col + (nextRowAbs ? '$' : '') + target.row;
+  return {
+    text: src.slice(0, target.start) + ref + src.slice(target.end),
+    start: target.start,
+    end: target.start + ref.length,
+  };
+}

@@ -6,6 +6,7 @@ import {
   ui,
   results,
   selBounds,
+  activeCell,
   cfResults,
   moveRange,
   find,
@@ -51,9 +52,26 @@ import {
   flushSave,
   toast,
   applyBorderToCells,
+  clearSelectionFormatting,
+  insertRows,
+  deleteRows,
+  insertCols,
+  deleteCols,
+  hideRows,
+  unhideRows,
+  hideCols,
+  unhideCols,
+  autoFitRows,
+  autoFitColumns,
+  resetColumnWidths,
+  fillDirection,
+  fillSelectionFromActive,
+  openFormatDialog,
+  setRaw,
 } from '../stores/workbook.js';
-import { colName, keyOf, clamp, displayOf } from '../core/utils.js';
-import { gridBridge } from '../core/bridge.js';
+import { colName, keyOf, clamp, displayOf, cycleRefAt } from '../core/utils.js';
+import { gridBridge, dismissPanels } from '../core/bridge.js';
+import ContextMenu from './ContextMenu.vue';
 
 const scrollEl = ref(null);
 const editorEl = ref(null);
@@ -659,6 +677,33 @@ function onEditorKey(e) {
     });
     return;
   }
+  if (e.key === 'F4' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+    // F4：切换光标附近引用的绝对 / 相对形式
+    const el = e.target;
+    const value = String(el.value);
+    const pos = typeof el.selectionStart === 'number' ? el.selectionStart : value.length;
+    const next = cycleRefAt(value, pos);
+    if (next) {
+      e.preventDefault();
+      e.stopPropagation();
+      setDraft(next.text);
+      nextTick(() => {
+        const ed = editorEl.value;
+        if (ed) ed.setSelectionRange(next.end, next.end);
+      });
+    }
+    return;
+  }
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    // Ctrl+Enter：提交当前草稿，再把活动单元格的内容填满整个选区
+    e.preventDefault();
+    e.stopPropagation();
+    commitEditing(0);
+    fillSelectionFromActive();
+    revealCell(ui.anchor.r, ui.anchor.c);
+    focusGridSoon();
+    return;
+  }
   if (e.key === 'Enter') {
     e.preventDefault();
     e.stopPropagation();
@@ -1121,6 +1166,177 @@ function onCornerClick() {
   focus();
 }
 
+// ---------- 右键上下文菜单 ----------
+const ctxMenu = ref(null);
+let ctxSeq = 0;
+
+function sep() {
+  return { separator: true };
+}
+
+function openCtx(kind, x, y, items) {
+  ctxSeq += 1;
+  ctxMenu.value = { key: ctxSeq, kind, x, y, items };
+}
+function closeCtx() {
+  ctxMenu.value = null;
+}
+function eventPoint(e) {
+  const x = e && Number.isFinite(e.clientX) ? e.clientX : 120;
+  const y = e && Number.isFinite(e.clientY) ? e.clientY : 120;
+  return { x, y };
+}
+
+// 右键 / Shift+F10 前的准备：提交编辑、退出格式刷与绘制边框、收起其他浮层面板
+function prepareContext() {
+  if (ui.editing) commitEditing(0);
+  if (ui.formatPainter) cancelFormatPainter();
+  if (ui.borderPaint) ui.borderPaint = null;
+  dismissPanels();
+}
+
+function activeStyleProp(prop) {
+  const st = (activeCell.value && activeCell.value.style) || {};
+  return !!st[prop];
+}
+
+function cellMenuItems() {
+  return [
+    { id: 'cut', label: '剪切', shortcut: 'Ctrl+X' },
+    { id: 'copy', label: '复制', shortcut: 'Ctrl+C' },
+    { id: 'paste', label: '粘贴', shortcut: 'Ctrl+V', disabled: !clip.data },
+    sep(),
+    { id: 'rowsAbove', label: '在上方插入行' },
+    { id: 'rowsBelow', label: '在下方插入行' },
+    { id: 'colsLeft', label: '在左侧插入列' },
+    { id: 'colsRight', label: '在右侧插入列' },
+    { id: 'rowsDelete', label: '删除行', danger: true },
+    { id: 'colsDelete', label: '删除列', danger: true },
+    sep(),
+    { id: 'clear', label: '清除内容', shortcut: 'Delete' },
+    { id: 'clearFmt', label: '清除格式' },
+    sep(),
+    { id: 'bold', label: '加粗', shortcut: 'Ctrl+B', checked: activeStyleProp('bold') },
+    { id: 'italic', label: '斜体', shortcut: 'Ctrl+I', checked: activeStyleProp('italic') },
+    { id: 'underline', label: '下划线', shortcut: 'Ctrl+U', checked: activeStyleProp('underline') },
+    sep(),
+    { id: 'format', label: '设置单元格格式…', shortcut: 'Ctrl+1' },
+  ];
+}
+
+function onCellContext(e) {
+  const pos = cellPos(e);
+  if (!pos) return;
+  prepareContext();
+  const b = selBounds.value;
+  if (pos.r < b.r1 || pos.r > b.r2 || pos.c < b.c1 || pos.c > b.c2) selectCell(pos.r, pos.c);
+  const pt = eventPoint(e);
+  openCtx('cell', pt.x, pt.y, cellMenuItems());
+}
+
+// Shift+F10 / 菜单键：在活动单元格附近打开单元格菜单
+function openCellMenuAtActive() {
+  prepareContext();
+  const el = scrollEl.value;
+  const rect = el && el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 0, top: 0, width: 400, height: 300 };
+  const offs = offsets.value;
+  const ro = rowOffsets.value;
+  const vc = visibleCols.value;
+  const vr = visibleRows.value;
+  const r = ui.anchor.r;
+  const c = ui.anchor.c;
+  const left = (c <= vc.frozenLast ? offs[c] + view.left : offs[c] - view.left) + 24;
+  const top = (r <= vr.frozenLast ? ro[r] + view.top : ro[r] - view.top) + 14;
+  const x = Math.max(rect.left + 8, Math.min(rect.left + left, rect.left + rect.width - 120));
+  const y = Math.max(rect.top + 8, Math.min(rect.top + top, rect.top + rect.height - 80));
+  openCtx('cell', x, y, cellMenuItems());
+}
+
+function onRowHeadContext(r, e) {
+  prepareContext();
+  const b0 = selBounds.value;
+  if (r < b0.r1 || r > b0.r2) {
+    ui.anchor.r = r;
+    ui.anchor.c = 0;
+    ui.focus.r = r;
+    ui.focus.c = COLS - 1;
+  }
+  const pt = eventPoint(e);
+  openCtx('row', pt.x, pt.y, [
+    { id: 'rowsAbove', label: '在上方插入行' },
+    { id: 'rowsBelow', label: '在下方插入行' },
+    { id: 'rowsDelete', label: '删除行', danger: true },
+    sep(),
+    { id: 'hideRows', label: '隐藏行' },
+    { id: 'unhideRows', label: '取消隐藏行' },
+    { id: 'autoFitRows', label: '自动调整行高' },
+  ]);
+}
+
+function onColHeadContext(c, e) {
+  prepareContext();
+  const b0 = selBounds.value;
+  if (c < b0.c1 || c > b0.c2) {
+    ui.anchor.r = 0;
+    ui.anchor.c = c;
+    ui.focus.r = ROWS - 1;
+    ui.focus.c = c;
+  }
+  const pt = eventPoint(e);
+  openCtx('col', pt.x, pt.y, [
+    { id: 'colsLeft', label: '在左侧插入列' },
+    { id: 'colsRight', label: '在右侧插入列' },
+    { id: 'colsDelete', label: '删除列', danger: true },
+    sep(),
+    { id: 'hideCols', label: '隐藏列' },
+    { id: 'unhideCols', label: '取消隐藏列' },
+    { id: 'autoFitCols', label: '自动调整列宽' },
+    { id: 'resetColW', label: '标准列宽' },
+  ]);
+}
+
+function onCtxSelect(id) {
+  const kind = ctxMenu.value && ctxMenu.value.kind;
+  ctxMenu.value = null;
+  const b = selBounds.value;
+  const rowCount = b.r2 - b.r1 + 1;
+  const colCount = b.c2 - b.c1 + 1;
+  if (kind === 'cell') {
+    if (id === 'cut') copySelection(true);
+    else if (id === 'copy') copySelection(false);
+    else if (id === 'paste') pasteInternal(ui.anchor.r, ui.anchor.c);
+    else if (id === 'rowsAbove') insertRows(b.r1, rowCount);
+    else if (id === 'rowsBelow') insertRows(b.r2 + 1, rowCount);
+    else if (id === 'colsLeft') insertCols(b.c1, colCount);
+    else if (id === 'colsRight') insertCols(b.c2 + 1, colCount);
+    else if (id === 'rowsDelete') deleteRows(b.r1, rowCount);
+    else if (id === 'colsDelete') deleteCols(b.c1, colCount);
+    else if (id === 'clear') clearSelectionContent();
+    else if (id === 'clearFmt') clearSelectionFormatting();
+    else if (id === 'bold' || id === 'italic' || id === 'underline') toggleStyleOnSelection(id);
+    else if (id === 'format') {
+      openFormatDialog();
+      return;
+    }
+  } else if (kind === 'row') {
+    if (id === 'rowsAbove') insertRows(b.r1, rowCount);
+    else if (id === 'rowsBelow') insertRows(b.r2 + 1, rowCount);
+    else if (id === 'rowsDelete') deleteRows(b.r1, rowCount);
+    else if (id === 'hideRows') hideRows(b.r1, b.r2);
+    else if (id === 'unhideRows') unhideRows(Math.max(0, b.r1 - 1), Math.min(ROWS - 1, b.r2 + 1));
+    else if (id === 'autoFitRows') autoFitRows();
+  } else if (kind === 'col') {
+    if (id === 'colsLeft') insertCols(b.c1, colCount);
+    else if (id === 'colsRight') insertCols(b.c2 + 1, colCount);
+    else if (id === 'colsDelete') deleteCols(b.c1, colCount);
+    else if (id === 'hideCols') hideCols(b.c1, b.c2);
+    else if (id === 'unhideCols') unhideCols(Math.max(0, b.c1 - 1), Math.min(COLS - 1, b.c2 + 1));
+    else if (id === 'autoFitCols') autoFitColumns();
+    else if (id === 'resetColW') resetColumnWidths();
+  }
+  focus();
+}
+
 // ---------- 键盘 ----------
 function lastUsedCell() {
   let r = 0;
@@ -1187,6 +1403,13 @@ function onKeydown(e) {
     return;
   }
 
+  // Shift+F10 / 菜单键：打开单元格右键菜单（键盘可达）
+  if ((e.shiftKey && key === 'F10') || key === 'ContextMenu') {
+    e.preventDefault();
+    openCellMenuAtActive();
+    return;
+  }
+
   if (mod && !e.altKey) {
     const lower = key.length === 1 ? key.toLowerCase() : key;
     if (lower === 'z') {
@@ -1214,6 +1437,31 @@ function onKeydown(e) {
       e.preventDefault();
       flushSave();
       toast(ui.saveError ? '保存失败：浏览器存储不可用或已满' : '已保存到本机');
+      return;
+    }
+    if (lower === 'd') {
+      // Ctrl+D：向下填充（以选区首行为源）
+      e.preventDefault();
+      fillDirection('down');
+      return;
+    }
+    if (lower === 'r') {
+      // Ctrl+R：向右填充（以选区首列为源）
+      e.preventDefault();
+      fillDirection('right');
+      return;
+    }
+    if (key === 'Enter') {
+      // Ctrl+Enter：把活动单元格内容填入整个选区
+      e.preventDefault();
+      fillSelectionFromActive();
+      return;
+    }
+    if (key === ';' || e.code === 'Semicolon') {
+      // Ctrl+;：插入当前日期（静态文本）
+      e.preventDefault();
+      const d = new Date();
+      setRaw(ui.anchor.r, ui.anchor.c, `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`);
       return;
     }
     if (key === 'Home') {
@@ -1263,6 +1511,17 @@ function onKeydown(e) {
       e.preventDefault();
       startEdit(ui.anchor.r, ui.anchor.c);
       return;
+    case 'F4': {
+      // F4：活动单元格是公式时切换第一个引用的绝对 / 相对形式
+      e.preventDefault();
+      const cell = activeCell.value;
+      const raw = cell ? cell.raw || '' : '';
+      if (raw[0] === '=') {
+        const next = cycleRefAt(raw, 1);
+        if (next) setRaw(ui.anchor.r, ui.anchor.c, next.text);
+      }
+      return;
+    }
     case 'Delete':
     case 'Backspace':
       e.preventDefault();
@@ -1352,6 +1611,7 @@ function onPaste(e) {
           :class="{ 'is-active': h.active, 'is-frozen': h.frozen }"
           :style="{ left: h.left + 'px', width: h.width + 'px' }"
           @click="onColHeadClick(h.c, $event)"
+          @contextmenu.prevent.stop="onColHeadContext(h.c, $event)"
         >
           {{ h.name }}
           <span class="col-resize" :class="{ 'is-on': resize.on && resize.c === h.c }" @pointerdown.stop.prevent="startResize($event, h.c)" @click.stop></span>
@@ -1369,6 +1629,7 @@ function onPaste(e) {
           :class="{ 'is-active': h.active, 'is-frozen': h.frozen }"
           :style="{ top: h.top + 'px', height: h.height + 'px' }"
           @click="onRowHeadClick(h.r, $event)"
+          @contextmenu.prevent.stop="onRowHeadContext(h.r, $event)"
         >
           {{ h.r + 1 }}
           <span class="row-resize" :class="{ 'is-on': rowResize.on && rowResize.r === h.r }" @pointerdown.stop.prevent="startRowResize($event, h.r)" @click.stop></span>
@@ -1393,6 +1654,7 @@ function onPaste(e) {
       @copy="onCopy"
       @cut="onCut"
       @paste="onPaste"
+      @contextmenu.prevent="onCellContext"
     >
       <div class="grid-spacer" :style="{ width: totalW + 'px', height: totalH + 'px' }">
         <div
@@ -1462,5 +1724,16 @@ function onPaste(e) {
         ></textarea>
       </div>
     </div>
+
+    <ContextMenu
+      v-if="ctxMenu"
+      :key="ctxMenu.key"
+      :x="ctxMenu.x"
+      :y="ctxMenu.y"
+      :label="ctxMenu.kind === 'row' ? '行操作' : ctxMenu.kind === 'col' ? '列操作' : '单元格操作'"
+      :items="ctxMenu.items"
+      @select="onCtxSelect"
+      @close="closeCtx"
+    />
   </div>
 </template>

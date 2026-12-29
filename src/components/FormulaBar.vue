@@ -1,6 +1,6 @@
 <script setup>
 // 公式栏：左侧名称框（显示选区地址，输入地址或区域后回车跳转），右侧编辑区显示/编辑活动单元格原文
-import { ref, computed, watch, nextTick } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import {
   ui,
   activeKey,
@@ -13,10 +13,11 @@ import {
   commitEditing,
   cancelEditing,
   moveSelection,
+  fillSelectionFromActive,
   toast,
 } from '../stores/workbook.js';
-import { keyOf, colIndex } from '../core/utils.js';
-import { focusGrid, revealCell } from '../core/bridge.js';
+import { keyOf, colIndex, cycleRefAt } from '../core/utils.js';
+import { focusGrid, revealCell, nameBoxBridge } from '../core/bridge.js';
 
 // ---------- 名称框 ----------
 const nameInput = ref(null);
@@ -59,6 +60,23 @@ function jumpFromNameBox() {
   revealCell(Math.min(from.r, to.r), Math.min(from.c, to.c));
   return true;
 }
+
+// 供 Ctrl+G（定位）调用：把焦点送到名称框并全选当前地址
+function focusNameBoxEl() {
+  const el = nameInput.value;
+  if (!el) return false;
+  if (ui.editing) commitEditing(0);
+  el.focus();
+  el.select();
+  return true;
+}
+
+onMounted(() => {
+  nameBoxBridge.focus = focusNameBoxEl;
+});
+onUnmounted(() => {
+  if (nameBoxBridge.focus === focusNameBoxEl) nameBoxBridge.focus = null;
+});
 
 function onNameFocus(e) {
   nameFocused.value = true;
@@ -106,6 +124,32 @@ function finish(moveR, moveC) {
 }
 
 function onFormulaKey(e) {
+  // F4：切换光标附近引用的绝对 / 相对形式（未在编辑时以原值为草稿进入编辑）
+  if (e.key === 'F4' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+    const el = e.target;
+    const value = String(el.value);
+    const pos = typeof el.selectionStart === 'number' ? el.selectionStart : value.length;
+    const next = cycleRefAt(value, pos);
+    if (!next) return;
+    e.preventDefault();
+    if (editingHere.value) setDraft(next.text);
+    else startEditing(ui.anchor.r, ui.anchor.c, next.text, false);
+    nextTick(() => {
+      const input = formulaInput.value;
+      if (input) input.setSelectionRange(next.end, next.end);
+    });
+    return;
+  }
+  // Ctrl+Enter：提交后把活动单元格内容填满整个选区
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    finish(0, 0);
+    fillSelectionFromActive();
+    revealCell(ui.anchor.r, ui.anchor.c);
+    e.target.blur();
+    focusGrid();
+    return;
+  }
   if (e.key === 'Enter') {
     e.preventDefault();
     finish(e.shiftKey ? -1 : 1, 0);

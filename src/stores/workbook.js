@@ -119,6 +119,7 @@ export const ui = reactive({
   clipboardActive: false, // 复制后让选区显示流动虚线
   borderPaint: null, // 绘制边框模式：{ s: 线型, c: 颜色 } | null
   formatPainter: null, // 格式刷：{ style: 样式对象 | null, locked: 是否双击锁定 } | null
+  formatDialog: false, // 「设置单元格格式」对话框是否打开（Ctrl+1 / 右键菜单「设置单元格格式…」）
 });
 
 // 内部剪贴板是响应式的：复制后网格要在源区域画一圈流动虚线
@@ -682,6 +683,9 @@ export function resetTransient() {
   ui.editing = null;
   ui.toast = '';
   ui.clipboardActive = false;
+  ui.formatPainter = null;
+  ui.borderPaint = null;
+  ui.formatDialog = false;
   clip.data = null;
   clip.sysText = null;
   ui.anchor.r = 0;
@@ -2128,6 +2132,137 @@ export function autoSum(kind = 'sum') {
     state.cells[keyOf(target.r, target.c)] = { raw: `=${fn}(${range})` };
   });
   selectCell(target.r, target.c);
+  return ok;
+}
+
+// ---------- 填充方向 / 填充选区 / 设置单元格格式对话框 ----------
+// Ctrl+D 向下填充 / Ctrl+R 向右填充：以选区首行（首列）为源复制到其余行（列），公式按偏移平移、样式随行，一步撤销。
+export function fillDirection(dir) {
+  if (dir !== 'down' && dir !== 'right') return false;
+  if (ui.editing) commitEditing(0);
+  const b = selBounds.value;
+  if (dir === 'down' && b.r2 <= b.r1) {
+    toast('请先选中要向下填充的区域（至少两行）');
+    return false;
+  }
+  if (dir === 'right' && b.c2 <= b.c1) {
+    toast('请先选中要向右填充的区域（至少两列）');
+    return false;
+  }
+  return transact(() => {
+    if (dir === 'down') {
+      for (let c = b.c1; c <= b.c2; c++) {
+        const src = state.cells[keyOf(b.r1, c)];
+        const blank = !src || ((src.raw || '') === '' && !src.style);
+        for (let r = b.r1 + 1; r <= b.r2; r++) {
+          const key = keyOf(r, c);
+          if (blank) {
+            if (state.cells[key]) delete state.cells[key];
+            continue;
+          }
+          const next = { raw: translateFormula(src.raw || '', r - b.r1, 0) };
+          if (src.style) next.style = clone(src.style);
+          state.cells[key] = next;
+        }
+      }
+    } else {
+      for (let r = b.r1; r <= b.r2; r++) {
+        const src = state.cells[keyOf(r, b.c1)];
+        const blank = !src || ((src.raw || '') === '' && !src.style);
+        for (let c = b.c1 + 1; c <= b.c2; c++) {
+          const key = keyOf(r, c);
+          if (blank) {
+            if (state.cells[key]) delete state.cells[key];
+            continue;
+          }
+          const next = { raw: translateFormula(src.raw || '', 0, c - b.c1) };
+          if (src.style) next.style = clone(src.style);
+          state.cells[key] = next;
+        }
+      }
+    }
+  });
+}
+
+// Ctrl+Enter：把活动单元格的内容填入整个选区（公式按到活动格的偏移平移），保留目标原有样式，一步撤销。
+export function fillSelectionFromActive() {
+  if (ui.editing) commitEditing(0);
+  const b = selBounds.value;
+  const ar = ui.anchor.r;
+  const ac = ui.anchor.c;
+  const src = state.cells[keyOf(ar, ac)];
+  const raw = src ? src.raw || '' : '';
+  if (raw === '') {
+    toast('当前单元格没有可填充的内容');
+    return false;
+  }
+  if (b.r1 === b.r2 && b.c1 === b.c2) return false;
+  return transact(() => {
+    for (let r = b.r1; r <= b.r2; r++) {
+      for (let c = b.c1; c <= b.c2; c++) {
+        if (r === ar && c === ac) continue;
+        const key = keyOf(r, c);
+        const cur = state.cells[key];
+        const next = { raw: translateFormula(raw, r - ar, c - ac) };
+        if (cur && cur.style) next.style = clone(cur.style);
+        state.cells[key] = next;
+      }
+    }
+  });
+}
+
+export function openFormatDialog() {
+  if (ui.editing) commitEditing(0);
+  ui.formatPainter = null;
+  ui.borderPaint = null;
+  ui.formatDialog = true;
+  return true;
+}
+
+export function closeFormatDialog() {
+  if (!ui.formatDialog) return false;
+  ui.formatDialog = false;
+  return true;
+}
+
+// 「设置单元格格式」对话框一次性应用：patch 为样式补丁（值为 null / false 表示清除该项），
+// borderMode 为 null（不变）/ 'none' / 'all' / 'outer'；样式与边框合并为一条撤销历史。
+export function applyFormatDialog(patch = {}, borderMode = null) {
+  const { r1, r2, c1, c2 } = selBounds.value;
+  const side = { s: 'thin', c: BORDER_DEFAULT_COLOR };
+  const ok = transact(() => {
+    for (let r = r1; r <= r2; r++) {
+      for (let c = c1; c <= c2; c++) {
+        const key = keyOf(r, c);
+        const cell = state.cells[key];
+        if (!cell) continue;
+        const merged = { ...(cell.style || {}) };
+        for (const k of Object.keys(patch)) {
+          const v = patch[k];
+          if (v === null || v === undefined || v === false) delete merged[k];
+          else merged[k] = v;
+        }
+        if (borderMode) {
+          const bd = { ...(merged.border || {}) };
+          if (borderMode === 'none') {
+            for (const k of ['t', 'r', 'b', 'l', 'd']) delete bd[k];
+          } else if (borderMode === 'all') {
+            Object.assign(bd, { t: { ...side }, r: { ...side }, b: { ...side }, l: { ...side } });
+          } else if (borderMode === 'outer') {
+            for (const k of ['t', 'r', 'b', 'l']) delete bd[k];
+            if (r === r1) bd.t = { ...side };
+            if (r === r2) bd.b = { ...side };
+            if (c === c1) bd.l = { ...side };
+            if (c === c2) bd.r = { ...side };
+          }
+          if (Object.keys(bd).length) merged.border = bd;
+          else delete merged.border;
+        }
+        styleCell(state.cells, r, c, merged);
+      }
+    }
+  });
+  if (ok) ui.formatDialog = false;
   return ok;
 }
 

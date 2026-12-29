@@ -4,6 +4,7 @@ import { ref, nextTick } from 'vue';
 import { state, MAX_SHEETS, SHEET_NAME_MAX, addSheet, setActiveSheet, renameSheet, deleteSheet, toast } from '../stores/workbook.js';
 import { focusGrid } from '../core/bridge.js';
 import Icon from './Icon.vue';
+import ContextMenu from './ContextMenu.vue';
 
 const rootEl = ref(null);
 const editingId = ref(null); // 正在重命名的工作表 id
@@ -63,6 +64,53 @@ function onDelete(s, e) {
   deleteSheet(s.id);
   focusGrid();
 }
+
+// ---------- 工作表标签右键菜单 ----------
+const ctxMenu = ref(null);
+let ctxSeq = 0;
+
+function onTabContext(s, e) {
+  const x = e && Number.isFinite(e.clientX) ? e.clientX : 120;
+  const y = e && Number.isFinite(e.clientY) ? e.clientY : 120;
+  ctxSeq += 1;
+  ctxMenu.value = {
+    key: ctxSeq,
+    sheetId: s.id,
+    x,
+    y,
+    items: [
+      { id: 'rename', label: '重命名' },
+      { id: 'add', label: '新增工作表', disabled: state.sheets.length >= MAX_SHEETS },
+      { id: 'delete', label: '删除工作表', danger: true, disabled: state.sheets.length <= 1 },
+    ],
+  };
+}
+
+function closeCtx() {
+  ctxMenu.value = null;
+}
+
+function onCtxSelect(id) {
+  const m = ctxMenu.value;
+  ctxMenu.value = null;
+  if (!m) return;
+  const s = state.sheets.find((x) => x.id === m.sheetId);
+  if (id === 'rename') {
+    if (s) startRename(s);
+    return;
+  }
+  if (id === 'add') {
+    onAdd();
+    return;
+  }
+  if (id === 'delete') {
+    if (!s || state.sheets.length <= 1) return;
+    if (editingId.value === s.id) editingId.value = null;
+    if (s.id !== state.activeSheetId) setActiveSheet(s.id);
+    deleteSheet(s.id);
+    focusGrid();
+  }
+}
 </script>
 
 <template>
@@ -73,6 +121,7 @@ function onDelete(s, e) {
         :key="s.id"
         class="sheet-tab"
         :class="{ 'is-active': s.id === state.activeSheetId, 'is-editing': editingId === s.id }"
+        @contextmenu.prevent.stop="onTabContext(s, $event)"
       >
         <input
           v-if="editingId === s.id"
@@ -120,5 +169,16 @@ function onDelete(s, e) {
         <Icon name="plus" :size="15" :stroke="2" />
       </button>
     </div>
+
+    <ContextMenu
+      v-if="ctxMenu"
+      :key="ctxMenu.key"
+      :x="ctxMenu.x"
+      :y="ctxMenu.y"
+      label="工作表操作"
+      :items="ctxMenu.items"
+      @select="onCtxSelect"
+      @close="closeCtx"
+    />
   </div>
 </template>
