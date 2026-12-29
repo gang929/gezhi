@@ -1,7 +1,7 @@
 // 工作簿状态仓库：单元格数据、选区、撤销重做、剪贴板、本地持久化
 // 纯逻辑（不依赖 DOM），可以在 Node 里配合 localStorage 垫片做单元测试。
 import { reactive, computed, watch, nextTick } from 'vue';
-import { keyOf, parseKey, clamp, displayOf, parseDelimited, toTSV, colName, isValidFmtCode, stepFormatDecimals } from '../core/utils.js';
+import { keyOf, parseKey, clamp, displayOf, parseDelimited, toTSV, colName, isValidFmtCode, stepFormatDecimals, numberToText } from '../core/utils.js';
 import { evaluateWorkbook, translateFormula, shiftFormulaRefs, moveFormulaRefs } from '../core/engine/index.js';
 import { parseCSV, toCSV, withBOM, safeFileName, sheetNameFromFile } from '../core/csv.js';
 import { buildXLSX, readXLSX } from '../core/xlsx.js';
@@ -118,6 +118,7 @@ export const ui = reactive({
   toast: '', // 短暂提示文字
   clipboardActive: false, // 复制后让选区显示流动虚线
   borderPaint: null, // 绘制边框模式：{ s: 线型, c: 颜色 } | null
+  formatPainter: null, // 格式刷：{ style: 样式对象 | null, locked: 是否双击锁定 } | null
 });
 
 // 内部剪贴板是响应式的：复制后网格要在源区域画一圈流动虚线
@@ -1880,6 +1881,254 @@ export function pasteExternalText(r, c, text) {
       }
     }
   });
+}
+
+// ---------- 格式刷 ----------
+// 单击：复制活动格样式，应用一次后自动退出；双击：锁定，连续应用到多个目标，Esc 或再次点击退出。
+export function startFormatPainter(locked = false) {
+  const cell = activeCell.value;
+  ui.formatPainter = { style: cell && cell.style ? clone(cell.style) : null, locked: !!locked };
+  ui.borderPaint = null;
+  toast(locked ? '格式刷已锁定，连续应用；按 Esc 退出' : '格式刷：点击或拖动目标单元格');
+  return true;
+}
+
+export function cancelFormatPainter() {
+  if (!ui.formatPainter) return false;
+  ui.formatPainter = null;
+  return true;
+}
+
+// 把格式刷样式应用到矩形区域（只作用于已有内容的单元格；源格无样式时清除目标样式）
+export function applyFormatPainter(r1, c1, r2 = r1, c2 = c1) {
+  const p = ui.formatPainter;
+  if (!p) return false;
+  const a = { r1: Math.min(r1, r2), r2: Math.max(r1, r2), c1: Math.min(c1, c2), c2: Math.max(c1, c2) };
+  const ok = transact(() => {
+    for (let r = a.r1; r <= a.r2 && r < ROWS; r++) {
+      for (let c = a.c1; c <= a.c2 && c < COLS; c++) {
+        const key = keyOf(r, c);
+        const cell = state.cells[key];
+        if (!cell) continue;
+        if (p.style) styleCell(state.cells, r, c, clone(p.style));
+        else if (cell.style) state.cells[key] = { raw: cell.raw };
+      }
+    }
+  });
+  if (!p.locked) ui.formatPainter = null;
+  return ok;
+}
+
+// ---------- 选择性粘贴 ----------
+// opts: { what: 'all' | 'values' | 'formulas' | 'formats' | 'colWidths' | 'link',
+//         transpose, operation: 'add'|'subtract'|'multiply'|'divide'|null, skipBlanks }
+export function pasteSpecial(opts = {}) {
+  const data = clip.data;
+  if (!data || !data.cells || !data.cells.length) {
+    toast('剪贴板为空');
+    return false;
+  }
+  if (ui.editing) commitEditing(0);
+  const what = opts.what || 'all';
+  const transpose = !!opts.transpose;
+  const operation = ['add', 'subtract', 'multiply', 'divide'].includes(opts.operation) ? opts.operation : null;
+  const skipBlanks = !!opts.skipBlanks;
+  const link = !!opts.link || what === 'link';
+  const srcRows = data.cells.length;
+  const srcCols = data.cells[0].length;
+  const outRows = transpose ? srcCols : srcRows;
+  const outCols = transpose ? srcRows : srcCols;
+  const r0 = ui.anchor.r;
+  const c0 = ui.anchor.c;
+
+  if (what === 'colWidths') {
+    return transact(() => {
+      const next = { ...state.colWidths };
+      for (let j = 0; j < srcCols; j++) {
+        const tc = c0 + j;
+        if (tc >= COLS) break;
+        const w = colWidthAt(data.c1 + j);
+        if (w === DEFAULT_COL_W) delete next[tc];
+        else next[tc] = w;
+      }
+      state.colWidths = next;
+    });
+  }
+
+  const b = selBounds.value;
+  const fill =
+    !transpose && (what === 'all' || what === 'values') && outRows === 1 && outCols === 1 && isMultiSelection();
+  const r1 = fill ? b.r1 : r0;
+  const c1 = fill ? b.c1 : c0;
+  const r2 = fill ? b.r2 : r0 + outRows - 1;
+  const c2 = fill ? b.c2 : c0 + outCols - 1;
+
+  const srcValue = (i, j) => {
+    const out = results.value[keyOf(data.r1 + i, data.c1 + j)];
+    if (!out) return { empty: true };
+    if (out.error) return { error: out.error };
+    if (out.value === null || out.value === undefined || out.value === '') return { empty: true };
+    return { value: out.value };
+  };
+  const srcText = (i, j) => {
+    const v = srcValue(i, j);
+    if (v.empty) return '';
+    if (v.error) return v.error;
+    if (typeof v.value === 'number') return numberToText(v.value);
+    if (typeof v.value === 'boolean') return v.value ? 'TRUE' : 'FALSE';
+    return String(v.value);
+  };
+
+  const ok = transact(() => {
+    const sheet = activeSheet();
+    if (sheet && (what === 'all' || what === 'values' || what === 'formulas' || link)) {
+      clearMergesIn(sheet, r1, c1, Math.min(r2, ROWS - 1), Math.min(c2, COLS - 1));
+    }
+    for (let rr = r1; rr <= Math.min(r2, ROWS - 1); rr++) {
+      for (let cc = c1; cc <= Math.min(c2, COLS - 1); cc++) {
+        const dr = fill ? 0 : rr - r1;
+        const dc = fill ? 0 : cc - c1;
+        const i = transpose ? dc : dr;
+        const j = transpose ? dr : dc;
+        const src = data.cells[i] ? data.cells[i][j] : null;
+        const key = keyOf(rr, cc);
+        const target = state.cells[key];
+        const srcBlank = !src || (src.raw === '' && !src.style);
+        if (skipBlanks && srcBlank) continue;
+
+        if (what === 'formats') {
+          if (!target) continue;
+          if (src && src.style) styleCell(state.cells, rr, cc, clone(src.style));
+          else if (target.style) state.cells[key] = { raw: target.raw };
+          continue;
+        }
+
+        if (operation) {
+          const sv = srcValue(i, j);
+          if (sv.empty) continue;
+          if (typeof sv.value !== 'number') continue;
+          const cur = results.value[key];
+          const base = cur && !cur.error && typeof cur.value === 'number' ? cur.value : 0;
+          let out;
+          if (operation === 'add') out = base + sv.value;
+          else if (operation === 'subtract') out = base - sv.value;
+          else if (operation === 'multiply') out = base * sv.value;
+          else out = sv.value === 0 ? null : base / sv.value;
+          if (out === null) {
+            const next = { raw: '=#DIV/0!' };
+            if (target && target.style) next.style = clone(target.style);
+            state.cells[key] = next;
+          } else {
+            const next = { raw: numberToText(out) };
+            if (target && target.style) next.style = clone(target.style);
+            state.cells[key] = next;
+          }
+          continue;
+        }
+
+        if (what === 'values' || link) {
+          const raw = link ? `=${colName(data.c1 + j)}${data.r1 + i + 1}` : srcText(i, j);
+          if (raw === '' && !(target && target.style)) {
+            delete state.cells[key];
+            continue;
+          }
+          const next = { raw };
+          if (target && target.style) next.style = clone(target.style);
+          if (raw === '' && target && target.style) {
+            // 保留目标样式、清空内容
+          }
+          state.cells[key] = next;
+          continue;
+        }
+
+        if (what === 'formulas') {
+          if (srcBlank) {
+            if (target) {
+              if (target.style) state.cells[key] = { raw: '', style: clone(target.style) };
+              else delete state.cells[key];
+            }
+            continue;
+          }
+          const raw = translateFormula(src.raw, rr - (data.r1 + i), cc - (data.c1 + j));
+          const next = { raw };
+          if (target && target.style) next.style = clone(target.style);
+          state.cells[key] = next;
+          continue;
+        }
+
+        // what === 'all'
+        if (srcBlank) {
+          delete state.cells[key];
+          continue;
+        }
+        const raw = translateFormula(src.raw, rr - (data.r1 + i), cc - (data.c1 + j));
+        const next = { raw };
+        if (src.style) next.style = clone(src.style);
+        state.cells[key] = next;
+      }
+    }
+  });
+  toast('已粘贴');
+  return ok;
+}
+
+// ---------- 自动求和 ----------
+// kind: sum | average | count | max | min
+// 单格：优先对上方连续数字区域、其次左侧连续数字区域求和，写在当前格；
+// 多格选区：在选区下方一格（越界时右侧一格）写公式。
+export function autoSum(kind = 'sum') {
+  const FN = { sum: 'SUM', average: 'AVERAGE', count: 'COUNT', max: 'MAX', min: 'MIN' };
+  const fn = FN[kind];
+  if (!fn) return false;
+  const b = selBounds.value;
+  const isNum = (r, c) => {
+    const out = results.value[keyOf(r, c)];
+    return !!out && !out.error && typeof out.value === 'number';
+  };
+  let target = null;
+  let range = '';
+  if (b.r1 === b.r2 && b.c1 === b.c2) {
+    const r = b.r1;
+    const c = b.c1;
+    let start = r - 1;
+    const end = r - 1;
+    while (start >= 0 && isNum(start, c)) start--;
+    start++;
+    if (start <= end) {
+      range = `${keyOf(start, c)}:${keyOf(end, c)}`;
+      target = { r, c };
+    }
+    if (!range && c > 0) {
+      let cs = c - 1;
+      const ce = c - 1;
+      while (cs >= 0 && isNum(r, cs)) cs--;
+      cs++;
+      if (cs <= ce) {
+        range = `${keyOf(r, cs)}:${keyOf(r, ce)}`;
+        target = { r, c };
+      }
+    }
+  } else {
+    const r2 = b.r2 + 1;
+    const c2 = b.c2 + 1;
+    if (r2 < ROWS) {
+      range = `${keyOf(b.r1, b.c1)}:${keyOf(b.r2, b.c2)}`;
+      target = { r: r2, c: b.c1 };
+    } else if (c2 < COLS) {
+      range = `${keyOf(b.r1, b.c1)}:${keyOf(b.r2, b.c2)}`;
+      target = { r: b.r1, c: c2 };
+    }
+  }
+  if (!range) {
+    toast('没有可计算的数据');
+    return false;
+  }
+  if (ui.editing) commitEditing(0);
+  const ok = transact(() => {
+    state.cells[keyOf(target.r, target.c)] = { raw: `=${fn}(${range})` };
+  });
+  selectCell(target.r, target.c);
+  return ok;
 }
 
 // ---------- 填充柄 ----------

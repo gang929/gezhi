@@ -14,6 +14,11 @@ import {
   toggleStyleOnSelection,
   applyStyleToSelection,
   stepDecimals,
+  startFormatPainter,
+  cancelFormatPainter,
+  pasteSpecial,
+  autoSum,
+  clip,
   clearSelectionFormatting,
   setDefaultFont,
   DEFAULT_FONT,
@@ -361,6 +366,38 @@ function applyCustomFmt() {
 }
 function doStepDecimals(delta) {
   stepDecimals(delta);
+  focusGrid();
+}
+
+// 格式刷：单击用一次，双击锁定连续使用；再次点击按钮或 Esc 退出
+function doFormatPainter(e) {
+  if (ui.formatPainter) {
+    cancelFormatPainter();
+    focusGrid();
+    return;
+  }
+  startFormatPainter(!!(e && e.detail >= 2));
+  openPanel.value = null;
+  focusGrid();
+}
+
+// 选择性粘贴面板状态：运算方式与跳过空单元格
+const pasteOp = ref('none');
+const pasteSkip = ref(false);
+function doPasteSpecial(what, extra = {}) {
+  pasteSpecial({
+    what,
+    operation: pasteOp.value === 'none' ? null : pasteOp.value,
+    skipBlanks: pasteSkip.value,
+    ...extra,
+  });
+  openPanel.value = null;
+  focusGrid();
+}
+
+function doAutoSum(kind = 'sum') {
+  autoSum(kind);
+  openPanel.value = null;
   focusGrid();
 }
 
@@ -862,6 +899,90 @@ watch(activeKey, () => {
         <button type="button" class="fmt-item tb-border-paint" :class="{ 'is-on': borderPainting }" :aria-pressed="borderPainting" @mousedown.prevent @click="toggleBorderPaint">
           <span>{{ borderPainting ? '绘制边框（进行中，点击退出）' : '绘制边框' }}</span>
         </button>
+      </div>
+    </div>
+
+    <span class="tb-sep" aria-hidden="true"></span>
+
+    <span class="tb-sep" aria-hidden="true"></span>
+
+    <!-- 格式刷：单击用一次，双击锁定 -->
+    <button
+      type="button"
+      class="icon-btn tb-format-painter"
+      :class="{ 'icon-btn-on': !!ui.formatPainter }"
+      :title="ui.formatPainter ? '取消格式刷 (Esc)' : '格式刷（双击锁定连续使用）'"
+      aria-label="格式刷"
+      :aria-pressed="!!ui.formatPainter"
+      @mousedown.prevent
+      @click="doFormatPainter($event)"
+    >
+      <Icon name="paint" :size="16" />
+    </button>
+
+    <!-- 粘贴：选择性粘贴 -->
+    <div class="relative">
+      <button
+        type="button"
+        class="icon-btn tb-paste-btn"
+        :class="{ 'is-open': openPanel === 'paste' }"
+        title="粘贴 / 选择性粘贴"
+        aria-label="粘贴"
+        aria-haspopup="true"
+        :aria-expanded="openPanel === 'paste'"
+        @mousedown.prevent
+        @click="togglePanel('paste')"
+      >
+        <span class="text-13px font-600 leading-none">粘贴</span>
+        <Icon name="chevronDown" :size="12" :stroke="2" />
+      </button>
+      <div v-if="openPanel === 'paste'" class="tb-panel tb-paste-panel" role="group" aria-label="选择性粘贴">
+        <button type="button" class="fmt-item tb-paste-all" @mousedown.prevent @click="doPasteSpecial('all')">全部粘贴</button>
+        <button type="button" class="fmt-item tb-paste-values" @mousedown.prevent @click="doPasteSpecial('values')">只粘贴值</button>
+        <button type="button" class="fmt-item tb-paste-formulas" @mousedown.prevent @click="doPasteSpecial('formulas')">只粘贴公式</button>
+        <button type="button" class="fmt-item tb-paste-formats" @mousedown.prevent @click="doPasteSpecial('formats')">只粘贴格式</button>
+        <button type="button" class="fmt-item tb-paste-transpose" @mousedown.prevent @click="doPasteSpecial('all', { transpose: true })">转置粘贴</button>
+        <button type="button" class="fmt-item tb-paste-colw" @mousedown.prevent @click="doPasteSpecial('colWidths')">粘贴列宽</button>
+        <button type="button" class="fmt-item tb-paste-link" @mousedown.prevent @click="doPasteSpecial('link')">粘贴链接</button>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
+        <label class="tb-paste-row">
+          <span>运算</span>
+          <select v-model="pasteOp" class="tb-paste-op" aria-label="粘贴运算">
+            <option value="none">无</option>
+            <option value="add">加</option>
+            <option value="subtract">减</option>
+            <option value="multiply">乘</option>
+            <option value="divide">除</option>
+          </select>
+        </label>
+        <label class="tb-paste-row">
+          <input v-model="pasteSkip" class="tb-paste-skip" type="checkbox" />
+          <span>跳过空单元格</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- 自动求和：SUM / 平均值 / 计数 / 最大值 / 最小值（Alt+= 直接求和） -->
+    <div class="relative">
+      <button
+        type="button"
+        class="icon-btn tb-autosum-btn"
+        :class="{ 'is-open': openPanel === 'autosum' }"
+        title="自动求和 (Alt+=)"
+        aria-label="自动求和"
+        aria-haspopup="true"
+        :aria-expanded="openPanel === 'autosum'"
+        @mousedown.prevent
+        @click="togglePanel('autosum')"
+      >
+        <span class="text-15px font-700 leading-none">Σ</span>
+      </button>
+      <div v-if="openPanel === 'autosum'" class="tb-panel tb-autosum-panel" role="group" aria-label="自动求和">
+        <button type="button" class="fmt-item tb-autosum-sum" @mousedown.prevent @click="doAutoSum('sum')">求和</button>
+        <button type="button" class="fmt-item tb-autosum-average" @mousedown.prevent @click="doAutoSum('average')">平均值</button>
+        <button type="button" class="fmt-item tb-autosum-count" @mousedown.prevent @click="doAutoSum('count')">计数</button>
+        <button type="button" class="fmt-item tb-autosum-max" @mousedown.prevent @click="doAutoSum('max')">最大值</button>
+        <button type="button" class="fmt-item tb-autosum-min" @mousedown.prevent @click="doAutoSum('min')">最小值</button>
       </div>
     </div>
 

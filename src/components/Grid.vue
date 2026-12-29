@@ -39,6 +39,9 @@ import {
   copySelection,
   pasteInternal,
   pasteExternalText,
+  applyFormatPainter,
+  cancelFormatPainter,
+  autoSum,
   clearSelectionContent,
   toggleStyleOnSelection,
   autoFillTo,
@@ -705,9 +708,11 @@ watch(
 );
 
 // ---------- 指针操作：点选、拖选、触屏点选 ----------
-let dragMode = null; // 'cells' | 'borderPaint' | null
+let dragMode = null; // 'cells' | 'borderPaint' | 'formatPainter' | null
 let dragMoved = false;
 let borderPaintKeys = new Set();
+let painterStart = null; // 格式刷拖动起点 { r, c }
+let painterEnd = null;
 let cellTracking = false;
 let touchTracking = false;
 let touchStart = null; // { r, c, x, y }
@@ -760,6 +765,14 @@ function onPointerDown(e) {
   }
   if (e.button !== 0) return;
   if (ui.editing) commitEditing(0);
+  if (ui.formatPainter) {
+    // 格式刷模式：按下开始，拖过多个单元格，抬手一次应用
+    painterStart = { r: pos.r, c: pos.c };
+    painterEnd = { r: pos.r, c: pos.c };
+    dragMode = 'formatPainter';
+    startCellTracking();
+    return;
+  }
   if (ui.borderPaint) {
     // 绘制边框模式：按下开始收集经过的单元格，抬手时一次提交
     borderPaintKeys = new Set([pos.r + ',' + pos.c]);
@@ -790,6 +803,11 @@ function onPointerMove(e) {
   if (dragMode === 'borderPaint') {
     const pos = pointerToCell(e);
     if (pos) borderPaintKeys.add(pos.r + ',' + pos.c);
+    return;
+  }
+  if (dragMode === 'formatPainter') {
+    const pos = pointerToCell(e);
+    if (pos) painterEnd = { r: pos.r, c: pos.c };
     return;
   }
   if (dragMode !== 'cells') return;
@@ -844,6 +862,17 @@ function onPointerUp(e) {
     if (ui.borderPaint && keys.length) applyBorderToCells(keys, { s: ui.borderPaint.s, c: ui.borderPaint.c });
     return;
   }
+  if (dragMode === 'formatPainter' && cellTracking) {
+    stopCellTracking();
+    dragMode = null;
+    suppressClick = Date.now();
+    if (painterStart && painterEnd && ui.formatPainter) {
+      applyFormatPainter(painterStart.r, painterStart.c, painterEnd.r, painterEnd.c);
+    }
+    painterStart = null;
+    painterEnd = null;
+    return;
+  }
   if (dragMode !== 'cells' || !cellTracking) return;
   stopCellTracking();
   dragMode = null;
@@ -852,6 +881,11 @@ function onPointerUp(e) {
 }
 
 function onTouchTap(t) {
+  if (ui.formatPainter) {
+    applyFormatPainter(t.r, t.c);
+    focus();
+    return;
+  }
   // 点一下选中；再点一次已经选中的单元格进入编辑
   const wasEditing = !!ui.editing;
   const sameSingle = ui.anchor.r === t.r && ui.anchor.c === t.c && ui.focus.r === t.r && ui.focus.c === t.c;
@@ -1146,6 +1180,13 @@ function onKeydown(e) {
   const mod = e.ctrlKey || e.metaKey;
   const key = e.key;
 
+  // Alt+= ：自动求和（选中多格或上方有连续数字时求和并写到下方 / 当前格）
+  if (e.altKey && !mod && (key === '=' || key === '+' || e.code === 'Equal')) {
+    e.preventDefault();
+    autoSum('sum');
+    return;
+  }
+
   if (mod && !e.altKey) {
     const lower = key.length === 1 ? key.toLowerCase() : key;
     if (lower === 'z') {
@@ -1228,6 +1269,10 @@ function onKeydown(e) {
       clearSelectionContent();
       return;
     case 'Escape':
+      if (ui.formatPainter) {
+        cancelFormatPainter();
+        return;
+      }
       if (clip.data) {
         clip.data = null;
         clip.sysText = null;
@@ -1335,7 +1380,7 @@ function onPaste(e) {
     <div
       ref="scrollEl"
       class="grid-scroll"
-      :class="{ 'is-border-paint': !!ui.borderPaint }"
+      :class="{ 'is-border-paint': !!ui.borderPaint, 'is-format-painter': !!ui.formatPainter }"
       tabindex="0"
       role="grid"
       aria-label="表格"
