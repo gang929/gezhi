@@ -6,6 +6,7 @@ import { evaluateWorkbook, translateFormula, shiftFormulaRefs } from '../core/en
 import { parseCSV, toCSV, withBOM, safeFileName, sheetNameFromFile } from '../core/csv.js';
 import { buildXLSX, readXLSX } from '../core/xlsx.js';
 import { isSearchable, scanCells, stepIndex, replaceOccurrences } from '../core/find.js';
+import { sanitizeCF, evaluateCF, CF_LIMIT } from '../core/cf.js';
 import { focusGrid, revealCell, dismissPanels } from '../core/bridge.js';
 
 // ---------- 常量：网格尺寸。Grid.vue 的行列标题尺寸直接从 CSS 变量读取，改这里即可 ----------
@@ -31,6 +32,7 @@ export const SHEET_NAME_MAX = 31;
 // 网格、工具栏、公式栏等继续读写 state.cells 即可，不必关心工作表层级。
 const EMPTY_MAP = Object.freeze({});
 const EMPTY_MERGES = Object.freeze([]);
+const EMPTY_CF = Object.freeze([]);
 export function activeSheet() {
   return state.sheets.find((s) => s.id === state.activeSheetId) || state.sheets[0] || null;
 }
@@ -68,6 +70,10 @@ export const state = reactive({
   get merges() {
     return curSheet().merges || EMPTY_MERGES;
   },
+  // 条件格式规则列表（数组顺序即优先级，只读入口，修改走 cf 系列动作）
+  get cf() {
+    return curSheet().cf || EMPTY_CF;
+  },
 });
 
 export const ui = reactive({
@@ -103,6 +109,9 @@ export const selBounds = computed(() => {
 
 export const activeKey = computed(() => keyOf(ui.anchor.r, ui.anchor.c));
 export const activeCell = computed(() => state.cells[activeKey.value] || null);
+
+// 条件格式求值结果：{ [key]: { fill?, color?, bold? } }，随单元格数据 / 公式结果 / 规则变化实时重算
+export const cfResults = computed(() => evaluateCF(state.cf, state.cells, results.value, ROWS, COLS));
 
 // 选区统计：非空单元格数、数值个数、求和、平均值
 export const selStats = computed(() => {
@@ -343,6 +352,8 @@ export function sanitizeSheets(input) {
     if (frozenCols) entry.frozenCols = frozenCols;
     const merges = sanitizeMerges(raw.merges);
     if (merges.length) entry.merges = merges;
+    const cf = sanitizeCF(raw.cf, ROWS, COLS);
+    if (cf.length) entry.cf = cf;
     out.push(entry);
   }
   return out;
@@ -810,6 +821,10 @@ function structuralEdit(axis, mode, at, count) {
     const nextMerges = shiftMerges(sheet.merges, op);
     if (nextMerges.length) sheet.merges = nextMerges;
     else delete sheet.merges;
+    // 条件格式规则的作用范围跟着行列增删移动 / 收缩 / 丢弃
+    const nextCF = shiftCF(sheet.cf, op);
+    if (nextCF.length) sheet.cf = nextCF;
+    else delete sheet.cf;
   });
   if (!ok) return false;
 
@@ -848,6 +863,107 @@ export function insertCols(at, count = 1) {
 
 export function deleteCols(at, count = 1) {
   return structuralEdit('col', 'delete', at, count);
+}
+
+// ---------- 条件格式 ----------
+// 作用范围随行列增删调整：插入时整体后移 / 被插入点切开时扩大，删除时收缩，删空时丢弃
+function shiftSeg(s, e, op) {
+  const at = op.at;
+  const end = op.at + op.count;
+  const n = op.count;
+  if (op.mode === 'insert') {
+    if (at <= s) return [s + n, e + n];
+    if (at <= e) return [s, e + n];
+    return [s, e];
+  }
+  const delBefore = Math.max(0, Math.min(s, end) - at);
+  const removedInside = Math.max(0, Math.min(e + 1, end) - Math.max(at, s));
+  return [s - delBefore, e - removedInside - delBefore];
+}
+
+function shiftCF(cf, op) {
+  const out = [];
+  for (const rule of cf || []) {
+    let [r1, r2] = [rule.r1, rule.r2];
+    let [c1, c2] = [rule.c1, rule.c2];
+    if (op.axis === 'row') [r1, r2] = shiftSeg(r1, r2, op);
+    else [c1, c2] = shiftSeg(c1, c2, op);
+    if (r1 < 0 || c1 < 0 || r1 > r2 || c1 > c2 || r2 >= ROWS || c2 >= COLS) continue;
+    out.push({ ...rule, r1, c1, r2, c2 });
+  }
+  return out;
+}
+
+// 新增规则：未指定范围时用当前选区；条件不完整 / 无数值时拒绝并提示。一步撤销。
+export function addCFRule(input) {
+  const b = selBounds.value;
+  const raw = {
+    ...input,
+    r1: input && input.r1 !== undefined ? input.r1 : b.r1,
+    c1: input && input.c1 !== undefined ? input.c1 : b.c1,
+    r2: input && input.r2 !== undefined ? input.r2 : b.r2,
+    c2: input && input.c2 !== undefined ? input.c2 : b.c2,
+    id: '',
+  };
+  const clean = sanitizeCF([raw], ROWS, COLS)[0];
+  if (!clean) {
+    toast('条件格式不完整：请填写条件并至少选择一种格式（数值比较需填数字）');
+    return false;
+  }
+  if (ui.editing) commitEditing(0);
+  return transact(() => {
+    const s = activeSheet();
+    if (!s) return;
+    const next = [...(s.cf || []), clean];
+    if (next.length > CF_LIMIT) next.shift();
+    s.cf = next;
+  });
+}
+
+export function removeCFRule(id) {
+  if (!state.cf.some((r) => r.id === id)) return false;
+  return transact(() => {
+    const s = activeSheet();
+    if (!s) return;
+    const next = (s.cf || []).filter((r) => r.id !== id);
+    if (next.length) s.cf = next;
+    else delete s.cf;
+  });
+}
+
+// 调整优先级：dir = -1 上移（更高优先级），1 下移
+export function moveCFRule(id, dir) {
+  const list = state.cf;
+  const i = list.findIndex((r) => r.id === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= list.length) return false;
+  return transact(() => {
+    const s = activeSheet();
+    if (!s) return;
+    const next = [...s.cf];
+    const t = next[i];
+    next[i] = next[j];
+    next[j] = t;
+    s.cf = next;
+  });
+}
+
+export function toggleCFStop(id) {
+  const rule = state.cf.find((r) => r.id === id);
+  if (!rule) return false;
+  return transact(() => {
+    const s = activeSheet();
+    if (!s) return;
+    s.cf = (s.cf || []).map((r) => (r.id === id ? { ...r, stopIfTrue: !r.stopIfTrue } : r));
+  });
+}
+
+export function clearCFRules() {
+  if (!state.cf.length) return false;
+  return transact(() => {
+    const s = activeSheet();
+    if (s) delete s.cf;
+  });
 }
 
 // ---------- 合并单元格 ----------

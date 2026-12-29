@@ -6,6 +6,7 @@ import {
   ui,
   results,
   selBounds,
+  cfResults,
   mergeAt,
   mergeBounds,
   clip,
@@ -136,6 +137,7 @@ const cells = computed(() => {
   const vc = visibleCols.value;
   const ed = ui.editing;
   const merges = state.merges;
+  const cfMap = cfResults.value;
   const rows = [];
   for (let r = 0; r <= vr.frozenLast; r++) rows.push({ r, top: r * ROW_H + view.top, frozen: true });
   for (let r = vr.first; r <= vr.last; r++) rows.push({ r, top: r * ROW_H, frozen: false });
@@ -158,6 +160,8 @@ const cells = computed(() => {
     const style = (cell && cell.style) || null;
     const out = displayOf(res[key], style && style.fmt);
     const hasFill = !!(style && style.fill);
+    const cf = cfMap[key] || null;
+    const ink = (cf && cf.color) || (style && style.color);
     list.push({
       key,
       r,
@@ -167,14 +171,15 @@ const cells = computed(() => {
       style,
       frozen,
       merged,
+      cfBold: !!(cf && cf.bold),
       editing: !!(ed && ed.r === r && ed.c === c),
       css: {
         left: left + 'px',
         top: top + 'px',
         width: width + 'px',
         height: height + 'px',
-        ...(style && style.color ? { color: style.color } : null),
-        ...(hasFill ? { background: style.fill } : null),
+        ...(ink ? { color: ink } : null),
+        ...(cf && cf.fill ? { background: cf.fill } : hasFill ? { background: style.fill } : null),
       },
     });
   };
@@ -206,7 +211,7 @@ function cellClass(cell) {
     'cell-' + cell.kind,
     'al-' + al,
     {
-      'is-bold': st.bold,
+      'is-bold': st.bold || cell.cfBold,
       'is-italic': st.italic,
       'is-underline': st.underline,
       'is-editing': cell.editing,

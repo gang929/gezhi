@@ -1,6 +1,6 @@
 <script setup>
 // 工具栏：撤销重做、插入删除行列、数字格式、字形、文字颜色、填充色、对齐、清除格式
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue';
 import {
   state,
   ui,
@@ -25,11 +25,17 @@ import {
   mergeAt,
   mergeSelection,
   unmergeSelection,
+  addCFRule,
+  removeCFRule,
+  moveCFRule,
+  toggleCFStop,
+  clearCFRules,
   find,
   openFind,
   closeFind,
 } from '../stores/workbook.js';
 import { displayOf } from '../core/utils.js';
+import { describeCF, cfRangeLabel } from '../core/cf.js';
 import { focusGrid, registerPanelCloser } from '../core/bridge.js';
 import Icon from './Icon.vue';
 
@@ -109,6 +115,55 @@ const freezeAtLabel = computed(() => {
 });
 
 const inMerged = computed(() => !!mergeAt(ui.anchor.r, ui.anchor.c));
+
+// ---------- 条件格式（首版） ----------
+const CF_FILLS = ['#fdf3d8', '#fde8d7', '#fbe3e3', '#e3efe8', '#dbeafe', '#f3f5f1'];
+const cfForm = reactive({
+  type: 'cell', op: 'gt', v1: '', v2: '', text: '', formula: '',
+  fill: '#fdf3d8', color: '', bold: false, stopIfTrue: false,
+});
+const cfRules = computed(() => state.cf || []);
+const cfCellOps = [
+  { id: 'gt', label: '大于' }, { id: 'ge', label: '大于等于' }, { id: 'lt', label: '小于' }, { id: 'le', label: '小于等于' },
+  { id: 'between', label: '介于' }, { id: 'notBetween', label: '不介于' }, { id: 'eq', label: '等于' }, { id: 'ne', label: '不等于' },
+];
+const cfTextOps = [
+  { id: 'contains', label: '包含' }, { id: 'notContains', label: '不包含' },
+  { id: 'beginsWith', label: '开头是' }, { id: 'endsWith', label: '结尾是' },
+];
+const cfOpList = computed(() => (cfForm.type === 'text' ? cfTextOps : cfCellOps));
+const cfIsBetween = computed(() => cfForm.type === 'cell' && (cfForm.op === 'between' || cfForm.op === 'notBetween'));
+
+function onCFTypeChange() {
+  cfForm.op = cfForm.type === 'text' ? 'contains' : 'gt';
+}
+
+function doAddCF() {
+  const payload = {
+    type: cfForm.type,
+    op: cfForm.op,
+    v1: cfForm.type === 'text' ? cfForm.text : cfForm.v1,
+    v2: cfForm.v2,
+    formula: cfForm.formula,
+    fill: cfForm.fill,
+    color: cfForm.color,
+    bold: cfForm.bold,
+    stopIfTrue: cfForm.stopIfTrue,
+  };
+  if (addCFRule(payload)) {
+    cfForm.v1 = '';
+    cfForm.v2 = '';
+    cfForm.text = '';
+    cfForm.formula = '';
+    openPanel.value = null;
+    focusGrid();
+  }
+}
+
+function doCFMove(id, dir) { moveCFRule(id, dir); }
+function doCFStop(id) { toggleCFStop(id); }
+function doCFRemove(id) { removeCFRule(id); }
+function doCFClear() { if (clearCFRules()) { openPanel.value = null; focusGrid(); } }
 
 function doMerge(center) {
   openPanel.value = null;
@@ -328,6 +383,119 @@ watch(activeKey, () => {
         <div class="tb-panel-rule" aria-hidden="true"></div>
         <button type="button" class="fmt-item merge-none" :disabled="!inMerged" @mousedown.prevent @click="doUnmerge()">
           <span class="flex-1 text-left">取消合并单元格</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 条件格式 -->
+    <div class="relative">
+      <button
+        type="button"
+        class="icon-btn cf-toggle"
+        :class="{ 'is-open': openPanel === 'cf', 'icon-btn-on': cfRules.length > 0 }"
+        title="条件格式"
+        aria-label="条件格式"
+        aria-haspopup="true"
+        :aria-expanded="openPanel === 'cf'"
+        @mousedown.prevent
+        @click="togglePanel('cf')"
+      >
+        <Icon name="cf" />
+      </button>
+      <div v-if="openPanel === 'cf'" class="tb-panel cf-panel w-320px max-w-92vw" role="group" aria-label="条件格式">
+        <div class="cf-form flex flex-col gap-6px p-8px">
+          <div class="flex items-center gap-6px">
+            <label class="text-12px text-muted w-52px" for="cf-type">规则</label>
+            <select id="cf-type" v-model="cfForm.type" class="cf-type flex-1" @change="onCFTypeChange">
+              <option value="cell">单元格值</option>
+              <option value="text">文本</option>
+              <option value="duplicate">重复值</option>
+              <option value="formula">公式</option>
+            </select>
+          </div>
+          <template v-if="cfForm.type === 'cell'">
+            <div class="flex items-center gap-6px">
+              <label class="text-12px text-muted w-52px" for="cf-op">条件</label>
+              <select id="cf-op" v-model="cfForm.op" class="cf-op flex-1">
+                <option v-for="o in cfOpList" :key="o.id" :value="o.id">{{ o.label }}</option>
+              </select>
+            </div>
+            <div class="flex items-center gap-6px">
+              <label class="text-12px text-muted w-52px" for="cf-v1">{{ cfIsBetween ? '最小' : '数值' }}</label>
+              <input id="cf-v1" v-model="cfForm.v1" class="cf-v1 flex-1" type="text" inputmode="decimal" placeholder="如 10" @keydown.enter.prevent="doAddCF" />
+              <template v-if="cfIsBetween">
+                <span class="text-12px text-muted">至</span>
+                <input v-model="cfForm.v2" class="cf-v2 flex-1" type="text" inputmode="decimal" placeholder="如 20" aria-label="最大值" @keydown.enter.prevent="doAddCF" />
+              </template>
+            </div>
+          </template>
+          <template v-else-if="cfForm.type === 'text'">
+            <div class="flex items-center gap-6px">
+              <label class="text-12px text-muted w-52px" for="cf-top">条件</label>
+              <select id="cf-top" v-model="cfForm.op" class="cf-op flex-1">
+                <option v-for="o in cfOpList" :key="o.id" :value="o.id">{{ o.label }}</option>
+              </select>
+            </div>
+            <div class="flex items-center gap-6px">
+              <label class="text-12px text-muted w-52px" for="cf-text">文本</label>
+              <input id="cf-text" v-model="cfForm.text" class="cf-text flex-1" type="text" placeholder="要匹配的文字" @keydown.enter.prevent="doAddCF" />
+            </div>
+          </template>
+          <template v-else-if="cfForm.type === 'formula'">
+            <div class="flex items-center gap-6px">
+              <label class="text-12px text-muted w-52px" for="cf-formula">公式</label>
+              <input id="cf-formula" v-model="cfForm.formula" class="cf-formula flex-1" type="text" placeholder="=A1&gt;10（相对选区左上角）" @keydown.enter.prevent="doAddCF" />
+            </div>
+          </template>
+          <div class="flex items-center gap-6px">
+            <span class="text-12px text-muted w-52px">格式</span>
+            <button
+              v-for="c in CF_FILLS"
+              :key="c"
+              type="button"
+              class="cf-fill w-18px h-18px rounded-4px border border-solid border-black/10"
+              :class="{ 'is-on': cfForm.fill === c }"
+              :style="{ background: c }"
+              :title="'填充 ' + c"
+              :aria-label="'填充 ' + c"
+              :aria-pressed="cfForm.fill === c"
+              @mousedown.prevent
+              @click="cfForm.fill = cfForm.fill === c ? '' : c"
+            ></button>
+            <label class="flex items-center gap-3px text-12px ml-4px">
+              <input v-model="cfForm.bold" class="cf-bold" type="checkbox" />加粗
+            </label>
+          </div>
+          <div class="flex items-center gap-6px">
+            <label class="text-12px text-muted w-52px" for="cf-color">文字色</label>
+            <select id="cf-color" v-model="cfForm.color" class="cf-color flex-1">
+              <option value="">默认</option>
+              <option value="#b42318">红色</option>
+              <option value="#0e5c46">绿色</option>
+              <option value="#1d4ed8">蓝色</option>
+            </select>
+            <label class="flex items-center gap-3px text-12px">
+              <input v-model="cfForm.stopIfTrue" class="cf-stop" type="checkbox" />停止如果为真
+            </label>
+          </div>
+          <button type="button" class="fmt-item cf-add justify-center" @mousedown.prevent @click="doAddCF">
+            <span class="text-accent font-600">应用到当前选区</span>
+          </button>
+        </div>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
+        <div class="cf-list max-h-220px overflow-auto">
+          <div v-if="!cfRules.length" class="text-12px text-muted px-10px py-6px">当前工作表还没有条件格式规则</div>
+          <div v-for="(rule, i) in cfRules" :key="rule.id" class="cf-rule flex items-center gap-4px px-8px py-5px">
+            <span class="flex-1 min-w-0 text-12px truncate" :title="cfRangeLabel(rule) + ' ' + describeCF(rule)">{{ cfRangeLabel(rule) }} · {{ describeCF(rule) }}<template v-if="rule.stopIfTrue">（停止）</template></span>
+            <button type="button" class="cf-up text-12px px-4px" :disabled="i === 0" title="提高优先级" aria-label="提高优先级" @mousedown.prevent @click="doCFMove(rule.id, -1)">↑</button>
+            <button type="button" class="cf-down text-12px px-4px" :disabled="i === cfRules.length - 1" title="降低优先级" aria-label="降低优先级" @mousedown.prevent @click="doCFMove(rule.id, 1)">↓</button>
+            <button type="button" class="cf-toggle-stop text-12px px-4px" :class="{ 'text-accent': rule.stopIfTrue }" title="停止如果为真" :aria-pressed="rule.stopIfTrue" @mousedown.prevent @click="doCFStop(rule.id)">停</button>
+            <button type="button" class="cf-del text-12px px-4px" title="删除规则" aria-label="删除规则" @mousedown.prevent @click="doCFRemove(rule.id)">×</button>
+          </div>
+        </div>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
+        <button type="button" class="fmt-item cf-clear" :disabled="!cfRules.length" @mousedown.prevent @click="doCFClear">
+          <span class="flex-1 text-left">清除本表全部条件格式</span>
         </button>
       </div>
     </div>
