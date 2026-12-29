@@ -47,6 +47,26 @@ export function formatNumber(v, fmt) {
       return nf({ style: 'percent', maximumFractionDigits: 2 }).format(v);
     case 'currency':
       return nf({ style: 'currency', currency: 'CNY', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v);
+    case 'thousands':
+      return nf({ useGrouping: true, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v);
+    case 'accounting': {
+      const body = nf({ useGrouping: true, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(v));
+      if (v < 0) return `(¥ ${body})`;
+      if (v === 0) return '¥ -';
+      return `¥ ${body}`;
+    }
+    case 'date':
+      return formatDateSection(v, 'yyyy/m/d');
+    case 'datetime':
+      return formatDateSection(v, 'yyyy/m/d h:mm');
+    case 'time':
+      return formatDateSection(v, 'h:mm:ss');
+    case 'scientific':
+      return formatNumericSection(Math.abs(v), '0.00E+00', v < 0);
+    case 'fraction':
+      return formatFraction(v, '# ?/?');
+    case 'text':
+      return numberToText(v);
     case 'general': {
       // 常规：保留最多 12 位有效数字，去掉浮点噪声（0.1 + 0.2 → 0.3）
       const rounded = Number(v.toPrecision(12));
@@ -55,6 +75,7 @@ export function formatNumber(v, fmt) {
     }
     default:
       if (typeof fmt !== 'string' || /^general$/i.test(fmt.trim())) return formatNumber(v, 'general');
+      if (fmt.trim() === '@') return numberToText(v);
       return formatCustomNumber(v, fmt);
   }
 }
@@ -389,6 +410,109 @@ function formatNumericSection(absVal, sec, prefixSign) {
   return (prefixSign ? '-' : '') + prefix + body + suffix;
 }
 
+// 会计专用格式代码（xlsx 导出用；导入时据此识别回 accounting）
+export const ACCOUNTING_CODE = '_ "¥"* #,##0.00_ ;_ "¥"* -#,##0.00_ ;_ "¥"* "-"??_ ;_ @_ ';
+
+// 分数格式（如 "# ?/?"、"??/??"、"# ?/8"）：按分母上限找最接近的分数；带整数占位符时输出带分数
+function formatFraction(v, code) {
+  const m = /^(.*?)([#0?]+)\s*\/\s*(\d+|[?#0]+)/.exec(code);
+  if (!m) return formatNumber(v, 'general');
+  const wholeMode = /[#0?]/.test(m[1]);
+  const denTok = m[3];
+  const maxDen = /^\d+$/.test(denTok) ? Math.max(1, Number(denTok)) : Math.pow(10, denTok.length) - 1;
+  const abs = Math.abs(v);
+  const whole = wholeMode ? Math.floor(abs + 1e-12) : 0;
+  const frac = wholeMode ? abs - whole : abs;
+  let bestNum = 0;
+  let bestDen = 1;
+  let bestErr = Infinity;
+  for (let d = 1; d <= maxDen; d++) {
+    const n = Math.round(frac * d);
+    const err = Math.abs(frac - n / d);
+    if (err < bestErr - 1e-12) {
+      bestErr = err;
+      bestNum = n;
+      bestDen = d;
+      if (err < 1e-10) break;
+    }
+  }
+  const neg = v < 0 ? '-' : '';
+  if (wholeMode) {
+    if (bestNum === 0) return neg + String(whole);
+    const wholeStr = whole === 0 ? '' : String(whole) + ' ';
+    return `${neg}${wholeStr}${bestNum}/${bestDen}`;
+  }
+  const n = Math.round(abs * bestDen);
+  if (n === 0) return '0';
+  return `${neg}${n}/${bestDen}`;
+}
+
+// 自定义数字格式代码清洗：只允许数字占位、日期时间字母（ymdhs）、科学计数 E、引号字面量与常见符号
+export function isValidFmtCode(code) {
+  if (typeof code !== 'string') return false;
+  const s = code.trim();
+  if (!s || s.length > 80 || /[\u0000-\u001f]/.test(s)) return false;
+  const bare = s
+    .replace(/"[^"]*"/g, '')
+    .replace(/\\./g, '')
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/AM\/PM|A\/P|上午\/下午/gi, '')
+    .replace(/E[+-]/g, 'E');
+  return /^[0#?,.%％Ee+\-/:;@_*\s\ymdhsYMDHS¥￥$€£()]+$/.test(bare);
+}
+
+function fracDigitsOf(code) {
+  const dot = code.indexOf('.');
+  if (dot < 0) return 0;
+  let n = 0;
+  for (let i = dot + 1; i < code.length && /[0#?]/.test(code[i]); i++) n++;
+  return n;
+}
+
+function decimalCount(v) {
+  if (!Number.isFinite(v)) return 2;
+  const s = String(Math.abs(Number(v.toPrecision(12))));
+  const e = /e-(\d+)/.exec(s);
+  if (e) return Math.min(10, Number(e[1]));
+  const dot = s.indexOf('.');
+  return dot < 0 ? 0 : s.length - dot - 1;
+}
+
+// 增加 / 减少小数位：返回新的格式（命名格式或等价格式代码）；日期 / 文本 / 分数不适用时原样返回
+export function stepFormatDecimals(fmt, delta, value) {
+  const f = fmt === undefined || fmt === null || fmt === '' ? 'general' : fmt;
+  const d = delta >= 0 ? 1 : -1;
+  const build = (dec, grouping, prefix = '', suffix = '') => {
+    const n = Math.max(0, Math.min(10, dec));
+    return prefix + (grouping ? '#,##0' : '0') + (n > 0 ? '.' + '0'.repeat(n) : '') + suffix;
+  };
+  if (f === 'text' || f === 'fraction' || f === 'date' || f === 'datetime' || f === 'time') return f;
+  if (f === 'general') return build(decimalCount(value) + d, false);
+  if (f === 'integer') return build(d, false);
+  if (f === 'number' || f === 'thousands') return build(2 + d, true);
+  if (f === 'currency') return build(2 + d, true, '"¥"');
+  if (f === 'accounting') return d > 0 || 2 + d > 0 ? build(2 + d, true, '"¥"') : build(0, true, '"¥"');
+  if (f === 'percent') return build(2 + d, false, '', '%');
+  if (f === 'scientific') {
+    const n = Math.max(0, Math.min(10, 2 + d));
+    return '0' + (n > 0 ? '.' + '0'.repeat(n) : '') + 'E+00';
+  }
+  if (typeof f !== 'string') return f;
+  const bare = f.replace(/"[^"]*"/g, '').replace(/\\./g, '').replace(/\[[^\]]*\]/g, '');
+  if (/[ymdhs]/i.test(bare.replace(/[Ee][+-]/g, ''))) return f;
+  if (bare.includes('@')) return f;
+  const core = /[0#?][0#?,]*(?:\.[0#?]+)?/.exec(f);
+  if (!core) return f;
+  const cur = fracDigitsOf(core[0]);
+  const grouping = core[0].includes(',');
+  const next = Math.max(0, Math.min(10, cur + d));
+  const suffix = bare.includes('%') || bare.includes('％') ? '%' : '';
+  const prefixMatch = /^[^0#?]*/.exec(f);
+  const prefix = prefixMatch && /[¥￥$€£]/.test(prefixMatch[0]) ? prefixMatch[0] : '';
+  const rebuilt = (prefix ? '' : '') + (grouping ? '#,##0' : '0') + (next > 0 ? '.' + '0'.repeat(next) : '') + suffix;
+  return f.slice(0, core.index) + rebuilt + f.slice(core.index + core[0].length + (suffix && f[core.index + core[0].length] === suffix ? 1 : 0));
+}
+
 function formatCustomNumber(v, code) {
   const sections = splitFmtSections(String(code));
   const picked = pickFmtSection(v, sections);
@@ -397,6 +521,10 @@ function formatCustomNumber(v, code) {
   if (isDateFmtCode(picked.sec)) {
     if (picked.neg) return '#NUM!';
     return formatDateSection(absVal, picked.sec);
+  }
+  const bareSec = picked.sec.replace(/"[^"]*"/g, '').replace(/\\./g, '');
+  if (bareSec.includes('/') && /[0#?]\s*\/\s*(?:[0#?]+|\d+)/.test(bareSec)) {
+    return (picked.sign ? '-' : '') + formatFraction(absVal, picked.sec);
   }
   const out = formatNumericSection(absVal, picked.sec, picked.sign);
   if (out === null) return formatNumber(picked.sign ? -absVal : absVal, 'general');

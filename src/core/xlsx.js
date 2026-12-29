@@ -13,7 +13,7 @@
 //   - 冻结窗格、列宽（「字符数 × 7 + 5」换算成像素）、合并单元格与条件格式（cellIs / 文本 / 重复值 / 公式 + dxf 字体颜色填充）。
 // 只覆盖格纸用得到的子集（图表、图片、数据条 / 色阶 / 图标集等条件格式扩展导入时忽略）。
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
-import { keyOf, parseKey, clamp } from './utils.js';
+import { keyOf, parseKey, clamp, ACCOUNTING_CODE } from './utils.js';
 import { translateFormula } from './engine/index.js';
 
 // 与 stores/workbook.js 的网格尺寸 / 列宽常量保持一致（这里不直接引用 store，避免循环依赖）
@@ -92,9 +92,17 @@ function argbToHex(rgb) {
 // 其余自定义 / 日期格式代码从 166 起动态分配 id，与 FMT_EXPORT 的固定 id 不冲突
 const FMT_EXPORT = {
   number: { id: 4 },
+  thousands: { id: 4 },
   integer: { id: 3 },
   percent: { id: 164, code: '0.##%' },
   currency: { id: 165, code: '"¥"#,##0.00' },
+  accounting: { code: ACCOUNTING_CODE },
+  date: { id: 14 },
+  datetime: { id: 22 },
+  time: { id: 21 },
+  scientific: { id: 11 },
+  fraction: { id: 12 },
+  text: { id: 49 },
 };
 const CUSTOM_FMT_START = 166;
 
@@ -121,8 +129,9 @@ function buildXfOf(sheets) {
   const fmtIdOf = (fmt) => {
     if (!fmt || fmt === 'general') return 0;
     const named = FMT_EXPORT[fmt];
-    if (named) return named.code ? registerFmt(named.id, named.code) : named.id;
-    const code = String(fmt);
+    if (named && !named.code) return named.id;
+    if (named && named.code && named.id) return registerFmt(named.id, named.code);
+    const code = named ? named.code : String(fmt);
     if (numFmtByCode.has(code)) return numFmtByCode.get(code);
     let id = CUSTOM_FMT_START + numFmtByCode.size;
     while (id === 164 || id === 165 || numFmtById.has(id)) id++;
@@ -599,7 +608,9 @@ function richText(inner) {
 function fmtFromCode(code) {
   const raw = String(code ?? '').trim();
   if (!raw || /^general$/i.test(raw)) return null;
+  if (raw === '@') return 'text';
   const c = raw.split(';')[0]; // 先看正数段
+  if (/_\s*"|"\*\s|\*\s/.test(c)) return 'accounting';
   if (/[%％]/.test(c)) return 'percent';
   if (/[¥￥$€£]/.test(c)) return 'currency';
   // 去掉引号字面量、转义字符、[颜色]/[条件] 之类的方括号段（[h]/[m]/[s] 经过时间保留字母）
@@ -641,6 +652,12 @@ function fmtFromNumFmt(id, code) {
     case 9:
     case 10:
       return 'percent';
+    case 11:
+      return 'scientific';
+    case 12:
+      return 'fraction';
+    case 49:
+      return 'text';
     default:
       return null;
   }

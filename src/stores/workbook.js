@@ -1,7 +1,7 @@
 // 工作簿状态仓库：单元格数据、选区、撤销重做、剪贴板、本地持久化
 // 纯逻辑（不依赖 DOM），可以在 Node 里配合 localStorage 垫片做单元测试。
 import { reactive, computed, watch, nextTick } from 'vue';
-import { keyOf, parseKey, clamp, displayOf, parseDelimited, toTSV, colName } from '../core/utils.js';
+import { keyOf, parseKey, clamp, displayOf, parseDelimited, toTSV, colName, isValidFmtCode, stepFormatDecimals } from '../core/utils.js';
 import { evaluateWorkbook, translateFormula, shiftFormulaRefs, moveFormulaRefs } from '../core/engine/index.js';
 import { parseCSV, toCSV, withBOM, safeFileName, sheetNameFromFile } from '../core/csv.js';
 import { buildXLSX, readXLSX } from '../core/xlsx.js';
@@ -291,7 +291,7 @@ function getStorage() {
   }
 }
 
-const FMT_KEYS = ['general', 'number', 'integer', 'percent', 'currency'];
+const FMT_KEYS = ['general', 'number', 'integer', 'percent', 'currency', 'thousands', 'accounting', 'date', 'datetime', 'time', 'scientific', 'fraction', 'text'];
 const HEX = /^#[0-9a-fA-F]{6}$/;
 export const BORDER_STYLES = ['thin', 'medium', 'thick', 'dashed', 'dotted', 'double'];
 export const BORDER_DEFAULT_COLOR = '#1b2a23';
@@ -340,7 +340,7 @@ export function sanitizeStyle(s) {
   else if (typeof s.fmt === 'string') {
     // 受控的自定义数字格式 / 日期格式代码（来自 xlsx 导入）：限长、去掉控制字符
     const fmt = s.fmt.trim();
-    if (fmt && fmt.length <= 80 && !/[\u0000-\u001f]/.test(fmt) && !/[bcfgijklnoqrtuvwxz]/i.test(fmt)) out.fmt = fmt;
+    if (isValidFmtCode(fmt)) out.fmt = fmt;
   }
   return Object.keys(out).length ? out : null;
 }
@@ -1375,6 +1375,28 @@ export function setStyle(r, c, patch) {
     const merged = { ...((cell && cell.style) || {}), ...patch };
     for (const k of Object.keys(merged)) if (merged[k] === null || merged[k] === undefined || merged[k] === false) delete merged[k];
     styleCell(state.cells, r, c, merged);
+  });
+}
+
+// 增加 / 减少小数位：按选区每格当前格式与值调整小数位数，一次撤销
+export function stepDecimals(delta) {
+  const d = delta >= 0 ? 1 : -1;
+  const { r1, r2, c1, c2 } = selBounds.value;
+  return transact(() => {
+    for (let r = r1; r <= r2; r++) {
+      for (let c = c1; c <= c2; c++) {
+        const key = keyOf(r, c);
+        const cell = state.cells[key];
+        if (!cell) continue;
+        const cur = (cell.style && cell.style.fmt) || 'general';
+        const v = results.value[key] ? results.value[key].value : null;
+        const next = stepFormatDecimals(cur, d, typeof v === 'number' ? v : null);
+        const merged = { ...(cell.style || {}) };
+        if (!next || next === 'general') delete merged.fmt;
+        else merged.fmt = next;
+        styleCell(state.cells, r, c, merged);
+      }
+    }
   });
 }
 

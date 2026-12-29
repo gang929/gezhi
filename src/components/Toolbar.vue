@@ -13,6 +13,7 @@ import {
   redo,
   toggleStyleOnSelection,
   applyStyleToSelection,
+  stepDecimals,
   clearSelectionFormatting,
   setDefaultFont,
   DEFAULT_FONT,
@@ -46,7 +47,7 @@ import {
   openFind,
   closeFind,
 } from '../stores/workbook.js';
-import { displayOf } from '../core/utils.js';
+import { displayOf, isValidFmtCode } from '../core/utils.js';
 import { describeCF, cfRangeLabel } from '../core/cf.js';
 import { focusGrid, registerPanelCloser } from '../core/bridge.js';
 import Icon from './Icon.vue';
@@ -55,10 +56,22 @@ const FORMATS = [
   { id: 'general', label: '常规', sample: '' },
   { id: 'number', label: '数值', sample: '1,234.00' },
   { id: 'integer', label: '整数', sample: '1,235' },
+  { id: 'thousands', label: '千位分隔', sample: '1,234.00' },
   { id: 'percent', label: '百分比', sample: '12.3%' },
   { id: 'currency', label: '货币', sample: '¥1,234.00' },
+  { id: 'accounting', label: '会计专用', sample: '¥ 1,234.00' },
+  { id: 'date', label: '日期', sample: '2026/12/29' },
+  { id: 'datetime', label: '日期时间', sample: '2026/12/29 12:00' },
+  { id: 'time', label: '时间', sample: '12:00:00' },
+  { id: 'fraction', label: '分数', sample: '1 1/2' },
+  { id: 'scientific', label: '科学计数', sample: '1.23E+04' },
+  { id: 'text', label: '文本', sample: '@' },
 ];
-const fmtLabel = (id) => (FORMATS.find((f) => f.id === id) || FORMATS[0]).label;
+const fmtLabel = (id) => {
+  const hit = FORMATS.find((f) => f.id === id);
+  if (hit) return hit.label;
+  return id && id !== 'general' ? '自定义' : '常规';
+};
 
 const FONT_FAMILIES = ['宋体', '黑体', '微软雅黑', '楷体', 'Arial', 'Times New Roman', 'Courier New'];
 const BORDER_LINES = [
@@ -320,6 +333,34 @@ function doFreeze(kind) {
 function pickFormat(id) {
   applyStyleToSelection({ fmt: id === 'general' ? null : id });
   openPanel.value = null;
+  focusGrid();
+}
+const customFmt = ref('');
+const customFmtError = ref('');
+watch(openPanel, (p) => {
+  if (p === 'fmt') {
+    const cur = fmt.value;
+    customFmt.value = FORMATS.some((f) => f.id === cur) ? '' : cur;
+    customFmtError.value = '';
+  }
+});
+function applyCustomFmt() {
+  const code = String(customFmt.value || '').trim();
+  if (!code) {
+    customFmtError.value = '请输入格式代码';
+    return;
+  }
+  if (!isValidFmtCode(code)) {
+    customFmtError.value = '格式代码无效';
+    return;
+  }
+  applyStyleToSelection({ fmt: code });
+  customFmtError.value = '';
+  openPanel.value = null;
+  focusGrid();
+}
+function doStepDecimals(delta) {
+  stepDecimals(delta);
   focusGrid();
 }
 
@@ -841,7 +882,12 @@ watch(activeKey, () => {
         <span>{{ fmtLabel(fmt) }}</span>
         <Icon name="chevronDown" :size="14" :stroke="2" />
       </button>
-      <div v-if="openPanel === 'fmt'" class="tb-panel min-w-220px" role="listbox" aria-label="数字格式">
+      <div v-if="openPanel === 'fmt'" class="tb-panel min-w-240px" role="listbox" aria-label="数字格式">
+        <div class="tb-fmt-row">
+          <button type="button" class="fmt-item tb-dec-dec" title="减少小数位" @mousedown.prevent @click="doStepDecimals(-1)">.0 → .</button>
+          <button type="button" class="fmt-item tb-dec-inc" title="增加小数位" @mousedown.prevent @click="doStepDecimals(1)">. → .0</button>
+        </div>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
         <button
           v-for="f in FORMATS"
           :key="f.id"
@@ -857,6 +903,12 @@ watch(activeKey, () => {
           <span class="flex-1 text-left">{{ f.label }}</span>
           <span v-if="f.sample" class="font-mono text-12px text-ink-3 tabular-nums">{{ f.sample }}</span>
         </button>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
+        <div class="tb-fmt-row">
+          <input v-model="customFmt" class="tb-custom-fmt flex-1" type="text" placeholder="自定义格式，如 #,##0.00" aria-label="自定义格式代码" @keydown.enter.prevent="applyCustomFmt" />
+          <button type="button" class="fmt-item tb-custom-fmt-apply" @mousedown.prevent @click="applyCustomFmt">应用</button>
+        </div>
+        <div v-if="customFmtError" class="tb-fmt-error">{{ customFmtError }}</div>
       </div>
     </div>
 
