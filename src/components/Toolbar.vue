@@ -57,6 +57,11 @@ import {
   openSortDialog,
   openAdvancedFilterDialog,
   openDataValidationDialog,
+  openRemoveDuplicatesDialog,
+  openTextToColumnsDialog,
+  openSeriesDialog,
+  openCellsDialog,
+  flashFill,
 } from '../stores/workbook.js';
 import { displayOf, isValidFmtCode } from '../core/utils.js';
 import { describeCF, cfRangeLabel } from '../core/cf.js';
@@ -249,7 +254,30 @@ function doOpenAdvFilter() {
   openAdvancedFilterDialog();
 }
 
-const openPanel = ref(null); // 'fmt' | 'color' | 'fill' | 'cells' | 'freeze' | 'sort' | null
+// 数据整理面板：删除重复项 / 分列 / 快速填充 / 序列 / 插入删除单元格
+function doOpenDup() {
+  openPanel.value = null;
+  openRemoveDuplicatesDialog();
+}
+function doOpenT2C() {
+  openPanel.value = null;
+  openTextToColumnsDialog();
+}
+function doOpenSeries() {
+  openPanel.value = null;
+  openSeriesDialog();
+}
+function doFlashFill() {
+  openPanel.value = null;
+  flashFill();
+  focusGrid();
+}
+function doOpenCellsDialog(mode) {
+  openPanel.value = null;
+  openCellsDialog(mode);
+}
+
+const openPanel = ref(null); // 'fmt' | 'color' | 'fill' | 'cells' | 'freeze' | 'sort' | 'clean' | null
 const rootEl = ref(null);
 
 function togglePanel(name) {
@@ -594,6 +622,46 @@ watch(activeKey, () => {
       @click="doOpenDataValidation"
     ><span>数据验证</span></button>
 
+    <!-- 数据整理：删除重复项 / 分列 / 快速填充 / 序列 / 插入删除单元格 -->
+    <div class="relative">
+      <button
+        type="button"
+        class="fmt-btn tb-clean-btn"
+        :class="{ 'is-open': openPanel === 'clean' }"
+        title="数据整理"
+        aria-label="数据整理"
+        aria-haspopup="true"
+        :aria-expanded="openPanel === 'clean'"
+        @mousedown.prevent
+        @click="togglePanel('clean')"
+      >
+        <span>数据整理</span>
+        <Icon name="chevronDown" :size="14" :stroke="2" />
+      </button>
+      <div v-if="openPanel === 'clean'" class="tb-panel tb-clean-panel min-w-240px" role="group" aria-label="数据整理">
+        <button type="button" class="fmt-item tb-dup-btn" @mousedown.prevent @click="doOpenDup">
+          <span class="flex-1 text-left">删除重复项…</span>
+        </button>
+        <button type="button" class="fmt-item tb-t2c-btn" @mousedown.prevent @click="doOpenT2C">
+          <span class="flex-1 text-left">分列…</span>
+        </button>
+        <button type="button" class="fmt-item tb-flash-btn" @mousedown.prevent @click="doFlashFill">
+          <span class="flex-1 text-left">快速填充</span>
+          <span class="text-12px text-muted">Ctrl+E</span>
+        </button>
+        <button type="button" class="fmt-item tb-series-btn" @mousedown.prevent @click="doOpenSeries">
+          <span class="flex-1 text-left">序列…</span>
+        </button>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
+        <button type="button" class="fmt-item tb-ins-cells-btn" @mousedown.prevent @click="doOpenCellsDialog('insert')">
+          <span class="flex-1 text-left">插入单元格…</span>
+        </button>
+        <button type="button" class="fmt-item tb-del-cells-btn" @mousedown.prevent @click="doOpenCellsDialog('delete')">
+          <span class="flex-1 text-left">删除单元格…</span>
+        </button>
+      </div>
+    </div>
+
     <span class="tb-sep" aria-hidden="true"></span>
 
     <!-- 冻结窗格：冻结首行 / 首列 / 按活动格 / 取消 -->
@@ -841,6 +909,13 @@ watch(activeKey, () => {
         <button type="button" class="fmt-item fmt-item-danger" @mousedown.prevent @click="doGridOp('colsDelete')">
           <span class="w-16px inline-flex justify-center text-danger"><Icon name="colDelete" :size="16" :stroke="1.8" /></span>
           <span class="flex-1 text-left">删除 {{ colCount }} 列</span>
+        </button>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
+        <button type="button" class="fmt-item tb-panel-ins-cells" @mousedown.prevent @click="doOpenCellsDialog('insert')">
+          <span class="flex-1 text-left">插入单元格…</span>
+        </button>
+        <button type="button" class="fmt-item fmt-item-danger tb-panel-del-cells" @mousedown.prevent @click="doOpenCellsDialog('delete')">
+          <span class="flex-1 text-left">删除单元格…</span>
         </button>
       </div>
     </div>

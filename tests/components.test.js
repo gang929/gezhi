@@ -292,6 +292,8 @@ describe('组件：工具栏', () => {
       '在左侧插入 1 列',
       '在右侧插入 1 列',
       '删除 1 列',
+      '插入单元格…',
+      '删除单元格…',
     ]);
     await items[0].trigger('click');
     await nextTick();

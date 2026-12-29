@@ -544,7 +544,8 @@ describe('Grid 单元格右键菜单', () => {
     const top = parseFloat(menu.style.top);
     expect(left).toBeGreaterThanOrEqual(108);
     expect(left).toBeLessThanOrEqual(900 - 224 - 6);
-    expect(top).toBeGreaterThanOrEqual(58);
+    // 单元格菜单项增多后可超出视口高度，此时按视口边距（6px）夹取并允许滚动
+    expect(top).toBeGreaterThanOrEqual(6);
     expect(top).toBeLessThanOrEqual(550 - 6 - 60);
     expect(menuItem('复制')).toBeTruthy();
     // Esc 关闭

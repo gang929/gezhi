@@ -75,6 +75,8 @@ import {
   openSortDialog,
   openAdvancedFilterDialog,
   openDataValidationDialog,
+  openCellsDialog,
+  flashFill,
   validationAt,
   listItemsFor,
   setValidatedValue,
@@ -1370,6 +1372,8 @@ function cellMenuItems() {
     { id: 'colsRight', label: '在右侧插入列' },
     { id: 'rowsDelete', label: '删除行', danger: true },
     { id: 'colsDelete', label: '删除列', danger: true },
+    { id: 'insCells', label: '插入单元格…' },
+    { id: 'delCells', label: '删除单元格…' },
     sep(),
     { id: 'clear', label: '清除内容', shortcut: 'Delete' },
     { id: 'clearFmt', label: '清除格式' },
@@ -1387,6 +1391,8 @@ function cellMenuItems() {
     { id: 'advFilter', label: '高级筛选…' },
     sep(),
     { id: 'validation', label: '数据验证…' },
+    sep(),
+    { id: 'flashFill', label: '快速填充', shortcut: 'Ctrl+E' },
   ];
 }
 
@@ -1495,7 +1501,13 @@ function onCtxSelect(id) {
     } else if (id === 'validation') {
       openDataValidationDialog();
       return;
-    }
+    } else if (id === 'insCells') {
+      openCellsDialog('insert');
+      return;
+    } else if (id === 'delCells') {
+      openCellsDialog('delete');
+      return;
+    } else if (id === 'flashFill') flashFill();
   } else if (kind === 'row') {
     if (id === 'rowsAbove') insertRows(b.r1, rowCount);
     else if (id === 'rowsBelow') insertRows(b.r2 + 1, rowCount);

@@ -20,6 +20,17 @@ import {
 } from '../core/validation.js';
 import { focusGrid, revealCell, dismissPanels } from '../core/bridge.js';
 import {
+  parseT2CConfig,
+  splitLine,
+  rowSignature,
+  findDuplicateRows,
+  inferFlashFill,
+  sanitizeSeriesConfig,
+  seriesValues,
+  shiftCellBlock,
+  SERIES_LIMIT,
+} from '../core/dataclean.js';
+import {
   CUSTOM_LISTS,
   sanitizeCustomLists,
   sanitizeCriterion,
@@ -161,6 +172,10 @@ export const ui = reactive({
   advFilterDialog: false, // 「高级筛选」对话框是否打开
   dvDialog: false, // 「数据验证」对话框是否打开
   circleInvalid: false, // 是否圈释无效数据（数据验证）
+  dupDialog: false, // 「删除重复项」对话框是否打开
+  t2cDialog: false, // 「分列」对话框是否打开
+  seriesDialog: false, // 「序列」对话框是否打开
+  cellsDialog: '', // 「插入 / 删除单元格」对话框：'' | 'insert' | 'delete'
 });
 
 // 内部剪贴板是响应式的：复制后网格要在源区域画一圈流动虚线
@@ -815,6 +830,10 @@ export function resetTransient() {
   ui.advFilterDialog = false;
   ui.dvDialog = false;
   ui.circleInvalid = false;
+  ui.dupDialog = false;
+  ui.t2cDialog = false;
+  ui.seriesDialog = false;
+  ui.cellsDialog = '';
   clip.data = null;
   clip.sysText = null;
   ui.anchor.r = 0;
@@ -2006,6 +2025,457 @@ export function setValidatedValue(r, c, raw) {
     }
   }
   return setRaw(r, c, text);
+}
+
+
+// ---------- 数据整理（批次 2 第 15 项） ----------
+// 删除重复项、分列、快速填充、序列对话框、插入 / 删除单元格（右移 / 下移）。
+// 对话框开关统一先提交编辑、退出格式刷与绘制边框。
+function prepareDataCleanDialog() {
+  if (ui.editing) commitEditing(0);
+  ui.formatPainter = null;
+  ui.borderPaint = null;
+}
+
+export function openRemoveDuplicatesDialog() {
+  prepareDataCleanDialog();
+  ui.dupDialog = true;
+  return true;
+}
+export function closeRemoveDuplicatesDialog() {
+  if (!ui.dupDialog) return false;
+  ui.dupDialog = false;
+  return true;
+}
+
+export function openTextToColumnsDialog() {
+  prepareDataCleanDialog();
+  ui.t2cDialog = true;
+  return true;
+}
+export function closeTextToColumnsDialog() {
+  if (!ui.t2cDialog) return false;
+  ui.t2cDialog = false;
+  return true;
+}
+
+export function openSeriesDialog() {
+  prepareDataCleanDialog();
+  ui.seriesDialog = true;
+  return true;
+}
+export function closeSeriesDialog() {
+  if (!ui.seriesDialog) return false;
+  ui.seriesDialog = false;
+  return true;
+}
+
+export function openCellsDialog(mode = 'insert') {
+  if (mode !== 'insert' && mode !== 'delete') return false;
+  prepareDataCleanDialog();
+  ui.cellsDialog = mode;
+  return true;
+}
+export function closeCellsDialog() {
+  if (!ui.cellsDialog) return false;
+  ui.cellsDialog = '';
+  return true;
+}
+
+// 删除重复项：按选中列比较（去首尾空格、忽略大小写），保留每组第一条；保留行上移（含样式），
+// 选区数据区其余行清空。含合并区时拒绝；一步撤销。opts = { range?, columns?, hasHeader? }
+export function removeDuplicates(opts = {}) {
+  const src = opts && typeof opts === 'object' ? opts : {};
+  const range = src.range ? { ...src.range } : actionRange();
+  if (!range) return false;
+  const b = { ...range };
+  if (rangeHasMerge(b)) {
+    toast('选区包含合并单元格，无法删除重复项');
+    return false;
+  }
+  if (b.r1 === b.r2) {
+    toast('请选择至少两行数据（可包含标题行）');
+    return false;
+  }
+  let cols = Array.isArray(src.columns)
+    ? src.columns.map(Number).filter((c) => Number.isInteger(c) && c >= b.c1 && c <= b.c2)
+    : [];
+  if (!cols.length) cols = Array.from({ length: b.c2 - b.c1 + 1 }, (_, i) => b.c1 + i);
+  cols = [...new Set(cols)].sort((x, y) => x - y);
+  if (!cols.length) {
+    toast('请至少勾选一列作为比较依据');
+    return false;
+  }
+  const hasHeader = !!src.hasHeader;
+  const first = hasHeader ? b.r1 + 1 : b.r1;
+  if (first > b.r2) {
+    toast('没有可比较的数据行');
+    return false;
+  }
+  const res = results.value;
+  const cells = state.cells;
+  const keys = [];
+  for (let r = first; r <= b.r2; r++) {
+    keys.push(rowSignature(cols.map((c) => cellInfoAt(cells, res, r, c).display.trim())));
+  }
+  const { keep, removed } = findDuplicateRows(keys);
+  if (!removed.length) {
+    toast('未发现重复项');
+    return true;
+  }
+  if (ui.editing) commitEditing(0);
+  const ok = transact(() => {
+    const sheet = activeSheet();
+    if (!sheet) return;
+    const out = { ...sheet.cells };
+    for (let r = first; r <= b.r2; r++) {
+      for (let c = b.c1; c <= b.c2; c++) delete out[keyOf(r, c)];
+    }
+    keep.forEach((srcIdx, dstIdx) => {
+      const sr = first + srcIdx;
+      const dr = first + dstIdx;
+      for (let c = b.c1; c <= b.c2; c++) {
+        const cell = cells[keyOf(sr, c)];
+        if (cell) out[keyOf(dr, c)] = clone(cell);
+      }
+    });
+    sheet.cells = out;
+  });
+  if (!ok) return false;
+  toast(`已删除 ${removed.length} 个重复项，保留 ${keep.length} 个唯一值`);
+  return true;
+}
+
+// 分列的源范围：多格选区直接用选区；单格时取该列上下连续的非空数据块
+function t2cSourceRange() {
+  const b = selBounds.value;
+  if (!(b.r1 === b.r2 && b.c1 === b.c2)) return { ...b };
+  const has = (r) => {
+    const cell = state.cells[keyOf(r, b.c1)];
+    return !!(cell && cell.raw !== undefined && cell.raw !== null && cell.raw !== '');
+  };
+  if (!has(b.r1)) return { ...b };
+  let r1 = b.r1;
+  let r2 = b.r1;
+  while (r1 > 0 && has(r1 - 1)) r1--;
+  while (r2 < ROWS - 1 && has(r2 + 1)) r2++;
+  return { r1, c1: b.c1, r2, c2: b.c1 };
+}
+export function t2cTargetRange() {
+  return t2cSourceRange();
+}
+
+// 分列（分隔符 / 固定宽度）：只对一列操作，按显示文本拆分后从该列起向右写入（样式随源格），
+// 覆盖目标区合并格；遇到停止样式的数据验证不合规目标格跳过并提示数量；一步撤销。
+export function textToColumns(opts = {}) {
+  const parsed = parseT2CConfig(opts);
+  if (!parsed.ok) {
+    toast(parsed.error);
+    return false;
+  }
+  const config = parsed.config;
+  const range = opts && opts.range ? { ...opts.range } : t2cSourceRange();
+  if (range.c1 !== range.c2) {
+    toast('分列只能处理一列，请选择单列单元格');
+    return false;
+  }
+  if (range.r1 > range.r2 || range.c1 < 0 || range.c2 >= COLS) return false;
+  const c0 = range.c1;
+  const res = results.value;
+  const cells = state.cells;
+  const rowsData = [];
+  for (let r = range.r1; r <= range.r2; r++) {
+    const text = cellInfoAt(cells, res, r, c0).display;
+    if (text === '') continue;
+    const parts = splitLine(text, config);
+    if (!parts.length) continue;
+    rowsData.push({ r, parts, style: cells[keyOf(r, c0)] && cells[keyOf(r, c0)].style });
+  }
+  if (!rowsData.length) {
+    toast('没有可分列的数据');
+    return false;
+  }
+  const maxParts = Math.max(...rowsData.map((x) => x.parts.length));
+  if (maxParts > 200) {
+    toast('分列后的列数过多（最多 200 列）');
+    return false;
+  }
+  if (c0 + maxParts > COLS) {
+    toast('分列后会超出表格范围，请先清理右侧数据');
+    return false;
+  }
+  let skipped = 0;
+  const writes = [];
+  for (const x of rowsData) {
+    for (let i = 0; i < x.parts.length; i++) {
+      const raw = x.parts[i];
+      if (raw !== '' && dvBlocksWrite(x.r, c0 + i, raw)) {
+        skipped += 1;
+        continue;
+      }
+      writes.push({ r: x.r, c: c0 + i, raw, style: x.style });
+    }
+  }
+  if (!writes.length) {
+    dvSkipToast(skipped);
+    return false;
+  }
+  if (ui.editing) commitEditing(0);
+  transact(() => {
+    const sheet = activeSheet();
+    if (!sheet) return;
+    clearMergesIn(sheet, range.r1, c0, range.r2, c0 + maxParts - 1);
+    for (const w of writes) putCell(sheet.cells, w.r, w.c, w.raw, w.style);
+  });
+  ui.anchor.r = range.r1;
+  ui.anchor.c = c0;
+  ui.focus.r = range.r2;
+  ui.focus.c = c0 + maxParts - 1;
+  dvSkipToast(skipped);
+  return true;
+}
+
+// 快速填充（Flash Fill）：以目标列中已有的非空单元格为示例，左侧连续非空列作为源列，
+// 推断变换后填入目标列空白格（结果为文本）。单格选区时上下扩展到左侧列或目标列有内容的连续行。
+export function flashFill() {
+  const b = selBounds.value;
+  if (b.c1 !== b.c2) {
+    toast('请选择目标列中的单元格（示例写在目标列）');
+    return false;
+  }
+  const targetCol = b.c1;
+  if (targetCol === 0) {
+    toast('目标列左侧需要有源数据列');
+    return false;
+  }
+  const res = results.value;
+  const cells = state.cells;
+  const textAt = (r, c) => cellInfoAt(cells, res, r, c).display.trim();
+  let r1 = b.r1;
+  let r2 = b.r2;
+  if (r1 === r2) {
+    const hasDataRow = (r) => textAt(r, targetCol) !== '' || textAt(r, targetCol - 1) !== '';
+    while (r1 > 0 && hasDataRow(r1 - 1)) r1--;
+    while (r2 < ROWS - 1 && hasDataRow(r2 + 1)) r2++;
+  }
+  if (r2 - r1 + 1 > 5000) {
+    toast('快速填充的数据行过多（最多 5000 行）');
+    return false;
+  }
+  const colHas = (c) => {
+    for (let r = r1; r <= r2; r++) if (textAt(r, c) !== '') return true;
+    return false;
+  };
+  const srcCols = [];
+  for (let c = targetCol - 1; c >= 0 && srcCols.length < 8; c--) {
+    if (!colHas(c)) break;
+    srcCols.unshift(c);
+  }
+  if (!srcCols.length) {
+    toast('目标列左侧需要有源数据列');
+    return false;
+  }
+  const inputsOf = (r) => srcCols.map((c) => textAt(r, c));
+  const examples = [];
+  let exampleStyle = undefined;
+  for (let r = r1; r <= r2; r++) {
+    const target = textAt(r, targetCol);
+    if (target === '') continue;
+    const cell = cells[keyOf(r, targetCol)];
+    if (cell && typeof cell.raw === 'string' && cell.raw[0] === '=') continue;
+    examples.push({ inputs: inputsOf(r), output: target });
+    if (exampleStyle === undefined && cell && cell.style) exampleStyle = cell.style;
+  }
+  if (!examples.length) {
+    toast('请先在目标列输入一个示例，再快速填充');
+    return false;
+  }
+  const model = inferFlashFill(examples);
+  if (!model) {
+    toast('无法从示例推断填充规则，请补充或调整示例');
+    return false;
+  }
+  const writes = [];
+  let skipped = 0;
+  for (let r = r1; r <= r2; r++) {
+    if (textAt(r, targetCol) !== '') continue;
+    const ins = inputsOf(r);
+    if (ins.every((x) => x === '')) continue;
+    const out = model.apply(ins);
+    if (out === '') continue;
+    if (dvBlocksWrite(r, targetCol, out)) {
+      skipped += 1;
+      continue;
+    }
+    writes.push({ r, out });
+  }
+  if (!writes.length) {
+    dvSkipToast(skipped);
+    if (!skipped) toast('目标列没有需要填充的空白单元格');
+    return false;
+  }
+  if (ui.editing) commitEditing(0);
+  const ok = transact(() => {
+    const sheet = activeSheet();
+    if (!sheet) return;
+    clearMergesIn(sheet, r1, targetCol, r2, targetCol);
+    for (const w of writes) putCell(sheet.cells, w.r, targetCol, w.out, exampleStyle);
+  });
+  if (!ok) return false;
+  toast(`已快速填充 ${writes.length} 个单元格（${model.label}）`);
+  dvSkipToast(skipped); // 有跳过时以跳过计数提示为准
+  return true;
+}
+
+// 序列：按选区方向（按列 = 每列顶部连续数值作为初始值向下填；按行 = 每行左侧连续数值向右填），
+// 用等差 / 等比 / 日期 / 自动填充生成其余格子的值（数字文本，格式沿用最后一个初始值）；一步撤销。
+export function applySeries(opts = {}) {
+  const parsed = sanitizeSeriesConfig(opts);
+  if (!parsed.ok) {
+    toast(parsed.error);
+    return false;
+  }
+  const cfg = parsed.config;
+  const b = selBounds.value;
+  if (b.r1 === b.r2 && b.c1 === b.c2) {
+    toast('请先选中要填充的序列区域（至少两个单元格）');
+    return false;
+  }
+  if (ui.editing) commitEditing(0);
+  const cells = state.cells;
+  const numAt = (r, c) => pureNumberOf(cells[keyOf(r, c)]);
+  const plan = [];
+  let hasSeed = false;
+  let skipped = 0;
+
+  if (cfg.seriesIn === 'cols') {
+    for (let c = b.c1; c <= b.c2; c++) {
+      const seeds = [];
+      let r = b.r1;
+      for (; r <= b.r2; r++) {
+        const n = numAt(r, c);
+        if (n === null) break;
+        seeds.push(n);
+      }
+      if (!seeds.length) continue;
+      hasSeed = true;
+      if (r > b.r2) continue;
+      const count = b.r2 - r + 1;
+      const vals = seriesValues(seeds, cfg, count);
+      const styleCell = cells[keyOf(r - 1, c)];
+      for (let i = 0; i < vals.length && r + i <= b.r2; i++) {
+        const raw = formatSeriesNumber(vals[i]);
+        if (dvBlocksWrite(r + i, c, raw)) {
+          skipped += 1;
+          continue;
+        }
+        plan.push({ r: r + i, c, raw, style: styleCell && styleCell.style });
+      }
+    }
+  } else {
+    for (let r = b.r1; r <= b.r2; r++) {
+      const seeds = [];
+      let c = b.c1;
+      for (; c <= b.c2; c++) {
+        const n = numAt(r, c);
+        if (n === null) break;
+        seeds.push(n);
+      }
+      if (!seeds.length) continue;
+      hasSeed = true;
+      if (c > b.c2) continue;
+      const count = b.c2 - c + 1;
+      const vals = seriesValues(seeds, cfg, count);
+      const styleCell = cells[keyOf(r, c - 1)];
+      for (let i = 0; i < vals.length && c + i <= b.c2; i++) {
+        const raw = formatSeriesNumber(vals[i]);
+        if (dvBlocksWrite(r, c + i, raw)) {
+          skipped += 1;
+          continue;
+        }
+        plan.push({ r, c: c + i, raw, style: styleCell && styleCell.style });
+      }
+    }
+  }
+  if (!hasSeed) {
+    toast('请在选区起始处填写数值');
+    return false;
+  }
+  if (!plan.length) {
+    dvSkipToast(skipped);
+    if (!skipped) toast('序列没有可填充的值（请检查步长、终止值或初始值）');
+    return false;
+  }
+  transact(() => {
+    const sheet = activeSheet();
+    if (!sheet) return;
+    for (const w of plan) putCell(sheet.cells, w.r, w.c, w.raw, w.style);
+  });
+  dvSkipToast(skipped);
+  return true;
+}
+
+// 插入单元格：'right' 活动格右移 / 'down' 活动格下移。范围所在行（或列）碰到合并区时拒绝。
+export function insertCells(dir) {
+  if (dir !== 'right' && dir !== 'down') return false;
+  if (ui.editing) commitEditing(0);
+  const sheet = activeSheet();
+  if (!sheet) return false;
+  const b = selBounds.value;
+  const merges = sheet.merges || [];
+  const bandHit = merges.some((m) =>
+    dir === 'right' ? m.r1 <= b.r2 && m.r2 >= b.r1 : m.c1 <= b.c2 && m.c2 >= b.c1
+  );
+  if (rangeHasMerge(b) || bandHit) {
+    toast('选区所在的行或列包含合并单元格，无法插入单元格');
+    return false;
+  }
+  const moved = shiftCellBlock(sheet.cells, b, dir, 'insert', ROWS, COLS);
+  if (!moved.ok) {
+    toast(
+      dir === 'right'
+        ? `向右移动会超出表格范围（最多 ${COLS} 列），请先清理右侧数据`
+        : `向下移动会超出表格范围（最多 ${ROWS} 行），请先清理底部数据`
+    );
+    return false;
+  }
+  transact(() => {
+    const s = activeSheet();
+    if (s) s.cells = moved.cells;
+  });
+  ui.anchor.r = b.r1;
+  ui.anchor.c = b.c1;
+  ui.focus.r = b.r2;
+  ui.focus.c = b.c2;
+  return true;
+}
+
+// 删除单元格：'left' 右侧左移 / 'up' 下方上移。没有任何变化时不产生撤销步骤，仍返回 true。
+export function deleteCells(dir) {
+  if (dir !== 'left' && dir !== 'up') return false;
+  if (ui.editing) commitEditing(0);
+  const sheet = activeSheet();
+  if (!sheet) return false;
+  const b = selBounds.value;
+  const merges = sheet.merges || [];
+  const bandHit = merges.some((m) =>
+    dir === 'left' ? m.r1 <= b.r2 && m.r2 >= b.r1 : m.c1 <= b.c2 && m.c2 >= b.c1
+  );
+  if (rangeHasMerge(b) || bandHit) {
+    toast('选区所在的行或列包含合并单元格，无法删除单元格');
+    return false;
+  }
+  const moved = shiftCellBlock(sheet.cells, b, dir, 'delete', ROWS, COLS);
+  if (!moved.ok) return false;
+  transact(() => {
+    const s = activeSheet();
+    if (s) s.cells = moved.cells;
+  });
+  ui.anchor.r = b.r1;
+  ui.anchor.c = b.c1;
+  ui.focus.r = b.r2;
+  ui.focus.c = b.c2;
+  return true;
 }
 
 // ---------- 合并单元格 ----------

@@ -12,7 +12,11 @@ import FormatCellsDialog from './components/FormatCellsDialog.vue';
 import SortDialog from './components/SortDialog.vue';
 import AdvancedFilterDialog from './components/AdvancedFilterDialog.vue';
 import DataValidationDialog from './components/DataValidationDialog.vue';
-import { ui, find, openFind, closeFind, openFormatDialog, toggleAutoFilter } from './stores/workbook.js';
+import RemoveDuplicatesDialog from './components/RemoveDuplicatesDialog.vue';
+import TextToColumnsDialog from './components/TextToColumnsDialog.vue';
+import SeriesDialog from './components/SeriesDialog.vue';
+import CellsShiftDialog from './components/CellsShiftDialog.vue';
+import { ui, find, openFind, closeFind, openFormatDialog, toggleAutoFilter, flashFill } from './stores/workbook.js';
 import { focusGrid, dismissPanels, focusNameBox } from './core/bridge.js';
 
 // 是否是可输入文本的控件：文本类 INPUT、TEXTAREA、contenteditable。
@@ -38,7 +42,7 @@ function onWindowKeydown(e) {
   // 输入法组词中的按键不触发快捷键
   if (e.isComposing || e.keyCode === 229) return;
   // 对话框打开时快捷键交给对话框自己处理（Esc 关闭、按钮操作）
-  if (ui.formatDialog || ui.sortDialog || ui.advFilterDialog || ui.dvDialog) return;
+  if (ui.formatDialog || ui.sortDialog || ui.advFilterDialog || ui.dvDialog || ui.dupDialog || ui.t2cDialog || ui.seriesDialog || ui.cellsDialog) return;
 
   const rawKey = typeof e.key === 'string' ? e.key : '';
   const key = rawKey.length === 1 ? rawKey.toLowerCase() : rawKey;
@@ -84,6 +88,14 @@ function onWindowKeydown(e) {
     return;
   }
 
+  // Ctrl+E：快速填充（以活动列已有内容为示例，按左侧列推断后填满空白格）
+  if (key === 'e' && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !inFind) {
+    e.preventDefault();
+    dismissPanels();
+    flashFill();
+    return;
+  }
+
   // Ctrl+G：把焦点送到名称框（定位），输入 B2 或 B2:D7 后回车跳转
   if (key === 'g' && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
     e.preventDefault();
@@ -125,6 +137,10 @@ onUnmounted(() => {
     <SortDialog />
     <AdvancedFilterDialog />
     <DataValidationDialog />
+    <RemoveDuplicatesDialog />
+    <TextToColumnsDialog />
+    <SeriesDialog />
+    <CellsShiftDialog />
 
     <Transition name="toast">
       <div v-if="ui.toast" class="toast" role="status" aria-live="polite">{{ ui.toast }}</div>
