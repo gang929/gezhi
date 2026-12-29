@@ -207,7 +207,7 @@ function onOk() {
       payload.v1 = items.join(',');
     }
   } else if (form.type === 'custom') {
-    const formula = String(form.v1 || '').replace(/^=+/, '').trim();
+    const formula = String(form.v1 || '').trim().replace(/^=+/, '').trim();
     if (!formula) {
       toast('请填写自定义公式，如 A1>0');
       return;

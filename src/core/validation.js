@@ -351,7 +351,7 @@ export function sanitizeValidation(raw, rows = 2000, cols = 52) {
       v1 = items.join(',').slice(0, 1000);
     }
   } else if (type === 'custom') {
-    const formula = String(raw.v1 === undefined || raw.v1 === null ? '' : raw.v1).replace(/^=+/, '').trim().slice(0, 500);
+    const formula = String(raw.v1 === undefined || raw.v1 === null ? '' : raw.v1).trim().replace(/^=+/, '').trim().slice(0, 500);
     if (!formula) return null;
     v1 = formula;
   } else {

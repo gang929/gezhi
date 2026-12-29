@@ -1937,7 +1937,13 @@ export function closeDataValidationDialog() {
 
 // 新增或更新一条数据验证规则（带 id 且已存在时替换，保持原顺序）；一步撤销。
 export function saveValidation(input) {
-  const clean = sanitizeValidation(input, ROWS, COLS);
+  // 未显式给出范围时（如快捷键 / 外部调用）默认应用到当前选区
+  let payload = input && typeof input === 'object' ? input : input;
+  if (payload && typeof payload === 'object' && !['r1', 'c1', 'r2', 'c2'].every((k) => Number.isFinite(Number(payload[k])))) {
+    const b = selBounds.value;
+    payload = { ...payload, r1: b.r1, c1: b.c1, r2: b.r2, c2: b.c2 };
+  }
+  const clean = sanitizeValidation(payload, ROWS, COLS);
   if (!clean) {
     toast('数据验证设置不完整：请填写合法的条件或数值');
     return false;
