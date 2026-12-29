@@ -763,6 +763,12 @@ body.is-resizing * {
 }
 
 /* 冻结窗格：冻结的行列在滚动时停在视口边缘，必须盖在普通单元格上面 */
+.cell.is-merged {
+  z-index: 2;
+  background: #fff;
+  overflow: hidden;
+}
+
 .cell.is-frozen {
   z-index: 1;
   background-color: var(--paper);

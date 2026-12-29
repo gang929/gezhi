@@ -30,6 +30,7 @@ export const SHEET_NAME_MAX = 31;
 // state.cells / state.colWidths 是「当前工作表」的读写入口（getter / setter），
 // 网格、工具栏、公式栏等继续读写 state.cells 即可，不必关心工作表层级。
 const EMPTY_MAP = Object.freeze({});
+const EMPTY_MERGES = Object.freeze([]);
 export function activeSheet() {
   return state.sheets.find((s) => s.id === state.activeSheetId) || state.sheets[0] || null;
 }
@@ -62,6 +63,10 @@ export const state = reactive({
   },
   get frozenCols() {
     return curSheet().frozenCols || 0;
+  },
+  // 合并单元格：当前表的合并区列表 [{ r1, c1, r2, c2 }]（只读入口，修改走 merge 系列动作）
+  get merges() {
+    return curSheet().merges || EMPTY_MERGES;
   },
 });
 
@@ -285,6 +290,36 @@ export function sanitizeFrozen(n, total) {
   return clamp(v, 0, total - 1);
 }
 
+// 两个矩形区域是否有重叠
+function overlaps(a, b) {
+  return a.r1 <= b.r2 && b.r1 <= a.r2 && a.c1 <= b.c2 && b.c1 <= a.c2;
+}
+
+// 清洗合并单元格列表：至少 2 格、在表格范围内、互不重叠；按行优先排序
+export function sanitizeMerges(input) {
+  const out = [];
+  if (!Array.isArray(input)) return out;
+  for (const raw of input) {
+    if (!raw || typeof raw !== 'object') continue;
+    const r1 = Math.trunc(Number(raw.r1));
+    const c1 = Math.trunc(Number(raw.c1));
+    const r2 = Math.trunc(Number(raw.r2));
+    const c2 = Math.trunc(Number(raw.c2));
+    if (![r1, c1, r2, c2].every(Number.isInteger)) continue;
+    const a = Math.min(r1, r2);
+    const b = Math.max(r1, r2);
+    const l = Math.min(c1, c2);
+    const d = Math.max(c1, c2);
+    if (a < 0 || l < 0 || b >= ROWS || d >= COLS) continue;
+    if (a === b && l === d) continue;
+    const m = { r1: a, c1: l, r2: b, c2: d };
+    if (out.some((o) => overlaps(o, m))) continue;
+    out.push(m);
+  }
+  out.sort((x, y) => x.r1 - y.r1 || x.c1 - y.c1);
+  return out;
+}
+
 // 清洗存档里的工作表数组：丢弃非法项、补全缺失的 id / 名称、重名加后缀。
 // 返回的数组可能为空（调用方据此回退到示例）。
 export function sanitizeSheets(input) {
@@ -306,6 +341,8 @@ export function sanitizeSheets(input) {
     const frozenCols = sanitizeFrozen(raw.frozenCols, COLS);
     if (frozenRows) entry.frozenRows = frozenRows;
     if (frozenCols) entry.frozenCols = frozenCols;
+    const merges = sanitizeMerges(raw.merges);
+    if (merges.length) entry.merges = merges;
     out.push(entry);
   }
   return out;
@@ -520,8 +557,14 @@ export function resetTransient() {
 
 // ---------- 选区 ----------
 export function selectCell(r, c) {
-  const rr = clamp(Math.round(r), 0, ROWS - 1);
-  const cc = clamp(Math.round(c), 0, COLS - 1);
+  let rr = clamp(Math.round(r), 0, ROWS - 1);
+  let cc = clamp(Math.round(c), 0, COLS - 1);
+  // 点在合并区里的任意格都选中合并区左上角（锚点）
+  const m = mergeAt(rr, cc);
+  if (m) {
+    rr = m.r1;
+    cc = m.c1;
+  }
   ui.anchor.r = rr;
   ui.anchor.c = cc;
   ui.focus.r = rr;
@@ -537,8 +580,18 @@ export function selectCell(r, c) {
 // 方向键移动：不按 Shift 时收拢为单格并相对活动单元格移动；按 Shift 时把选区终点向同一方向扩展
 export function moveSelection(dr, dc, extend = false) {
   if (extend) {
-    ui.focus.r = clamp(ui.focus.r + dr, 0, ROWS - 1);
-    ui.focus.c = clamp(ui.focus.c + dc, 0, COLS - 1);
+    let fr = clamp(ui.focus.r + dr, 0, ROWS - 1);
+    let fc = clamp(ui.focus.c + dc, 0, COLS - 1);
+    const fm = mergeAt(fr, fc);
+    if (fm && (fm.r1 !== fr || fm.c1 !== fc)) {
+      // 扩展选区时落进合并区：落到合并区靠移动方向的一侧
+      if (dr > 0) fr = fm.r2;
+      else if (dr < 0) fr = fm.r1;
+      if (dc > 0) fc = fm.c2;
+      else if (dc < 0) fc = fm.c1;
+    }
+    ui.focus.r = fr;
+    ui.focus.c = fc;
     return;
   }
   selectCell(ui.anchor.r + dr, ui.anchor.c + dc);
@@ -753,6 +806,10 @@ function structuralEdit(axis, mode, at, count) {
     else if (mode === 'delete' && at < fv) fv = fv - Math.min(n, fv - at);
     if (fv) sheet[fk] = fv;
     else delete sheet[fk];
+    // 合并区跟着行列增删移动 / 收缩 / 丢弃
+    const nextMerges = shiftMerges(sheet.merges, op);
+    if (nextMerges.length) sheet.merges = nextMerges;
+    else delete sheet.merges;
   });
   if (!ok) return false;
 
@@ -791,6 +848,156 @@ export function insertCols(at, count = 1) {
 
 export function deleteCols(at, count = 1) {
   return structuralEdit('col', 'delete', at, count);
+}
+
+// ---------- 合并单元格 ----------
+// 合并区随行列增删调整：插入时整体后移 / 被插入点切开的区扩大；删除时收缩，整区被删或缩成单格时丢弃
+function shiftMerges(merges, op) {
+  const out = [];
+  const axisRow = op.axis === 'row';
+  const at = op.at;
+  const end = op.at + op.count;
+  const n = op.count;
+  for (const m of merges || []) {
+    let s = axisRow ? m.r1 : m.c1;
+    let e = axisRow ? m.r2 : m.c2;
+    const l = axisRow ? m.c1 : m.r1;
+    const d = axisRow ? m.c2 : m.r2;
+    if (op.mode === 'insert') {
+      if (at <= s) {
+        s += n;
+        e += n;
+      } else if (at <= e) {
+        e += n;
+      }
+    } else {
+      const delBefore = Math.max(0, Math.min(s, end) - at);
+      const ns = s - delBefore;
+      const removedInside = Math.max(0, Math.min(e + 1, end) - Math.max(at, s));
+      const ne = e - removedInside - delBefore;
+      s = ns;
+      e = ne;
+    }
+    const max = (axisRow ? ROWS : COLS) - 1;
+    if (s < 0 || e > max || s > e) continue;
+    const r1 = axisRow ? s : l;
+    const r2 = axisRow ? e : d;
+    const c1 = axisRow ? l : s;
+    const c2 = axisRow ? d : e;
+    if (r1 === r2 && c1 === c2) continue;
+    out.push({ r1, c1, r2, c2 });
+  }
+  return out;
+}
+
+// 取包含 (r, c) 的合并区（没有返回 null）
+export function mergeAt(r, c) {
+  for (const m of state.merges) {
+    if (r >= m.r1 && r <= m.r2 && c >= m.c1 && c <= m.c2) return m;
+  }
+  return null;
+}
+
+// 把与矩形选区相交的合并区扩进选区范围，使合并区在选区里始终作为整体出现
+export function mergeBounds(r1, c1, r2, c2) {
+  let a = Math.min(r1, r2);
+  let b = Math.max(r1, r2);
+  let l = Math.min(c1, c2);
+  let d = Math.max(c1, c2);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const m of state.merges) {
+      if (m.r1 <= b && m.r2 >= a && m.c1 <= d && m.c2 >= l) {
+        if (m.r1 < a) { a = m.r1; changed = true; }
+        if (m.r2 > b) { b = m.r2; changed = true; }
+        if (m.c1 < l) { l = m.c1; changed = true; }
+        if (m.c2 > d) { d = m.c2; changed = true; }
+      }
+    }
+  }
+  return { r1: a, c1: l, r2: b, c2: d };
+}
+
+// 撤销某个矩形范围内的合并区（粘贴 / 填充覆盖时用）
+function clearMergesIn(sheet, r1, c1, r2, c2) {
+  const ms = sheet.merges;
+  if (!ms || !ms.length) return;
+  const rect = { r1, c1, r2, c2 };
+  const next = ms.filter((m) => !overlaps(m, rect));
+  if (next.length === ms.length) return;
+  if (next.length) sheet.merges = next;
+  else delete sheet.merges;
+}
+
+// 合并矩形区域：只保留左上角单元格内容，其余清掉；与已有合并区重叠时拒绝并提示。
+// center = true 时把左上角对齐方式设为居中（「合并后居中」）。整次操作一步撤销。
+export function mergeCells(r1, c1, r2, c2, center = false) {
+  const a = clamp(Math.min(r1, r2), 0, ROWS - 1);
+  const b = clamp(Math.max(r1, r2), 0, ROWS - 1);
+  const l = clamp(Math.min(c1, c2), 0, COLS - 1);
+  const d = clamp(Math.max(c1, c2), 0, COLS - 1);
+  if (a === b && l === d) {
+    toast('请先选中至少两个单元格');
+    return false;
+  }
+  const target = { r1: a, c1: l, r2: b, c2: d };
+  if (state.merges.some((m) => overlaps(m, target))) {
+    toast('选区与已有的合并单元格重叠，请先取消合并');
+    return false;
+  }
+  if (ui.editing) commitEditing(0);
+  return transact(() => {
+    const sheet = activeSheet();
+    if (!sheet) return;
+    for (let r = a; r <= b; r++) {
+      for (let c = l; c <= d; c++) {
+        if (r === a && c === l) continue;
+        delete sheet.cells[keyOf(r, c)];
+      }
+    }
+    if (center) {
+      const key = keyOf(a, l);
+      const cell = sheet.cells[key];
+      if (cell) cell.style = { ...(cell.style || {}), align: 'center' };
+      else sheet.cells[key] = { raw: '', style: { align: 'center' } };
+    }
+    sheet.merges = [...(sheet.merges || []), target].sort((x, y) => x.r1 - y.r1 || x.c1 - y.c1);
+  });
+}
+
+// 取消与矩形选区相交的所有合并区（内容只保留原锚点里的那份，不会丢）
+export function unmergeCells(r1, c1, r2, c2) {
+  const target = {
+    r1: Math.min(r1, r2),
+    c1: Math.min(c1, c2),
+    r2: Math.max(r1, r2),
+    c2: Math.max(c1, c2),
+  };
+  if (!state.merges.some((m) => overlaps(m, target))) return false;
+  if (ui.editing) commitEditing(0);
+  return transact(() => {
+    const sheet = activeSheet();
+    if (!sheet) return;
+    const next = (sheet.merges || []).filter((m) => !overlaps(m, target));
+    if (next.length) sheet.merges = next;
+    else delete sheet.merges;
+  });
+}
+
+// 工具栏「合并后居中 / 合并单元格」：选区正好落在合并区里时切换为取消合并（与 Excel 的切换行为一致）
+export function mergeSelection(center = false) {
+  const b = selBounds.value;
+  const hit = mergeAt(b.r1, b.c1);
+  if (hit && (b.r1 === b.r2 && b.c1 === b.c2 ? true : hit.r1 === b.r1 && hit.c1 === b.c1 && hit.r2 === b.r2 && hit.c2 === b.c2)) {
+    return unmergeCells(hit.r1, hit.c1, hit.r2, hit.c2);
+  }
+  return mergeCells(b.r1, b.c1, b.r2, b.c2, center);
+}
+
+export function unmergeSelection() {
+  const b = selBounds.value;
+  return unmergeCells(b.r1, b.c1, b.r2, b.c2);
 }
 
 // ---------- 冻结窗格 ----------
@@ -1045,6 +1252,8 @@ export function pasteInternal(r, c) {
   const r2 = fill ? b.r2 : r + rowsN - 1;
   const c2 = fill ? b.c2 : c + colsN - 1;
   return transact(() => {
+    const sheet = activeSheet();
+    if (sheet) clearMergesIn(sheet, r1, c1, Math.min(r2, ROWS - 1), Math.min(c2, COLS - 1));
     for (let rr = r1; rr <= Math.min(r2, ROWS - 1); rr++) {
       for (let cc = c1; cc <= Math.min(c2, COLS - 1); cc++) {
         const src = data.cells[(rr - r1) % rowsN][(cc - c1) % colsN];
@@ -1077,6 +1286,8 @@ export function pasteExternalText(r, c, text) {
   const r2 = fill ? b.r2 : r + rowsN - 1;
   const c2 = fill ? b.c2 : c + colsN - 1;
   return transact(() => {
+    const sheet = activeSheet();
+    if (sheet) clearMergesIn(sheet, r1, c1, Math.min(r2, ROWS - 1), Math.min(c2, COLS - 1));
     for (let rr = r1; rr <= Math.min(r2, ROWS - 1); rr++) {
       const src = rows[(rr - r1) % rowsN];
       for (let cc = c1; cc <= Math.min(c2, COLS - 1); cc++) {
@@ -1143,6 +1354,8 @@ export function autoFillTo(r, c) {
   const w = src[0].length;
 
   const ok = transact(() => {
+    const sheet = activeSheet();
+    if (sheet) clearMergesIn(sheet, f.r1, f.c1, f.r2, f.c2);
     if (f.vertical) {
       for (let cc = f.c1; cc <= f.c2; cc++) {
         const colIdx = cc - b.c1;
@@ -1249,6 +1462,7 @@ export function exportXLSX() {
     colWidths: s.colWidths,
     frozenRows: s.frozenRows || 0,
     frozenCols: s.frozenCols || 0,
+    merges: s.merges || [],
     results: s.id === state.activeSheetId ? results.value : evaluateWorkbook(s.cells, ROWS, COLS),
   }));
   const bytes = buildXLSX(sheets);
@@ -1276,6 +1490,8 @@ function appendImportedSheets(items) {
     const frozenCols = sanitizeFrozen(it.frozenCols, COLS);
     if (frozenRows) sheet.frozenRows = frozenRows;
     if (frozenCols) sheet.frozenCols = frozenCols;
+    const merges = sanitizeMerges(it.merges);
+    if (merges.length) sheet.merges = merges;
     return sheet;
   });
   transact(() => {
@@ -1337,6 +1553,7 @@ export function importXLSX(bytes, fileName = '导入.xlsx') {
     colWidths: sanitizeWidths(s.colWidths),
     frozenRows: sanitizeFrozen(s.frozenRows, ROWS),
     frozenCols: sanitizeFrozen(s.frozenCols, COLS),
+    merges: sanitizeMerges(s.merges),
   }));
   const added = appendImportedSheets(items);
   if (!added.length) return null;

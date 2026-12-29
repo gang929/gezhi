@@ -248,6 +248,17 @@ function sheetViewsXml(sheet) {
   return `<sheetViews><sheetView workbookViewId="0"><pane ${a.join(' ')}/></sheetView></sheetViews>`;
 }
 
+function colLetters(c) {
+  let n = c + 1;
+  let s = '';
+  while (n > 0) {
+    const k = (n - 1) % 26;
+    s = String.fromCharCode(65 + k) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
+}
+
 function sheetXml(sheet, xfOf) {
   const cells = sheet.cells || {};
   const results = sheet.results || {};
@@ -273,7 +284,13 @@ function sheetXml(sheet, xfOf) {
       return `<row r="${r + 1}">${items}</row>`;
     })
     .join('');
-  return `${XML_HEAD}<worksheet xmlns="${NS_MAIN}">${sheetViewsXml(sheet)}${colsXml(sheet.colWidths)}<sheetData>${rows}</sheetData></worksheet>`;
+  const merges = (Array.isArray(sheet.merges) ? sheet.merges : []).filter(
+    (m) => m && Number.isFinite(m.r1) && Number.isFinite(m.c1) && Number.isFinite(m.r2) && Number.isFinite(m.c2) && (m.r1 !== m.r2 || m.c1 !== m.c2)
+  );
+  const mergeXml = merges.length
+    ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${colLetters(m.c1)}${m.r1 + 1}:${colLetters(m.c2)}${m.r2 + 1}"/>`).join('')}</mergeCells>`
+    : '';
+  return `${XML_HEAD}<worksheet xmlns="${NS_MAIN}">${sheetViewsXml(sheet)}${colsXml(sheet.colWidths)}<sheetData>${rows}</sheetData>${mergeXml}</worksheet>`;
 }
 
 // sheets: [{ name, cells, colWidths, results }]，results 是该表的求值结果（公式缓存值用）
@@ -519,7 +536,28 @@ function parseSheet(xml, shared, styles) {
       cells[keyOf(r, c)] = cell;
     }
   }
-  return { cells, colWidths, frozenRows, frozenCols };
+  // 合并单元格：<mergeCells><mergeCell ref="A1:B2"/></mergeCells>
+  const merges = [];
+  const mBlock = /<mergeCells\b[^>]*>([\s\S]*?)<\/mergeCells>/.exec(xml);
+  if (mBlock) {
+    for (const mm of mBlock[1].matchAll(/<mergeCell\b[^>]*\/>/g)) {
+      const ma = attrs(mm[0]);
+      const parts = String(ma.ref || '').toUpperCase().split(':');
+      if (parts.length !== 2) continue;
+      const a = parseKey(parts[0]);
+      const b = parseKey(parts[1]);
+      if (!a || !b) continue;
+      const r1 = Math.min(a.r, b.r);
+      const r2 = Math.max(a.r, b.r);
+      const c1 = Math.min(a.c, b.c);
+      const c2 = Math.max(a.c, b.c);
+      if (r1 === r2 && c1 === c2) continue;
+      if (r1 < 0 || c1 < 0 || r2 >= ROWS || c2 >= COLS) continue;
+      if (merges.some((o) => o.r1 <= r2 && r1 <= o.r2 && o.c1 <= c2 && c1 <= o.c2)) continue;
+      merges.push({ r1, c1, r2, c2 });
+    }
+  }
+  return { cells, colWidths, frozenRows, frozenCols, merges };
 }
 
 // bytes: Uint8Array（或 ArrayBuffer）→ { sheets: [{ name, cells, colWidths }] }；格式不对时抛 Error
@@ -561,6 +599,7 @@ export function readXLSX(bytes) {
     // 冻结字段只在非 0 时出现，保持与工作簿工作表结构一致（缺省 = 不冻结）
     if (parsed.frozenRows) sheet.frozenRows = parsed.frozenRows;
     if (parsed.frozenCols) sheet.frozenCols = parsed.frozenCols;
+    if (parsed.merges && parsed.merges.length) sheet.merges = parsed.merges;
     sheets.push(sheet);
   }
   return { sheets };

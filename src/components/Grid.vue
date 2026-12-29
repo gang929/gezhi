@@ -6,6 +6,8 @@ import {
   ui,
   results,
   selBounds,
+  mergeAt,
+  mergeBounds,
   clip,
   ROWS,
   COLS,
@@ -133,42 +135,65 @@ const cells = computed(() => {
   const vr = visibleRows.value;
   const vc = visibleCols.value;
   const ed = ui.editing;
-  // 行：冻结行（位置补偿 view.top）在前，非冻结可见行在后
+  const merges = state.merges;
   const rows = [];
   for (let r = 0; r <= vr.frozenLast; r++) rows.push({ r, top: r * ROW_H + view.top, frozen: true });
   for (let r = vr.first; r <= vr.last; r++) rows.push({ r, top: r * ROW_H, frozen: false });
   const cols = [];
   for (let c = 0; c <= vc.frozenLast; c++) cols.push({ c, left: offs[c] + view.left, frozen: true });
   for (let c = vc.first; c <= vc.last; c++) cols.push({ c, left: offs[c], frozen: false });
+  // 合并区只渲染锚点格（按整块宽高），被覆盖的格跳过，点选由锚点格命中
+  const hidden = new Set();
+  const anchors = new Set();
+  for (const m of merges) {
+    anchors.add(m.r1 + ',' + m.c1);
+    for (let r = m.r1; r <= m.r2; r++) {
+      for (let c = m.c1; c <= m.c2; c++) if (r !== m.r1 || c !== m.c1) hidden.add(r + ',' + c);
+    }
+  }
   const list = [];
+  const push = (r, c, left, top, width, height, frozen, merged) => {
+    const key = keyOf(r, c);
+    const cell = state.cells[key];
+    const style = (cell && cell.style) || null;
+    const out = displayOf(res[key], style && style.fmt);
+    const hasFill = !!(style && style.fill);
+    list.push({
+      key,
+      r,
+      c,
+      text: out.text,
+      kind: out.kind,
+      style,
+      frozen,
+      merged,
+      editing: !!(ed && ed.r === r && ed.c === c),
+      css: {
+        left: left + 'px',
+        top: top + 'px',
+        width: width + 'px',
+        height: height + 'px',
+        ...(style && style.color ? { color: style.color } : null),
+        ...(hasFill ? { background: style.fill } : null),
+      },
+    });
+  };
   for (const row of rows) {
     for (const col of cols) {
-      const key = keyOf(row.r, col.c);
-      const cell = state.cells[key];
-      const style = (cell && cell.style) || null;
-      const out = displayOf(res[key], style && style.fmt);
-      const hasFill = !!(style && style.fill);
-      // 空单元格也要渲染（只限可见区域 + 缓冲）：单元格的网格线画在 .cell 上，
-      // 点选、拖选、双击编辑也靠 .cell 元素命中；跳过空单元格会导致空白处选不中。
-      list.push({
-        key,
-        r: row.r,
-        c: col.c,
-        text: out.text,
-        kind: out.kind,
-        style,
-        frozen: row.frozen || col.frozen,
-        editing: !!(ed && ed.r === row.r && ed.c === col.c),
-        css: {
-          left: col.left + 'px',
-          top: row.top + 'px',
-          width: offs[col.c + 1] - offs[col.c] + 'px',
-          height: ROW_H + 'px',
-          ...(style && style.color ? { color: style.color } : null),
-          ...(hasFill ? { background: style.fill } : null),
-        },
-      });
+      const tag = row.r + ',' + col.c;
+      if (hidden.has(tag) || anchors.has(tag)) continue;
+      push(row.r, col.c, col.left, row.top, offs[col.c + 1] - offs[col.c], ROW_H, row.frozen || col.frozen, false);
     }
+  }
+  const firstRow = rows.length ? rows[0].r : 0;
+  const lastRow = rows.length ? rows[rows.length - 1].r : -1;
+  const firstCol = cols.length ? cols[0].c : 0;
+  const lastCol = cols.length ? cols[cols.length - 1].c : -1;
+  for (const m of merges) {
+    if (m.r2 < firstRow || m.r1 > lastRow || m.c2 < firstCol || m.c1 > lastCol) continue;
+    const rf = m.r1 <= vr.frozenLast;
+    const cf = m.c1 <= vc.frozenLast;
+    push(m.r1, m.c1, offs[m.c1] + (cf ? view.left : 0), m.r1 * ROW_H + (rf ? view.top : 0), offs[m.c2 + 1] - offs[m.c1], (m.r2 - m.r1 + 1) * ROW_H, rf || cf, true);
   }
   return list;
 });
@@ -186,6 +211,7 @@ function cellClass(cell) {
       'is-underline': st.underline,
       'is-editing': cell.editing,
       'is-frozen': cell.frozen,
+      'is-merged': cell.merged,
     },
   ];
 }
@@ -232,11 +258,13 @@ const isRange = computed(() => {
   return b.r1 !== b.r2 || b.c1 !== b.c2;
 });
 const selBoxes = computed(() => {
-  if (!isRange.value) return [];
-  const b = selBounds.value;
+  const b = mergeBounds(selBounds.value.r1, selBounds.value.c1, selBounds.value.r2, selBounds.value.c2);
   return bandBoxes(b.r1, b.c1, b.r2, b.c2);
 });
-const activeBoxes = computed(() => bandBoxes(ui.anchor.r, ui.anchor.c, ui.anchor.r, ui.anchor.c));
+const activeBoxes = computed(() => {
+  const m = mergeAt(ui.anchor.r, ui.anchor.c);
+  return m ? bandBoxes(m.r1, m.c1, m.r2, m.c2) : bandBoxes(ui.anchor.r, ui.anchor.c, ui.anchor.r, ui.anchor.c);
+});
 
 // 复制 / 剪切后，源区域显示流动虚线（滚出视野时不渲染）
 const antsBoxes = computed(() => {
@@ -260,7 +288,7 @@ const showFillHandle = computed(() => {
   return (b.r2 - b.r1 + 1) * (b.c2 - b.c1 + 1) < MAX_FILL_CELLS;
 });
 const fillHandleStyle = computed(() => {
-  const b = selBounds.value;
+  const b = mergeBounds(selBounds.value.r1, selBounds.value.c1, selBounds.value.r2, selBounds.value.c2);
   // 选区右下角在哪一行 / 列：落在冻结区里时手柄也要跟着冻结补偿
   const frow = b.r2 < fr.value;
   const fcol = b.c2 < fc.value;
@@ -286,10 +314,13 @@ const editorStyle = computed(() => {
   const ed = ui.editing;
   if (!ed) return null;
   const offs = offsets.value;
-  const w = Math.max(offs[ed.c + 1] - offs[ed.c], textWidthOf(ed.draft) + 34);
+  const m = mergeAt(ed.r, ed.c);
+  const c2 = m ? m.c2 : ed.c;
+  const rowsN = m ? m.r2 - m.r1 + 1 : 1;
+  const w = Math.max(offs[c2 + 1] - offs[ed.c], textWidthOf(ed.draft) + 34);
   const left = offs[ed.c] + (ed.c < fc.value ? view.left : 0);
   const top = ed.r * ROW_H + (ed.r < fr.value ? view.top : 0);
-  return { left: left + 'px', top: top + 'px', width: w + 'px', height: ROW_H + 'px' };
+  return { left: left + 'px', top: top + 'px', width: w + 'px', height: rowsN * ROW_H + 'px' };
 });
 
 // ---------- 滚动与尺寸 ----------
@@ -305,6 +336,9 @@ function syncView() {
 function revealCell(r, c) {
   const el = scrollEl.value;
   if (!el || r < 0 || c < 0 || r >= ROWS || c >= COLS) return;
+  // 合并区按整块范围滚动，保证整块（至少其右下角）能露出来
+  const mm = mergeAt(r, c);
+  if (mm) { r = mm.r2; c = mm.c2; }
   const offs = offsets.value;
   const f = fr.value;
   const g = fc.value;

@@ -29,4 +29,5 @@ export const iconPaths = {
   download: '<path d="M12 4v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   freeze: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/><path d="M12 14h5M12 17.5h5"/>',
+  merge: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 12h18"/><path d="M8.5 9 6 12l2.5 3M15.5 9 18 12l-2.5 3"/>',
 };

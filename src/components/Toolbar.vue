@@ -22,6 +22,9 @@ import {
   freezeCols,
   freezeAt,
   unfreezePanes,
+  mergeAt,
+  mergeSelection,
+  unmergeSelection,
   find,
   openFind,
   closeFind,
@@ -104,6 +107,20 @@ const freezeAtLabel = computed(() => {
   if (ui.anchor.c > 0) parts.push(`左侧 ${ui.anchor.c} 列`);
   return `冻结${parts.join('与')}`;
 });
+
+const inMerged = computed(() => !!mergeAt(ui.anchor.r, ui.anchor.c));
+
+function doMerge(center) {
+  openPanel.value = null;
+  mergeSelection(center);
+  focusGrid();
+}
+
+function doUnmerge() {
+  openPanel.value = null;
+  unmergeSelection();
+  focusGrid();
+}
 
 function doFreeze(kind) {
   openPanel.value = null;
@@ -282,6 +299,35 @@ watch(activeKey, () => {
         >
           <span class="w-16px inline-flex justify-center"><Icon name="close" :size="15" :stroke="2" /></span>
           <span class="flex-1 text-left">取消冻结窗格</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 合并单元格 -->
+    <div class="relative">
+      <button
+        type="button"
+        class="icon-btn merge-toggle"
+        :class="{ 'is-open': openPanel === 'merge', 'icon-btn-on': inMerged }"
+        title="合并单元格"
+        aria-label="合并单元格"
+        aria-haspopup="true"
+        :aria-expanded="openPanel === 'merge'"
+        @mousedown.prevent
+        @click="togglePanel('merge')"
+      >
+        <Icon name="merge" />
+      </button>
+      <div v-if="openPanel === 'merge'" class="tb-panel min-w-200px" role="group" aria-label="合并单元格">
+        <button type="button" class="fmt-item merge-center" @mousedown.prevent @click="doMerge(true)">
+          <span class="flex-1 text-left">合并后居中</span>
+        </button>
+        <button type="button" class="fmt-item merge-cells" @mousedown.prevent @click="doMerge(false)">
+          <span class="flex-1 text-left">合并单元格</span>
+        </button>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
+        <button type="button" class="fmt-item merge-none" :disabled="!inMerged" @mousedown.prevent @click="doUnmerge()">
+          <span class="flex-1 text-left">取消合并单元格</span>
         </button>
       </div>
     </div>
