@@ -8,6 +8,9 @@ import {
   selBounds,
   cfResults,
   moveRange,
+  find,
+  findHits,
+  findIndex,
   mergeAt,
   mergeBounds,
   clip,
@@ -204,6 +207,25 @@ const cells = computed(() => {
   return list;
 });
 
+// 查找命中高亮：只标当前工作表上的命中格；当前游标格单独一类。查找栏关闭后不显示。
+const findHitKeys = computed(() => {
+  const set = new Set();
+  if (!find.open) return set;
+  const sid = state.activeSheetId;
+  for (const h of findHits.value) {
+    if (!h.sheetId || h.sheetId === sid) set.add(h.key);
+  }
+  return set;
+});
+const findCurrentKey = computed(() => {
+  if (!find.open) return '';
+  const i = findIndex.value;
+  if (i < 0) return '';
+  const h = findHits.value[i];
+  if (!h || (h.sheetId && h.sheetId !== state.activeSheetId)) return '';
+  return h.key;
+});
+
 function cellClass(cell) {
   const st = cell.style || {};
   const al = st.align || (cell.kind === 'number' ? 'right' : cell.kind === 'bool' || cell.kind === 'error' ? 'center' : 'left');
@@ -218,6 +240,8 @@ function cellClass(cell) {
       'is-editing': cell.editing,
       'is-frozen': cell.frozen,
       'is-merged': cell.merged,
+      'is-find-hit': findHitKeys.value.has(cell.key),
+      'is-find-current': findCurrentKey.value === cell.key,
     },
   ];
 }

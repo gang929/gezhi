@@ -1,30 +1,62 @@
 <script setup>
 // 查找与替换栏：停靠在公式栏下方、网格上方，随应用外壳占据正常布局高度（不遮挡网格）。
-// 只负责视图与键盘 / 输入法细节；查询词、替换词、选项、命中与游标都在 store 的 find 状态里。
+// 只负责视图与键盘 / 输入法细节；查询词、替换词、选项、范围、内容类型、命中与游标都在 store 的 find 状态里。
 // 只在 find.open 时由 App.vue 挂载 / 卸载，不存任何业务状态的本地副本。
-import { ref, watch, nextTick } from 'vue';
+import { ref, computed, watch, nextTick } from 'vue';
 import {
   find,
   findStatus,
+  findHits,
+  findResults,
   canFind,
   canReplace,
   setFindQuery,
   setFindReplacement,
   setFindOption,
+  setFindScope,
+  setFindContent,
   setFindMode,
   findStep,
+  jumpFindHit,
   replaceCurrent,
   replaceAllMatches,
   closeFind,
+  recordFindHistory,
+  useFindHistory,
+  clearFindHistory,
+  toggleFindList,
+  toggleFindHistory,
 } from '../stores/workbook.js';
+import { colName } from '../core/utils.js';
 import Icon from './Icon.vue';
 
 const queryEl = ref(null);
 const replaceEl = ref(null);
 
+// 范围 / 内容提示文案：默认值与首版完全一致（仅当前工作表 · 仅直接录入内容，不含公式）
+const SCOPE_TEXT = { sheet: '仅当前工作表', selection: '仅所选范围', workbook: '整个工作簿' };
+const CONTENT_TEXT = {
+  values: '仅直接录入内容，不含公式',
+  formulas: '仅公式原文（以 = 开头）',
+  results: '公式与数值的显示结果',
+};
+const scopeText = computed(() => {
+  let scope = SCOPE_TEXT[find.scope] || SCOPE_TEXT.sheet;
+  if (find.scope === 'selection' && find.range) {
+    scope += ` ${colName(find.range.c1)}${find.range.r1 + 1}:${colName(find.range.c2)}${find.range.r2 + 1}`;
+  }
+  const content = CONTENT_TEXT[find.content] || CONTENT_TEXT.values;
+  return `${scope} · ${content}`;
+});
+
 // 替换模式切换按钮：只切换模式，不清查询、不改选区与焦点
 function toggleReplaceMode() {
   setFindMode(find.mode === 'replace' ? 'find' : 'replace');
+}
+
+// 通配符 / 正则按钮：互斥开关
+function togglePattern(key) {
+  setFindOption(key, !find[key]);
 }
 
 // ---------- 查找框：单向 :value + 输入法组词处理 ----------
@@ -46,11 +78,12 @@ function isComposingKey(e) {
   return find.composing || e.isComposing || e.keyCode === 229;
 }
 
-// 查找框：Enter = 下一个，Shift+Enter = 上一个
+// 查找框：Enter = 下一个，Shift+Enter = 上一个（Enter 时把当前查询记入历史，即使没有命中）
 function onQueryKey(e) {
   if (isComposingKey(e)) return;
   if (e.key === 'Enter') {
     e.preventDefault();
+    recordFindHistory();
     if (e.shiftKey) findStep(-1);
     else findStep(1);
   }
@@ -161,6 +194,71 @@ watch(
       </button>
     </div>
 
+    <div class="find-row find-row-tools">
+      <div class="find-patterns" role="group" aria-label="匹配模式">
+        <button
+          type="button"
+          class="find-chip find-wildcard"
+          :class="{ 'is-on': find.wildcard }"
+          :aria-pressed="find.wildcard ? 'true' : 'false'"
+          title="通配符：* 任意多个字符、? 单个字符、~ 转义下一个字符"
+          @click="togglePattern('wildcard')"
+        >
+          通配符
+        </button>
+        <button
+          type="button"
+          class="find-chip find-regex"
+          :class="{ 'is-on': find.regex }"
+          :aria-pressed="find.regex ? 'true' : 'false'"
+          title="正则：JavaScript 正则表达式（与通配符互斥）"
+          @click="togglePattern('regex')"
+        >
+          正则
+        </button>
+      </div>
+
+      <label class="find-select-wrap">
+        <span class="find-select-label">范围</span>
+        <select class="find-select find-scope-select" aria-label="查找范围" :value="find.scope" @change="setFindScope($event.target.value)">
+          <option value="sheet">当前工作表</option>
+          <option value="selection">所选范围</option>
+          <option value="workbook">整个工作簿</option>
+        </select>
+      </label>
+
+      <label class="find-select-wrap">
+        <span class="find-select-label">内容</span>
+        <select class="find-select find-content-select" aria-label="查找内容类型" :value="find.content" @change="setFindContent($event.target.value)">
+          <option value="values">值（常量原文）</option>
+          <option value="formulas">公式原文</option>
+          <option value="results">结果内容</option>
+        </select>
+      </label>
+
+      <button
+        type="button"
+        class="find-btn find-list-toggle"
+        :class="{ 'is-on': find.showList }"
+        :aria-expanded="find.showList ? 'true' : 'false'"
+        title="展开 / 收起查找结果列表"
+        @click="toggleFindList()"
+      >
+        结果列表<span v-if="findHits.length" class="find-count">{{ findHits.length }}</span>
+      </button>
+
+      <button
+        type="button"
+        class="find-btn find-history-toggle"
+        :class="{ 'is-on': find.showHistory }"
+        :aria-expanded="find.showHistory ? 'true' : 'false'"
+        title="展开 / 收起查找历史"
+        @click="toggleFindHistory()"
+      >
+        历史<span v-if="find.history.length" class="find-count">{{ find.history.length }}</span>
+      </button>
+    </div>
+
     <div v-if="find.mode === 'replace'" class="find-row find-row-replace">
       <input
         id="find-replace"
@@ -181,6 +279,45 @@ watch(
       </div>
     </div>
 
-    <p class="find-scope">仅当前工作表 · 仅直接录入内容，不含公式</p>
+    <p class="find-scope">{{ scopeText }}</p>
+
+    <div v-if="find.showHistory" class="find-history" role="group" aria-label="查找历史">
+      <p v-if="!find.history.length" class="find-history-empty">暂无查找历史</p>
+      <template v-else>
+        <button
+          v-for="(item, i) in find.history"
+          :key="'fh-' + i"
+          type="button"
+          class="find-history-item"
+          @click="useFindHistory(item)"
+        >
+          {{ item }}
+        </button>
+        <button type="button" class="find-history-clear" @click="clearFindHistory()">清空历史</button>
+      </template>
+    </div>
+
+    <div v-if="find.showList" class="find-list" role="listbox" aria-label="查找结果">
+      <p v-if="!findResults.items.length" class="find-list-empty">暂无匹配项</p>
+      <template v-else>
+        <button
+          v-for="item in findResults.items"
+          :key="item.sheetId + '!' + item.key"
+          type="button"
+          class="find-result"
+          :class="{ 'is-current': item.current }"
+          role="option"
+          :aria-selected="item.current ? 'true' : 'false'"
+          @click="jumpFindHit(item.index)"
+        >
+          <span class="find-result-addr">{{ item.sheetName }}!{{ item.address }}</span>
+          <span class="find-result-text">{{ item.text }}</span>
+          <span v-if="item.count > 1" class="find-result-count">×{{ item.count }}</span>
+        </button>
+        <p v-if="findResults.truncated" class="find-list-more">
+          仅显示前 {{ findResults.items.length }} 项，共 {{ findResults.total }} 个单元格
+        </p>
+      </template>
+    </div>
   </section>
 </template>

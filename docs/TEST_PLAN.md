@@ -11,7 +11,7 @@
 | 持续集成 | GitHub Actions | `.github/workflows/ci.yml`、`release.yml` | push / PR / `v*` 标签 |
 | 浏览器冒烟与交互验证 | 预览检查 | 预览地址 | 人工或自动化脚本 |
 
-## 二、测试范围（304 项）
+## 二、测试范围（312 项）
 
 ### `tests/utils.test.js`（16 项）
 
@@ -88,6 +88,11 @@
 
 - `moveFormulaRefs`：源区域内引用跟随（单格 / 绝对引用 / 整块区域 / 字符串字面量不动 / 部分重叠不动），`translateFormula` 回归。
 - store `moveRange`：内容与样式平移、源区清空、目标覆盖、选区跟随、一步撤销重做；零位移与越界拒绝；与源区部分重叠的整块右移；被移动格公式平移与其他格引用跟随并重算结果；合并区随源移动、目标相交合并区清除、存档持久化。
+
+### `tests/find-enhance.test.js`（8 项，node）
+
+- 纯函数：通配符 `*` `?` `~` 转义 / 整格 / 大小写 / 字面量替换；正则匹配、整格、非法正则无匹配、替换按字面量、零长度忽略；公式原文与结果内容扫描、`isFormulaCell`、results 不可替换。
+- store：通配符与正则互斥、非法选项拒绝、非法正则无命中；选区范围固定快照与重新捕获；内容类型切换与结果内容禁用替换；整个工作簿跨表命中 / 状态文案 / 自动切表 / 结果列表与 `jumpFindHit` / 全部替换跨表一步撤销；查找历史去重、上限 10、选用、清空、`resetTransient` 清空且不写入存档。
 
 ### `tests/find.test.js`（67 项，node）
 
@@ -189,7 +194,7 @@
 
 ```sh
 npm install
-npm test          # 期望 12 个文件、304 项全部通过
+npm test          # 期望 13 个文件、312 项全部通过
 npm run build     # 产物在 public/
 npm run preview   # 本地静态预览 http://localhost:4173
 ```

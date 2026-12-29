@@ -1,11 +1,11 @@
 // 工作簿状态仓库：单元格数据、选区、撤销重做、剪贴板、本地持久化
 // 纯逻辑（不依赖 DOM），可以在 Node 里配合 localStorage 垫片做单元测试。
 import { reactive, computed, watch, nextTick } from 'vue';
-import { keyOf, parseKey, clamp, displayOf, parseDelimited, toTSV } from '../core/utils.js';
+import { keyOf, parseKey, clamp, displayOf, parseDelimited, toTSV, colName } from '../core/utils.js';
 import { evaluateWorkbook, translateFormula, shiftFormulaRefs, moveFormulaRefs } from '../core/engine/index.js';
 import { parseCSV, toCSV, withBOM, safeFileName, sheetNameFromFile } from '../core/csv.js';
 import { buildXLSX, readXLSX } from '../core/xlsx.js';
-import { isSearchable, scanCells, stepIndex, replaceOccurrences } from '../core/find.js';
+import { scanCells, stepIndex, replaceOccurrences } from '../core/find.js';
 import { sanitizeCF, evaluateCF, CF_LIMIT } from '../core/cf.js';
 import { focusGrid, revealCell, dismissPanels } from '../core/bridge.js';
 
@@ -1763,11 +1763,22 @@ export const find = reactive({
   replacement: '',
   caseSensitive: false,
   wholeCell: false,
+  wildcard: false, // 通配符模式（* 任意多字符、? 单字符、~ 转义）；与 regex 互斥
+  regex: false, // 正则模式
+  scope: 'sheet', // 'sheet' 当前工作表 | 'selection' 所选范围快照 | 'workbook' 整个工作簿
+  content: 'values', // 'values' 常量原文 | 'formulas' 公式原文 | 'results' 显示结果
+  range: null, // 选区范围快照 { sheetId, r1, c1, r2, c2 }（scope='selection' 时固定不变）
+  history: [], // 最近查找词，最多 10 条，仅内存
+  showList: false, // 结果列表展开
+  showHistory: false, // 查找历史展开
   composing: false, // 输入法组词中（组词期间不写入 query、不重算）
   unlocated: true, // true = 不使用活动单元格作为游标
   feedback: null, // { kind: 'replaced' | 'unchanged', cells, occurrences, stamp }
   focusRequest: null, // { target: 'query' | 'replace', nonce }：只用来触发聚焦，不存 DOM
 });
+
+const FIND_HISTORY_LIMIT = 10;
+const FIND_RESULT_LIMIT = 500;
 
 let findFocusNonce = 0;
 // 切换工作表时 setActiveSheet / addSheet / deleteSheet / 导入会在改 activeSheetId 之后把选区收拢到 A1，
@@ -1781,7 +1792,23 @@ function markFindSheetChanged() {
 }
 
 function findOpts() {
-  return { caseSensitive: find.caseSensitive, wholeCell: find.wholeCell };
+  return {
+    caseSensitive: find.caseSensitive,
+    wholeCell: find.wholeCell,
+    wildcard: find.wildcard,
+    regex: find.regex,
+    content: find.content,
+  };
+}
+
+// 当前选区快照（用于「所选范围」查找：记录后选区随定位变化也不影响范围）
+function captureFindRange() {
+  const b = selBounds.value;
+  return { sheetId: state.activeSheetId, r1: b.r1, c1: b.c1, r2: b.r2, c2: b.c2 };
+}
+
+function sheetById(id) {
+  return state.sheets.find((s) => s.id === id) || null;
 }
 
 // 当前表内容的“指纹”：只看键的顺序与 raw（不看样式），用于区分自身替换写入与外部内容变化
@@ -1795,14 +1822,81 @@ function contentStamp() {
   return s;
 }
 
-// 命中单元格列表（按行优先）：随 state.cells / 当前表变化自动重算，不缓存副本
-export const findHits = computed(() => scanCells(state.cells, find.query, findOpts()));
+// 命中单元格列表（按行优先）：随 state.cells / 当前表 / 选项变化自动重算，不缓存副本。
+// - sheet：只扫当前表，命中项保持 { key, r, c, count }（首版形状不变）；
+// - selection：在 sheet 基础上按 captureFindRange() 的固定矩形过滤（切到别的表则无命中）；
+// - workbook：按工作表顺序扫描全部表，命中项附加 sheetId / sheetName。
+export const findHits = computed(() => {
+  if (find.query === '') return [];
+  const o = findOpts();
+  if (find.scope === 'workbook') {
+    const out = [];
+    for (const sheet of state.sheets) {
+      const isActive = sheet.id === state.activeSheetId;
+      const res =
+        find.content === 'results'
+          ? isActive
+            ? results.value
+            : evaluateWorkbook(sheet.cells, ROWS, COLS)
+          : null;
+      const hits = scanCells(sheet.cells, find.query, res ? { ...o, results: res } : o);
+      for (const h of hits) out.push({ ...h, sheetId: sheet.id, sheetName: sheet.name });
+    }
+    return out;
+  }
+  const opts = find.content === 'results' ? { ...o, results: results.value } : o;
+  let hits = scanCells(state.cells, find.query, opts);
+  if (find.scope === 'selection' && find.range) {
+    const rg = find.range;
+    if (rg.sheetId !== state.activeSheetId) return [];
+    hits = hits.filter((h) => h.r >= rg.r1 && h.r <= rg.r2 && h.c >= rg.c1 && h.c <= rg.c2);
+  }
+  return hits;
+});
 
 // 当前游标在 findHits 里的下标；-1 表示未定位或活动单元格不是命中格
 export const findIndex = computed(() => {
   if (find.unlocated) return -1;
   const key = activeKey.value;
-  return findHits.value.findIndex((h) => h.key === key);
+  const sid = state.activeSheetId;
+  return findHits.value.findIndex((h) => h.key === key && (!h.sheetId || h.sheetId === sid));
+});
+
+// 结果列表（最多 500 项）：地址、所在表、命中格文本 / 显示结果与是否当前游标
+export const findResults = computed(() => {
+  const hits = findHits.value;
+  const items = [];
+  const resBySheet = new Map();
+  for (let i = 0; i < hits.length && items.length < FIND_RESULT_LIMIT; i++) {
+    const h = hits[i];
+    const sheet = h.sheetId ? sheetById(h.sheetId) : activeSheet();
+    if (!sheet) continue;
+    const cell = sheet.cells[h.key];
+    let text = '';
+    if (find.content === 'results') {
+      let res = resBySheet.get(sheet.id);
+      if (!res) {
+        res = sheet.id === state.activeSheetId ? results.value : evaluateWorkbook(sheet.cells, ROWS, COLS);
+        resBySheet.set(sheet.id, res);
+      }
+      text = displayOf(res[h.key], cell && cell.style && cell.style.fmt).text;
+    } else {
+      text = (cell && cell.raw) || '';
+    }
+    items.push({
+      index: i,
+      key: h.key,
+      r: h.r,
+      c: h.c,
+      sheetId: sheet.id,
+      sheetName: sheet.name,
+      address: colName(h.c) + (h.r + 1),
+      count: h.count,
+      text,
+      current: i === findIndex.value,
+    });
+  }
+  return { items, total: hits.length, truncated: hits.length > items.length };
 });
 
 // 状态区文案：动作反馈 > 空查询 > 无命中 > 有游标（第 k / N 个）> 共 N 个单元格
@@ -1818,12 +1912,16 @@ export const findStatus = computed(() => {
   if (n === 0) return '未找到匹配项';
   const i = findIndex.value;
   if (i >= 0) return `第 ${i + 1} / ${n} 个`;
+  if (find.scope === 'workbook') {
+    const tables = new Set(hits.map((h) => h.sheetId).filter(Boolean)).size;
+    if (tables > 1) return `共 ${n} 个单元格（跨 ${tables} 张表）`;
+  }
   return `共 ${n} 个单元格`;
 });
 
-// 上/下一个是否可用；替换 / 全部替换还要求处于替换模式
+// 上/下一个是否可用；替换 / 全部替换还要求处于替换模式，且内容类型不是显示结果
 export const canFind = computed(() => find.query !== '' && findHits.value.length > 0);
-export const canReplace = computed(() => find.mode === 'replace' && canFind.value);
+export const canReplace = computed(() => find.mode === 'replace' && find.content !== 'results' && canFind.value);
 
 // 恢复查找栏的初始状态（启动、刷新、测试重载时由 resetTransient 调用）
 export function resetFind() {
@@ -1833,6 +1931,14 @@ export function resetFind() {
   find.replacement = '';
   find.caseSensitive = false;
   find.wholeCell = false;
+  find.wildcard = false;
+  find.regex = false;
+  find.scope = 'sheet';
+  find.content = 'values';
+  find.range = null;
+  find.history = [];
+  find.showList = false;
+  find.showHistory = false;
   find.composing = false;
   find.unlocated = true;
   find.feedback = null;
@@ -1857,6 +1963,7 @@ export function openFind(mode, target = 'query') {
     find.unlocated = true;
   }
   if (mode === 'find' || mode === 'replace') find.mode = mode;
+  if (find.scope === 'selection' && !find.range) find.range = captureFindRange();
   find.open = true;
   requestFindFocus(target);
   return true;
@@ -1884,6 +1991,7 @@ export function setFindQuery(text) {
   const next = text === null || text === undefined ? '' : String(text);
   if (next === find.query) return false;
   find.query = next;
+  if (find.scope === 'selection' && !find.range) find.range = captureFindRange();
   find.feedback = null;
   find.unlocated = true;
   return true;
@@ -1897,8 +2005,24 @@ export function setFindReplacement(text) {
   return true;
 }
 
-// 选项：key 为 'caseSensitive' | 'wholeCell'；值变化时清反馈、游标退回未定位
+// 选项：key 为 'caseSensitive' | 'wholeCell' | 'wildcard' | 'regex'；值变化时清反馈、游标退回未定位。
+// wildcard 与 regex 互斥：打开一个会自动关掉另一个。
 export function setFindOption(key, value) {
+  if (key === 'wildcard' || key === 'regex') {
+    const next = !!value;
+    const other = key === 'wildcard' ? 'regex' : 'wildcard';
+    if (next) {
+      if (find[key]) return false;
+      find[key] = true;
+      find[other] = false;
+    } else {
+      if (!find[key]) return false;
+      find[key] = false;
+    }
+    find.feedback = null;
+    find.unlocated = true;
+    return true;
+  }
   if (key !== 'caseSensitive' && key !== 'wholeCell') return false;
   const next = !!value;
   if (find[key] === next) return false;
@@ -1906,6 +2030,78 @@ export function setFindOption(key, value) {
   find.feedback = null;
   find.unlocated = true;
   return true;
+}
+
+// 查找范围：'sheet' | 'selection' | 'workbook'。
+// 切到（或再次点）selection 时重新捕获当前选区快照；重新取范围也算变化（清反馈、回未定位）。
+export function setFindScope(scope) {
+  if (scope !== 'sheet' && scope !== 'selection' && scope !== 'workbook') return false;
+  if (scope === 'selection') {
+    const rg = captureFindRange();
+    const cur = find.range;
+    const same =
+      find.scope === 'selection' &&
+      cur &&
+      cur.sheetId === rg.sheetId &&
+      cur.r1 === rg.r1 &&
+      cur.c1 === rg.c1 &&
+      cur.r2 === rg.r2 &&
+      cur.c2 === rg.c2;
+    if (same) return false;
+    find.scope = 'selection';
+    find.range = rg;
+  } else {
+    if (find.scope === scope) return false;
+    find.scope = scope;
+    find.range = null;
+  }
+  find.feedback = null;
+  find.unlocated = true;
+  return true;
+}
+
+// 查找内容类型：'values' 常量原文 | 'formulas' 公式原文 | 'results' 显示结果
+export function setFindContent(content) {
+  if (content !== 'values' && content !== 'formulas' && content !== 'results') return false;
+  if (find.content === content) return false;
+  find.content = content;
+  find.feedback = null;
+  find.unlocated = true;
+  return true;
+}
+
+// ---------- 查找历史（仅内存，去重，最多 10 条，最新在前） ----------
+export function recordFindHistory(text) {
+  const q = text === undefined ? find.query : text === null ? '' : String(text);
+  if (q === '') return false;
+  if (find.history.length && find.history[0] === q) return false;
+  find.history = [q, ...find.history.filter((x) => x !== q)].slice(0, FIND_HISTORY_LIMIT);
+  return true;
+}
+
+export function useFindHistory(text) {
+  const q = text === null || text === undefined ? '' : String(text);
+  if (!find.history.includes(q)) return false;
+  find.showHistory = false;
+  setFindQuery(q);
+  return true;
+}
+
+export function clearFindHistory() {
+  if (!find.history.length) return false;
+  find.history = [];
+  find.showHistory = false;
+  return true;
+}
+
+export function toggleFindList() {
+  find.showList = !find.showList;
+  return find.showList;
+}
+
+export function toggleFindHistory() {
+  find.showHistory = !find.showHistory;
+  return find.showHistory;
 }
 
 // 切换查找 / 替换模式：只改 mode，不动查询词、替换词、选项、选区、游标与反馈
@@ -1916,15 +2112,12 @@ export function setFindMode(mode) {
   return true;
 }
 
-// 上一个 / 下一个：按行优先定位并首尾循环，命中格成为单格选区并滚入视野。
-// 纯定位只改选区与滚动，不调用 transact（不记历史、不保存、不改 updatedAt）。
-export function findStep(dir) {
-  if (!canFind.value) return false;
-  if (ui.editing) commitEditing(0);
-  const hits = findHits.value;
-  const i = stepIndex(hits, { cursorIndex: findIndex.value, anchor: ui.anchor }, dir < 0 ? -1 : 1);
-  if (i < 0) return false;
-  const hit = hits[i];
+// 把某个命中格设为当前游标：跨工作簿命中先切表，再成为单格选区并滚入视野
+function focusFindHit(hit) {
+  if (!hit) return false;
+  if (hit.sheetId && hit.sheetId !== state.activeSheetId) {
+    if (!setActiveSheet(hit.sheetId)) return false;
+  }
   find.feedback = null;
   selectCell(hit.r, hit.c);
   find.unlocated = false;
@@ -1932,9 +2125,30 @@ export function findStep(dir) {
   return true;
 }
 
+// 上一个 / 下一个：按行优先定位并首尾循环，命中格成为单格选区并滚入视野（整个工作簿时自动切表）。
+// 纯定位只改选区、滚动与活动工作表，不调用 transact（不记历史、不保存、不改 updatedAt）。
+export function findStep(dir) {
+  if (find.query !== '') recordFindHistory();
+  if (!canFind.value) return false;
+  if (ui.editing) commitEditing(0);
+  const hits = findHits.value;
+  const i = stepIndex(hits, { cursorIndex: findIndex.value, anchor: ui.anchor }, dir < 0 ? -1 : 1);
+  if (i < 0) return false;
+  return focusFindHit(hits[i]);
+}
+
+// 点击结果列表某项：定位到该命中格（跨表自动切换）
+export function jumpFindHit(index) {
+  const hit = findHits.value[index];
+  if (!hit) return false;
+  if (ui.editing) commitEditing(0);
+  return focusFindHit(hit);
+}
+
 // 单个替换：把当前参考命中格内的全部出现（或整格）替换掉，保留样式；
 // 随后自动选到“被替换格之后”的下一个命中（没有命中时停在刚替换的格 / 不动）。
 export function replaceCurrent() {
+  if (find.query !== '') recordFindHistory();
   if (!canReplace.value) return false;
   if (ui.editing) commitEditing(0);
   const hits = findHits.value;
@@ -1950,9 +2164,9 @@ export function replaceCurrent() {
     const ti = stepIndex(hits, { cursorIndex: -1, anchor: ui.anchor }, 1);
     if (ti < 0) return false;
     target = hits[ti];
-    selectCell(target.r, target.c);
-    revealCell(target.r, target.c);
-    find.unlocated = false;
+    if (!focusFindHit(target)) return false;
+  } else if (target.sheetId && target.sheetId !== state.activeSheetId) {
+    if (!focusFindHit(target)) return false;
   }
   const r = target.r;
   const c = target.c;
@@ -1960,7 +2174,7 @@ export function replaceCurrent() {
 
   // 2. 改写这一格的 raw：有变化才走 transact（无变化不记历史、不保存、不改 updatedAt），样式原样保留
   const cell = state.cells[key];
-  const out = isSearchable(cell) ? replaceOccurrences(cell.raw, query, replacement, opts) : { raw: '', count: 0, changed: false };
+  const out = cell ? replaceOccurrences(cell.raw, query, replacement, opts) : { raw: '', count: 0, changed: false };
   if (out.changed) {
     transact(() => putCell(state.cells, r, c, out.raw, cell.style));
   }
@@ -1969,9 +2183,7 @@ export function replaceCurrent() {
   const nh = findHits.value;
   const ni = stepIndex(nh, { cursorIndex: -1, anchor: { r, c } }, 1);
   if (ni >= 0) {
-    selectCell(nh[ni].r, nh[ni].c);
-    revealCell(nh[ni].r, nh[ni].c);
-    find.unlocated = false;
+    focusFindHit(nh[ni]);
   } else {
     find.unlocated = true;
   }
@@ -1989,6 +2201,7 @@ export function replaceCurrent() {
 // 全部替换：固定操作开始时的命中集合，逐格只处理一次、格内全部出现；整次只记一步撤销。
 // 不改选区；无变化不记历史；游标清为未定位。
 export function replaceAllMatches() {
+  if (find.query !== '') recordFindHistory();
   if (!canReplace.value) return false;
   if (ui.editing) commitEditing(0);
   const targets = findHits.value.slice(); // 固定起始集合，替换后新产生的匹配不再处理（不递归）
@@ -1997,13 +2210,16 @@ export function replaceAllMatches() {
   const query = find.query;
   const replacement = find.replacement;
 
-  // 1. 只读地算出每一格的替换结果，收集真正发生变化的格（保留各自 style 与处数）
+  // 1. 只读地算出每一格的替换结果，收集真正发生变化的格（保留各自 style 与处数）；
+  //    整个工作簿时按命中项所在表定位，所有表的改动一起放进同一次 transact（一步撤销）。
   const edits = [];
   for (const t of targets) {
-    const cell = state.cells[t.key];
-    if (!isSearchable(cell)) continue;
+    const sheet = t.sheetId ? sheetById(t.sheetId) : activeSheet();
+    if (!sheet) continue;
+    const cell = sheet.cells[t.key];
+    if (!cell) continue;
     const out = replaceOccurrences(cell.raw, query, replacement, opts);
-    if (out.changed) edits.push({ r: t.r, c: t.c, raw: out.raw, style: cell.style, count: out.count });
+    if (out.changed) edits.push({ sheet, r: t.r, c: t.c, raw: out.raw, style: cell.style, count: out.count });
   }
 
   // 2. 一次 transact 写入所有变化格；无变化时完全不调用 transact
@@ -2013,7 +2229,7 @@ export function replaceAllMatches() {
     changedCells = edits.length;
     changedOccurrences = edits.reduce((s, e) => s + e.count, 0);
     transact(() => {
-      for (const e of edits) putCell(state.cells, e.r, e.c, e.raw, e.style);
+      for (const e of edits) putCell(e.sheet.cells, e.r, e.c, e.raw, e.style);
     });
   }
 

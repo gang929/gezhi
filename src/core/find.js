@@ -1,14 +1,17 @@
-// 查找与替换的纯逻辑：字面量匹配、出现次数、替换、扫描排序、步进索引。
+// 查找与替换的纯逻辑：字面量 / 通配符 / 正则匹配、出现次数、替换、扫描排序、步进索引。
 // 不依赖 Vue / DOM / store，可在 Node 里直接测试。
 //
-// 口径（见 docs/iterations/find-replace/01-requirements.md 4.1）：
-// - 只查找「可查找格」：raw 为非空字符串且首字符不是 '=' 的单元格（常量原文，不含公式及其结果）；
-// - 查询词、替换词、原文都不 trim、不归一化；* ? ~ . 等一律按普通字符处理，不支持通配符 / 正则；
-// - 默认忽略大小写；忽略大小写时「折叠后的文本」只用于判定匹配位置，输出永远从原文切片，
+// 口径（首版见 docs/iterations/find-replace/01-requirements.md 4.1；增强项默认保持首版行为）：
+// - 内容类型 content：'values'（默认）只查「可查找格」raw 为非空字符串且首字符不是 '=' 的常量原文；
+//   'formulas' 只查公式原文（raw 以 '=' 开头）；'results' 只查显示结果（由调用方传入 results 求值表）。
+// - 匹配模式：默认字面量；wildcard 为 true 时 * 任意多个字符、? 单个字符、~ 转义下一个字符；
+//   regex 为 true 时按 JavaScript 正则解析（非法正则不匹配）。两者互斥，同时为真时以 regex 为准。
+// - 默认忽略大小写；字面量忽略大小写时「折叠后的文本」只用于判定匹配位置，输出永远从原文切片，
 //   并通过「折叠串下标 → 原文下标」的映射处理 İ 这类折叠后长度会变化的字符；
-// - 出现次数按从左到右、互不重叠计算；整格匹配时每个命中格算 1 处；
-// - 替换一次完成、不递归；替换词原样拼接（不经过 String.prototype.replace，$& / $1 / 反斜杠没有特殊含义）。
-import { parseKey } from './utils.js';
+// - 出现次数按从左到右、互不重叠计算；整格匹配时每个命中格算 1 处；零长度匹配忽略；
+// - 替换一次完成、不递归；替换词原样拼接（不经过 String.prototype.replace，$& / $1 / 反斜杠没有特殊含义）；
+//   'results' 内容类型不支持替换（结果由公式 / 数值格式派生，无法可靠回写）。
+import { parseKey, displayOf } from './utils.js';
 
 // 可查找格：cell.raw 为非空字符串且首字符不是 '='
 export function isSearchable(cell) {
@@ -48,9 +51,68 @@ function wholeEquals(raw, query, caseSensitive) {
   return raw.toLowerCase() === query.toLowerCase();
 }
 
+function escapeReChar(ch) {
+  return /[.*+?^${}()|[\]\\]/.test(ch) ? '\\' + ch : ch;
+}
+
+// 通配符模式 → 正则源串：* 任意多个字符、? 单个字符、~ 转义下一个字符（末尾落单的 ~ 按字面量）
+function wildcardBody(pattern) {
+  let out = '';
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === '~') {
+      if (i + 1 < pattern.length) {
+        out += escapeReChar(pattern[++i]);
+        continue;
+      }
+      out += '~';
+      continue;
+    }
+    if (ch === '*') {
+      out += '[\\s\\S]*';
+      continue;
+    }
+    if (ch === '?') {
+      out += '[\\s\\S]';
+      continue;
+    }
+    out += escapeReChar(ch);
+  }
+  return out;
+}
+
+// 编译通配符 / 正则；非法正则返回 null（按无匹配处理，不抛错）
+function makePatternRegex(query, opts) {
+  let source = opts.regex ? query : wildcardBody(query);
+  if (opts.wholeCell) source = '^(?:' + source + ')$';
+  const flags = 'g' + (opts.caseSensitive ? '' : 'i');
+  try {
+    return new RegExp(source, flags);
+  } catch (e) {
+    return null;
+  }
+}
+
 // 在 raw 中找出 query 的所有不重叠出现：返回 [{ start, end }]（原文下标，end 不含）。
 // 调用方保证 raw 可查找且 query !== ''。整格匹配时最多一项、覆盖整个 raw。
 function findMatches(raw, query, opts) {
+  if (opts.regex || opts.wildcard) {
+    const re = makePatternRegex(query, opts);
+    if (!re) return [];
+    const out = [];
+    let m;
+    while ((m = re.exec(raw)) !== null) {
+      if (m[0].length === 0) {
+        // 零长度匹配忽略并右移一格，避免死循环
+        if (re.lastIndex >= raw.length) break;
+        re.lastIndex += 1;
+        continue;
+      }
+      out.push({ start: m.index, end: m.index + m[0].length });
+      if (re.lastIndex > raw.length) break;
+    }
+    return out;
+  }
   if (opts.wholeCell) {
     return wholeEquals(raw, query, opts.caseSensitive) ? [{ start: 0, end: raw.length }] : [];
   }
@@ -74,17 +136,40 @@ function findMatches(raw, query, opts) {
 }
 
 function optionsOf(opts) {
+  const o = opts || {};
+  const reg = !!o.regex;
+  const wild = !reg && !!o.wildcard;
+  const content = o.content === 'formulas' ? 'formulas' : o.content === 'results' ? 'results' : 'values';
   return {
-    caseSensitive: !!(opts && opts.caseSensitive),
-    wholeCell: !!(opts && opts.wholeCell),
+    caseSensitive: !!o.caseSensitive,
+    wholeCell: !!o.wholeCell,
+    wildcard: wild,
+    regex: reg,
+    content,
   };
+}
+
+// 该 raw 在内容类型下是否可查找（'results' 由显示结果另行处理）
+function rawAllowed(raw, o) {
+  if (typeof raw !== 'string' || raw === '') return false;
+  if (o.content === 'formulas') return raw[0] === '=';
+  if (o.content === 'results') return false;
+  return raw[0] !== '=';
+}
+
+// 公式格：raw 为非空字符串且以 '=' 开头
+export function isFormulaCell(cell) {
+  if (!cell || typeof cell !== 'object') return false;
+  const raw = cell.raw;
+  return typeof raw === 'string' && raw !== '' && raw[0] === '=';
 }
 
 // 出现次数：从左到右、互不重叠；整格匹配时命中为 1，否则为 0。
 export function countOccurrences(raw, query, opts) {
-  if (typeof raw !== 'string' || raw === '' || raw[0] === '=') return 0;
+  const o = optionsOf(opts);
+  if (!rawAllowed(raw, o)) return 0;
   if (typeof query !== 'string' || query === '') return 0;
-  return findMatches(raw, query, optionsOf(opts)).length;
+  return findMatches(raw, query, o).length;
 }
 
 // 替换：返回 { raw, count, changed }。
@@ -92,14 +177,10 @@ export function countOccurrences(raw, query, opts) {
 export function replaceOccurrences(raw, query, replacement = '', opts) {
   const src = typeof raw === 'string' ? raw : '';
   const none = { raw: src, count: 0, changed: false };
-  if (typeof raw !== 'string' || raw === '' || raw[0] === '=') return none;
-  if (typeof query !== 'string' || query === '') return none;
   const o = optionsOf(opts);
+  if (!rawAllowed(raw, o)) return none;
+  if (typeof query !== 'string' || query === '') return none;
   const rep = replacement === null || replacement === undefined ? '' : String(replacement);
-  if (o.wholeCell) {
-    if (!wholeEquals(raw, query, o.caseSensitive)) return none;
-    return { raw: rep, count: 1, changed: rep !== raw };
-  }
   const matches = findMatches(raw, query, o);
   if (!matches.length) return none;
   // 手工拼接原文切片 + 替换词：替换词里的 $&、$1、反斜杠等都是普通字符，只拼一次、不递归
@@ -113,17 +194,36 @@ export function replaceOccurrences(raw, query, replacement = '', opts) {
   return { raw: out, count: matches.length, changed: out !== raw };
 }
 
-// 扫描当前表的单元格，返回命中单元格列表（按行号、列号数值升序）：[{ key, r, c, count }]。
-// 空查询、不可查找格（公式格 / 空串 / 仅样式格）都不会命中。
+// 扫描一张表的单元格，返回命中单元格列表（按行号、列号数值升序）：[{ key, r, c, count }]。
+// 空查询、不符合内容类型的格（values 的公式格 / formulas 的常量格 / 空串 / 仅样式格）都不会命中。
+// content='results' 时用 opts.results（evaluateWorkbook 的结果表）与单元格数字格式算出显示文本。
 export function scanCells(cells, query, opts) {
   const hits = [];
   if (!cells || typeof cells !== 'object') return hits;
   if (typeof query !== 'string' || query === '') return hits;
   const o = optionsOf(opts);
+  const results = opts && opts.results && typeof opts.results === 'object' ? opts.results : null;
   for (const key of Object.keys(cells)) {
     const cell = cells[key];
-    if (!isSearchable(cell)) continue;
-    const count = countOccurrences(cell.raw, query, o);
+    if (!cell || typeof cell !== 'object') continue;
+    let text;
+    if (o.content === 'formulas') {
+      if (!isFormulaCell(cell)) continue;
+      text = cell.raw;
+    } else if (o.content === 'results') {
+      if (results) {
+        text = displayOf(results[key], cell.style && cell.style.fmt).text;
+      } else if (isSearchable(cell)) {
+        text = cell.raw;
+      } else {
+        continue;
+      }
+      if (typeof text !== 'string' || text === '') continue;
+    } else {
+      if (!isSearchable(cell)) continue;
+      text = cell.raw;
+    }
+    const count = findMatches(text, query, o).length;
     if (count <= 0) continue;
     const pos = parseKey(key);
     if (!pos) continue;

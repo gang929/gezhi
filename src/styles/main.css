@@ -1539,3 +1539,193 @@ body.is-resizing * {
   pointer-events: none;
   z-index: 6;
 }
+
+/* 查找命中高亮：命中格用琥珀色内描边，当前游标格用更深的橙色内描边；
+ * 用 inset box-shadow 而非背景色，避免盖住条件格式 / 单元格填充与选中框。 */
+.cell.is-find-hit {
+  box-shadow: inset 0 0 0 2px #f0b429;
+}
+
+.cell.is-find-current {
+  box-shadow: inset 0 0 0 3px #c2410c;
+}
+
+/* 查找栏增强行：模式按钮、范围 / 内容下拉、结果列表与历史 */
+.find-row-tools {
+  gap: 6px 8px;
+}
+
+.find-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.find-chip:hover {
+  background: var(--paper-2);
+  color: var(--ink);
+}
+
+.find-chip.is-on {
+  background: var(--accent-soft);
+  border-color: var(--accent-2);
+  color: var(--accent);
+}
+
+.find-chip:focus-visible,
+.find-select:focus-visible,
+.find-result:focus-visible,
+.find-history-item:focus-visible,
+.find-list-toggle:focus-visible,
+.find-history-toggle:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
+.find-select {
+  height: 28px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.find-list-toggle.is-on,
+.find-history-toggle.is-on {
+  background: var(--accent-soft);
+  border-color: var(--accent-2);
+  color: var(--accent);
+}
+
+.find-count {
+  display: inline-block;
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--paper-3);
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.find-history,
+.find-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 176px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--paper);
+}
+
+.find-history-item,
+.find-result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.find-history-item:hover,
+.find-result:hover {
+  background: var(--paper-2);
+}
+
+.find-result.is-current {
+  background: var(--accent-soft);
+}
+
+.find-result-addr {
+  flex: none;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.find-result-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.find-result-count {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+.find-history-empty,
+.find-list-empty,
+.find-list-more {
+  margin: 0;
+  padding: 5px 8px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.find-history-clear {
+  align-self: flex-start;
+  margin: 2px 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.find-history-clear:hover {
+  background: var(--paper-2);
+  color: var(--ink);
+}
+
+@media (max-width: 640px) {
+  .find-row-tools {
+    gap: 6px;
+  }
+
+  .find-select {
+    flex: 1 1 120px;
+  }
+}
