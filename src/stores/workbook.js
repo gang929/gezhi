@@ -56,6 +56,13 @@ export const state = reactive({
     const s = activeSheet();
     if (s) s.colWidths = v;
   },
+  // 冻结窗格：冻结的行数 / 列数（0 表示不冻结），只读入口，修改走 freeze 系列动作
+  get frozenRows() {
+    return curSheet().frozenRows || 0;
+  },
+  get frozenCols() {
+    return curSheet().frozenCols || 0;
+  },
 });
 
 export const ui = reactive({
@@ -271,6 +278,13 @@ export function sanitizeSheetName(name) {
     .slice(0, SHEET_NAME_MAX);
 }
 
+// 冻结行数 / 列数清洗：只接受 0 到 total-1 的整数，其余按 0 处理
+export function sanitizeFrozen(n, total) {
+  const v = Math.trunc(Number(n));
+  if (!Number.isFinite(v) || v <= 0) return 0;
+  return clamp(v, 0, total - 1);
+}
+
 // 清洗存档里的工作表数组：丢弃非法项、补全缺失的 id / 名称、重名加后缀。
 // 返回的数组可能为空（调用方据此回退到示例）。
 export function sanitizeSheets(input) {
@@ -287,7 +301,12 @@ export function sanitizeSheets(input) {
     const base = sanitizeSheetName(raw.name) || `工作表${out.length + 1}`;
     const name = dedupeSheetName(base, usedNames);
     usedNames.add(name.toLowerCase());
-    out.push({ id, name, cells: sanitizeCells(raw.cells), colWidths: sanitizeWidths(raw.colWidths) });
+    const entry = { id, name, cells: sanitizeCells(raw.cells), colWidths: sanitizeWidths(raw.colWidths) };
+    const frozenRows = sanitizeFrozen(raw.frozenRows, ROWS);
+    const frozenCols = sanitizeFrozen(raw.frozenCols, COLS);
+    if (frozenRows) entry.frozenRows = frozenRows;
+    if (frozenCols) entry.frozenCols = frozenCols;
+    out.push(entry);
   }
   return out;
 }
@@ -726,6 +745,14 @@ function structuralEdit(axis, mode, at, count) {
     if (!sheet) return;
     sheet.cells = shiftAllFormulas(shiftCells(sheet.cells, op), op);
     if (axis === 'col') sheet.colWidths = shiftWidths(sheet.colWidths || {}, op);
+    // 冻结边界随行列增删移动：在冻结区内插入时边界下移 / 右移，删除时收缩（不越过表格范围）
+    const fk = axis === 'row' ? 'frozenRows' : 'frozenCols';
+    const maxF = (axis === 'row' ? ROWS : COLS) - 1;
+    let fv = sheet[fk] || 0;
+    if (mode === 'insert' && at < fv) fv = Math.min(fv + n, maxF);
+    else if (mode === 'delete' && at < fv) fv = fv - Math.min(n, fv - at);
+    if (fv) sheet[fk] = fv;
+    else delete sheet[fk];
   });
   if (!ok) return false;
 
@@ -764,6 +791,44 @@ export function insertCols(at, count = 1) {
 
 export function deleteCols(at, count = 1) {
   return structuralEdit('col', 'delete', at, count);
+}
+
+// ---------- 冻结窗格 ----------
+// 每张工作表独立保存冻结的行数 / 列数（0 表示该方向不冻结）；一次冻结操作记一条撤销历史。
+// 冻结行 / 列数量变化时才记历史，数值没变返回 false。
+function setFreeze(rows, cols) {
+  const r = sanitizeFrozen(rows, ROWS);
+  const c = sanitizeFrozen(cols, COLS);
+  if (r === state.frozenRows && c === state.frozenCols) return false;
+  if (ui.editing) commitEditing(0);
+  return transact(() => {
+    const sheet = activeSheet();
+    if (!sheet) return;
+    if (r) sheet.frozenRows = r;
+    else delete sheet.frozenRows;
+    if (c) sheet.frozenCols = c;
+    else delete sheet.frozenCols;
+  });
+}
+
+// 冻结前 n 行（保持当前冻结列不变）；n = 0 取消行冻结
+export function freezeRows(n) {
+  return setFreeze(n, state.frozenCols);
+}
+
+// 冻结前 n 列（保持当前冻结行不变）；n = 0 取消列冻结
+export function freezeCols(n) {
+  return setFreeze(state.frozenRows, n);
+}
+
+// 同时设置冻结的行数与列数（rows = 活动格上方行数、cols = 活动格左侧列数）
+export function freezeAt(rows, cols) {
+  return setFreeze(rows, cols);
+}
+
+// 取消当前工作表的所有冻结
+export function unfreezePanes() {
+  return setFreeze(0, 0);
 }
 
 // ---------- 样式 ----------
@@ -1182,6 +1247,8 @@ export function exportXLSX() {
     name: s.name,
     cells: s.cells,
     colWidths: s.colWidths,
+    frozenRows: s.frozenRows || 0,
+    frozenCols: s.frozenCols || 0,
     results: s.id === state.activeSheetId ? results.value : evaluateWorkbook(s.cells, ROWS, COLS),
   }));
   const bytes = buildXLSX(sheets);
@@ -1204,7 +1271,12 @@ function appendImportedSheets(items) {
     const base = sanitizeSheetName(it.name) || `导入的工作表${i + 1}`;
     const name = dedupeSheetName(base, used);
     used.add(name.toLowerCase());
-    return { id: newSheetId(), name, cells: it.cells || {}, colWidths: it.colWidths || {} };
+    const sheet = { id: newSheetId(), name, cells: it.cells || {}, colWidths: it.colWidths || {} };
+    const frozenRows = sanitizeFrozen(it.frozenRows, ROWS);
+    const frozenCols = sanitizeFrozen(it.frozenCols, COLS);
+    if (frozenRows) sheet.frozenRows = frozenRows;
+    if (frozenCols) sheet.frozenCols = frozenCols;
+    return sheet;
   });
   transact(() => {
     state.sheets.push(...added);
@@ -1263,6 +1335,8 @@ export function importXLSX(bytes, fileName = '导入.xlsx') {
     name: s.name,
     cells: sanitizeCells(s.cells),
     colWidths: sanitizeWidths(s.colWidths),
+    frozenRows: sanitizeFrozen(s.frozenRows, ROWS),
+    frozenCols: sanitizeFrozen(s.frozenCols, COLS),
   }));
   const added = appendImportedSheets(items);
   if (!added.length) return null;

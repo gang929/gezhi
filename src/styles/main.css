@@ -762,6 +762,36 @@ body.is-resizing * {
   color: transparent !important;
 }
 
+/* 冻结窗格：冻结的行列在滚动时停在视口边缘，必须盖在普通单元格上面 */
+.cell.is-frozen {
+  z-index: 1;
+  background-color: var(--paper);
+}
+
+.col-head.is-frozen,
+.row-head.is-frozen {
+  z-index: 1;
+}
+
+/* 冻结分隔线：比单元格网格线更粗更深，标出冻结区与非冻结区的边界 */
+.freeze-line {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.freeze-line-h {
+  height: 2px;
+  background: var(--line-strong);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.freeze-line-v {
+  width: 2px;
+  background: var(--line-strong);
+  box-shadow: 1px 0 0 rgba(255, 255, 255, 0.5);
+}
+
 /* 选区叠加层 */
 .sel-box,
 .active-box,

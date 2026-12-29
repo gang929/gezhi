@@ -2,6 +2,7 @@
 // 工具栏：撤销重做、插入删除行列、数字格式、字形、文字颜色、填充色、对齐、清除格式
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import {
+  state,
   ui,
   activeCell,
   activeKey,
@@ -17,6 +18,10 @@ import {
   deleteRows,
   insertCols,
   deleteCols,
+  freezeRows,
+  freezeCols,
+  freezeAt,
+  unfreezePanes,
   find,
   openFind,
   closeFind,
@@ -52,7 +57,7 @@ const align = computed(() => style.value.align || naturalAlign.value);
 const textColor = computed(() => style.value.color || '#1b2a23');
 const fillColor = computed(() => style.value.fill || '#ffffff');
 
-const openPanel = ref(null); // 'fmt' | 'color' | 'fill' | 'cells' | null
+const openPanel = ref(null); // 'fmt' | 'color' | 'fill' | 'cells' | 'freeze' | null
 const rootEl = ref(null);
 
 function togglePanel(name) {
@@ -82,6 +87,30 @@ function doGridOp(kind) {
   else if (kind === 'colsLeft') insertCols(b.c1, colCount.value);
   else if (kind === 'colsRight') insertCols(b.c2 + 1, colCount.value);
   else if (kind === 'colsDelete') deleteCols(b.c1, colCount.value);
+  focusGrid();
+}
+
+// ---------- 冻结窗格 ----------
+const frozenRows = computed(() => state.frozenRows || 0);
+const frozenCols = computed(() => state.frozenCols || 0);
+const hasFreeze = computed(() => frozenRows.value > 0 || frozenCols.value > 0);
+// 冻结当前单元格上方与左侧的行列（A1 没有可冻结的行列，按钮禁用）
+const canFreezeAtAnchor = computed(() => ui.anchor.r > 0 || ui.anchor.c > 0);
+const isFreezeAtAnchor = computed(() => canFreezeAtAnchor.value && frozenRows.value === ui.anchor.r && frozenCols.value === ui.anchor.c);
+const freezeAtLabel = computed(() => {
+  if (!canFreezeAtAnchor.value) return '冻结当前单元格上方与左侧（请先选中 A1 以外的单元格）';
+  const parts = [];
+  if (ui.anchor.r > 0) parts.push(`上方 ${ui.anchor.r} 行`);
+  if (ui.anchor.c > 0) parts.push(`左侧 ${ui.anchor.c} 列`);
+  return `冻结${parts.join('与')}`;
+});
+
+function doFreeze(kind) {
+  openPanel.value = null;
+  if (kind === 'row') freezeAt(1, 0);
+  else if (kind === 'col') freezeAt(0, 1);
+  else if (kind === 'at') freezeAt(ui.anchor.r, ui.anchor.c);
+  else if (kind === 'none') unfreezePanes();
   focusGrid();
 }
 
@@ -193,6 +222,69 @@ watch(activeKey, () => {
     >
       <Icon name="search" />
     </button>
+
+    <span class="tb-sep" aria-hidden="true"></span>
+
+    <!-- 冻结窗格：冻结首行 / 首列 / 按活动格 / 取消 -->
+    <div class="relative">
+      <button
+        type="button"
+        class="icon-btn freeze-toggle"
+        :class="{ 'is-open': openPanel === 'freeze', 'icon-btn-on': hasFreeze }"
+        title="冻结窗格"
+        aria-label="冻结窗格"
+        aria-haspopup="true"
+        :aria-expanded="openPanel === 'freeze'"
+        @mousedown.prevent
+        @click="togglePanel('freeze')"
+      >
+        <Icon name="freeze" />
+      </button>
+      <div v-if="openPanel === 'freeze'" class="tb-panel min-w-250px" role="group" aria-label="冻结窗格">
+        <button
+          type="button"
+          class="fmt-item"
+          :class="{ 'is-on': frozenRows === 1 && frozenCols === 0 }"
+          @mousedown.prevent
+          @click="doFreeze('row')"
+        >
+          <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="frozenRows === 1 && frozenCols === 0" name="check" :size="15" :stroke="2.2" /></span>
+          <span class="flex-1 text-left">冻结首行</span>
+        </button>
+        <button
+          type="button"
+          class="fmt-item"
+          :class="{ 'is-on': frozenRows === 0 && frozenCols === 1 }"
+          @mousedown.prevent
+          @click="doFreeze('col')"
+        >
+          <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="frozenRows === 0 && frozenCols === 1" name="check" :size="15" :stroke="2.2" /></span>
+          <span class="flex-1 text-left">冻结首列</span>
+        </button>
+        <button
+          type="button"
+          class="fmt-item"
+          :class="{ 'is-on': isFreezeAtAnchor }"
+          :disabled="!canFreezeAtAnchor"
+          @mousedown.prevent
+          @click="doFreeze('at')"
+        >
+          <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="isFreezeAtAnchor" name="check" :size="15" :stroke="2.2" /></span>
+          <span class="flex-1 text-left">{{ freezeAtLabel }}</span>
+        </button>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
+        <button
+          type="button"
+          class="fmt-item"
+          :disabled="!hasFreeze"
+          @mousedown.prevent
+          @click="doFreeze('none')"
+        >
+          <span class="w-16px inline-flex justify-center"><Icon name="close" :size="15" :stroke="2" /></span>
+          <span class="flex-1 text-left">取消冻结窗格</span>
+        </button>
+      </div>
+    </div>
 
     <span class="tb-sep" aria-hidden="true"></span>
 

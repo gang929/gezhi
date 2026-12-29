@@ -55,39 +55,73 @@ const offsets = computed(() => {
 const totalW = computed(() => offsets.value[COLS]);
 const totalH = ROWS * ROW_H;
 
-// ---------- 可见行列（多画两行一列，滚动时不露白） ----------
+// ---------- 冻结窗格 ----------
+// fr / fc：冻结的行数 / 列数；frozenH / frozenW：冻结区在视口里占的高度 / 宽度。
+// 冻结格仍然渲染在同一个滚动容器里，只是位置补偿了当前滚动量（或标题条 / 叠加层同理），
+// 所以不需要第二个滚动容器，选区、编辑器、填充柄也共用同一套几何。
+const fr = computed(() => clamp(state.frozenRows || 0, 0, ROWS - 1));
+const fc = computed(() => clamp(state.frozenCols || 0, 0, COLS - 1));
+const frozenH = computed(() => fr.value * ROW_H);
+const frozenW = computed(() => offsets.value[fc.value]);
+
+// ---------- 可见行列（多画两行一列，滚动时不露白；冻结行列单独列出） ----------
+// 返回 { first, last, frozenLast }：冻结行 / 列为 0..frozenLast（-1 表示没有），
+// 非冻结行列的可见范围为 first..last（不含冻结部分，且从冻结区下方 / 右侧开始）。
 const visibleRows = computed(() => {
-  const first = clamp(Math.floor(view.top / ROW_H) - 2, 0, ROWS - 1);
-  const last = clamp(Math.ceil((view.top + view.height) / ROW_H) + 2, 0, ROWS - 1);
-  return { first, last };
+  const f = fr.value;
+  const top = view.top;
+  const h = view.height;
+  const fh = f * ROW_H;
+  let frozenLast = -1;
+  if (f > 0) frozenLast = Math.min(f - 1, Math.max(0, Math.ceil(h / ROW_H) - 1));
+  let first = Math.max(f, Math.floor((top + fh) / ROW_H) - 2);
+  first = clamp(first, f, ROWS - 1);
+  let last = Math.ceil((top + h) / ROW_H) + 2;
+  last = clamp(last, first, ROWS - 1);
+  return { first, last, frozenLast };
 });
 
 const visibleCols = computed(() => {
+  const f = fc.value;
   const offs = offsets.value;
   const left = view.left;
-  const right = view.left + view.width;
-  let first = 0;
-  while (first < COLS - 1 && offs[first + 1] <= left) first++;
+  const fw = offs[f];
+  const right = left + view.width;
+  let frozenLast = -1;
+  for (let c = 0; c < f; c++) {
+    if (offs[c] < view.width) frozenLast = c;
+    else break;
+  }
+  let first = f;
+  while (first < COLS - 1 && offs[first + 1] <= left + fw) first++;
   let last = first;
   while (last < COLS - 1 && offs[last] < right) last++;
-  return { first: Math.max(0, first - 1), last: Math.min(COLS - 1, last + 1) };
+  return { first: Math.max(f, first - 1), last: Math.min(COLS - 1, last + 1), frozenLast };
 });
 
 const colHeads = computed(() => {
   const offs = offsets.value;
   const b = selBounds.value;
+  const vc = visibleCols.value;
   const list = [];
-  for (let c = visibleCols.value.first; c <= visibleCols.value.last; c++) {
-    list.push({ c, name: colName(c), left: offs[c], width: offs[c + 1] - offs[c], active: c >= b.c1 && c <= b.c2 });
+  for (let c = 0; c <= vc.frozenLast; c++) {
+    list.push({ c, name: colName(c), left: offs[c] + view.left, width: offs[c + 1] - offs[c], active: c >= b.c1 && c <= b.c2, frozen: true });
+  }
+  for (let c = vc.first; c <= vc.last; c++) {
+    list.push({ c, name: colName(c), left: offs[c], width: offs[c + 1] - offs[c], active: c >= b.c1 && c <= b.c2, frozen: false });
   }
   return list;
 });
 
 const rowHeads = computed(() => {
   const b = selBounds.value;
+  const vr = visibleRows.value;
   const list = [];
-  for (let r = visibleRows.value.first; r <= visibleRows.value.last; r++) {
-    list.push({ r, top: r * ROW_H, active: r >= b.r1 && r <= b.r2 });
+  for (let r = 0; r <= vr.frozenLast; r++) {
+    list.push({ r, top: r * ROW_H + view.top, active: r >= b.r1 && r <= b.r2, frozen: true });
+  }
+  for (let r = vr.first; r <= vr.last; r++) {
+    list.push({ r, top: r * ROW_H, active: r >= b.r1 && r <= b.r2, frozen: false });
   }
   return list;
 });
@@ -96,13 +130,20 @@ const rowHeads = computed(() => {
 const cells = computed(() => {
   const res = results.value;
   const offs = offsets.value;
-  const { first: r0, last: r1 } = visibleRows.value;
-  const { first: c0, last: c1 } = visibleCols.value;
+  const vr = visibleRows.value;
+  const vc = visibleCols.value;
   const ed = ui.editing;
+  // 行：冻结行（位置补偿 view.top）在前，非冻结可见行在后
+  const rows = [];
+  for (let r = 0; r <= vr.frozenLast; r++) rows.push({ r, top: r * ROW_H + view.top, frozen: true });
+  for (let r = vr.first; r <= vr.last; r++) rows.push({ r, top: r * ROW_H, frozen: false });
+  const cols = [];
+  for (let c = 0; c <= vc.frozenLast; c++) cols.push({ c, left: offs[c] + view.left, frozen: true });
+  for (let c = vc.first; c <= vc.last; c++) cols.push({ c, left: offs[c], frozen: false });
   const list = [];
-  for (let r = r0; r <= r1; r++) {
-    for (let c = c0; c <= c1; c++) {
-      const key = keyOf(r, c);
+  for (const row of rows) {
+    for (const col of cols) {
+      const key = keyOf(row.r, col.c);
       const cell = state.cells[key];
       const style = (cell && cell.style) || null;
       const out = displayOf(res[key], style && style.fmt);
@@ -111,16 +152,17 @@ const cells = computed(() => {
       // 点选、拖选、双击编辑也靠 .cell 元素命中；跳过空单元格会导致空白处选不中。
       list.push({
         key,
-        r,
-        c,
+        r: row.r,
+        c: col.c,
         text: out.text,
         kind: out.kind,
         style,
-        editing: !!(ed && ed.r === r && ed.c === c),
+        frozen: row.frozen || col.frozen,
+        editing: !!(ed && ed.r === row.r && ed.c === col.c),
         css: {
-          left: offs[c] + 'px',
-          top: r * ROW_H + 'px',
-          width: offs[c + 1] - offs[c] + 'px',
+          left: col.left + 'px',
+          top: row.top + 'px',
+          width: offs[col.c + 1] - offs[col.c] + 'px',
           height: ROW_H + 'px',
           ...(style && style.color ? { color: style.color } : null),
           ...(hasFill ? { background: style.fill } : null),
@@ -143,39 +185,69 @@ function cellClass(cell) {
       'is-italic': st.italic,
       'is-underline': st.underline,
       'is-editing': cell.editing,
+      'is-frozen': cell.frozen,
     },
   ];
 }
 
 // ---------- 选区与叠加层 ----------
-function boxOf(r1, c1, r2, c2) {
+// 把矩形区域按冻结边界切成最多 4 块：冻结行带（补偿 view.top）× 冻结列带（补偿 view.left）。
+// 非冻结的行带 / 列带会被冻结区遮住一部分，用 clip-path 裁掉，避免选区边框画到冻结格上面。
+function bandBoxes(r1, c1, r2, c2) {
+  const f = fr.value;
+  const g = fc.value;
   const offs = offsets.value;
-  return {
-    left: offs[c1] + 'px',
-    top: r1 * ROW_H + 'px',
-    width: offs[c2 + 1] - offs[c1] + 'px',
-    height: (r2 - r1 + 1) * ROW_H + 'px',
-  };
+  const fh = f * ROW_H;
+  const fw = offs[g];
+  const rowBands = [];
+  if (r1 < f) rowBands.push([r1, Math.min(r2, f - 1), true]);
+  const nr1 = Math.max(r1, f);
+  if (nr1 <= r2) rowBands.push([nr1, r2, false]);
+  const colBands = [];
+  if (c1 < g) colBands.push([c1, Math.min(c2, g - 1), true]);
+  const nc1 = Math.max(c1, g);
+  if (nc1 <= c2) colBands.push([nc1, c2, false]);
+  const out = [];
+  for (const [ra, rb, rf] of rowBands) {
+    for (const [ca, cb, cf] of colBands) {
+      const left = offs[ca] + (cf ? view.left : 0);
+      const top = ra * ROW_H + (rf ? view.top : 0);
+      const clipTop = rf ? 0 : Math.max(0, view.top + fh - ra * ROW_H);
+      const clipLeft = cf ? 0 : Math.max(0, view.left + fw - offs[ca]);
+      const css = {
+        left: left + 'px',
+        top: top + 'px',
+        width: offs[cb + 1] - offs[ca] + 'px',
+        height: (rb - ra + 1) * ROW_H + 'px',
+      };
+      if (clipTop > 0 || clipLeft > 0) css.clipPath = `inset(${clipTop}px 0px 0px ${clipLeft}px)`;
+      out.push({ key: `${ra}-${rb}-${ca}-${cb}`, css });
+    }
+  }
+  return out;
 }
 
 const isRange = computed(() => {
   const b = selBounds.value;
   return b.r1 !== b.r2 || b.c1 !== b.c2;
 });
-const selStyle = computed(() => {
+const selBoxes = computed(() => {
+  if (!isRange.value) return [];
   const b = selBounds.value;
-  return isRange.value ? boxOf(b.r1, b.c1, b.r2, b.c2) : null;
+  return bandBoxes(b.r1, b.c1, b.r2, b.c2);
 });
-const activeStyle = computed(() => boxOf(ui.anchor.r, ui.anchor.c, ui.anchor.r, ui.anchor.c));
+const activeBoxes = computed(() => bandBoxes(ui.anchor.r, ui.anchor.c, ui.anchor.r, ui.anchor.c));
 
 // 复制 / 剪切后，源区域显示流动虚线（滚出视野时不渲染）
-const antsStyle = computed(() => {
+const antsBoxes = computed(() => {
   const d = clip.data;
-  if (!d) return null;
+  if (!d) return [];
   const vr = visibleRows.value;
   const vc = visibleCols.value;
-  if (d.r2 < vr.first - 2 || d.r1 > vr.last + 2 || d.c2 < vc.first - 1 || d.c1 > vc.last + 1) return null;
-  return boxOf(d.r1, d.c1, d.r2, d.c2);
+  const rowHit = d.r1 <= vr.frozenLast || (d.r1 <= vr.last + 2 && d.r2 >= vr.first - 2);
+  const colHit = d.c1 <= vc.frozenLast || (d.c1 <= vc.last + 1 && d.c2 >= vc.first - 1);
+  if (!rowHit || !colHit) return [];
+  return bandBoxes(d.r1, d.c1, d.r2, d.c2);
 });
 
 // ---------- 填充柄 ----------
@@ -189,13 +261,19 @@ const showFillHandle = computed(() => {
 });
 const fillHandleStyle = computed(() => {
   const b = selBounds.value;
-  return { left: offsets.value[b.c2 + 1] + 'px', top: (b.r2 + 1) * ROW_H + 'px' };
+  // 选区右下角在哪一行 / 列：落在冻结区里时手柄也要跟着冻结补偿
+  const frow = b.r2 < fr.value;
+  const fcol = b.c2 < fc.value;
+  return {
+    left: offsets.value[b.c2 + 1] + (fcol ? view.left : 0) + 'px',
+    top: (b.r2 + 1) * ROW_H + (frow ? view.top : 0) + 'px',
+  };
 });
-// 拖动中可落点的范围（目标在选区内/超上限时为 null，不画预览框）
-const fillPreviewStyle = computed(() => {
-  if (!fill.on) return null;
+// 拖动中可落点的范围（目标在选区内/超上限时为 null，不画预览框；跨冻结区时可能拆成多块）
+const fillPreviewBoxes = computed(() => {
+  if (!fill.on) return [];
   const t = fillBoundsTo(fill.r, fill.c);
-  return t ? boxOf(t.r1, t.c1, t.r2, t.c2) : null;
+  return t ? bandBoxes(t.r1, t.c1, t.r2, t.c2) : [];
 });
 
 // 估算编辑框宽度：中文按 2 个字符宽算，至少和单元格一样宽
@@ -209,7 +287,9 @@ const editorStyle = computed(() => {
   if (!ed) return null;
   const offs = offsets.value;
   const w = Math.max(offs[ed.c + 1] - offs[ed.c], textWidthOf(ed.draft) + 34);
-  return { left: offs[ed.c] + 'px', top: ed.r * ROW_H + 'px', width: w + 'px', height: ROW_H + 'px' };
+  const left = offs[ed.c] + (ed.c < fc.value ? view.left : 0);
+  const top = ed.r * ROW_H + (ed.r < fr.value ? view.top : 0);
+  return { left: left + 'px', top: top + 'px', width: w + 'px', height: ROW_H + 'px' };
 });
 
 // ---------- 滚动与尺寸 ----------
@@ -220,21 +300,30 @@ function syncView() {
   view.left = el.scrollLeft;
 }
 
-// 把单元格滚进视野（最小滚动）
+// 把单元格滚进视野（最小滚动）。冻结的行 / 列始终可见，不需要滚动；
+// 非冻结的行 / 列要避开被冻结区占住的视口边缘。
 function revealCell(r, c) {
   const el = scrollEl.value;
   if (!el || r < 0 || c < 0 || r >= ROWS || c >= COLS) return;
   const offs = offsets.value;
-  const left = offs[c];
-  const right = offs[c + 1];
-  const top = r * ROW_H;
-  const bottom = top + ROW_H;
+  const f = fr.value;
+  const g = fc.value;
+  const fh = f * ROW_H;
+  const fw = offs[g];
   let sl = el.scrollLeft;
   let st = el.scrollTop;
-  if (left < sl) sl = left;
-  else if (right > sl + el.clientWidth) sl = right - el.clientWidth;
-  if (top < st) st = top;
-  else if (bottom > st + el.clientHeight) st = bottom - el.clientHeight;
+  if (c >= g) {
+    const left = offs[c];
+    const right = offs[c + 1];
+    if (left < sl + fw) sl = left - fw;
+    else if (right > sl + el.clientWidth) sl = right - el.clientWidth;
+  }
+  if (r >= f) {
+    const top = r * ROW_H;
+    const bottom = top + ROW_H;
+    if (top < st + fh) st = top - fh;
+    else if (bottom > st + el.clientHeight) st = bottom - el.clientHeight;
+  }
   sl = clamp(sl, 0, Math.max(0, el.scrollWidth - el.clientWidth));
   st = clamp(st, 0, Math.max(0, el.scrollHeight - el.clientHeight));
   if (sl !== el.scrollLeft || st !== el.scrollTop) {
@@ -426,12 +515,10 @@ function onPointerMove(e) {
   const el = scrollEl.value;
   if (!el) return;
   const rect = el.getBoundingClientRect();
-  const x = clamp(e.clientX, rect.left, rect.right - 1) - rect.left + el.scrollLeft;
-  const y = clamp(e.clientY, rect.top, rect.bottom - 1) - rect.top + el.scrollTop;
-  const offs = offsets.value;
-  let c = 0;
-  while (c < COLS - 1 && offs[c + 1] <= x) c++;
-  const r = clamp(Math.floor(y / ROW_H), 0, ROWS - 1);
+  const pos = pointerToCell(e);
+  if (!pos) return;
+  const r = pos.r;
+  const c = pos.c;
   if (ui.focus.r !== r || ui.focus.c !== c) {
     ui.focus.r = r;
     ui.focus.c = c;
@@ -489,17 +576,25 @@ function onTouchTap(t) {
 // ---------- 填充柄拖拽 ----------
 let fillTracking = false;
 
-function cellFromPointer(e) {
+// 指针坐标 → 单元格。落在冻结区里时直接按视口内坐标取（冻结格位置补偿了滚动量），
+// 否则加上滚动量换算成内容坐标。
+function pointerToCell(e) {
   const el = scrollEl.value;
   if (!el) return null;
   const rect = el.getBoundingClientRect();
-  const x = clamp(e.clientX, rect.left, rect.right - 1) - rect.left + el.scrollLeft;
-  const y = clamp(e.clientY, rect.top, rect.bottom - 1) - rect.top + el.scrollTop;
+  const x0 = clamp(e.clientX, rect.left, rect.right - 1) - rect.left;
+  const y0 = clamp(e.clientY, rect.top, rect.bottom - 1) - rect.top;
+  const x = x0 < frozenW.value ? x0 : x0 + el.scrollLeft;
+  const y = y0 < frozenH.value ? y0 : y0 + el.scrollTop;
   const offs = offsets.value;
   let c = 0;
   while (c < COLS - 1 && offs[c + 1] <= x) c++;
   const r = clamp(Math.floor(y / ROW_H), 0, ROWS - 1);
   return { r, c };
+}
+
+function cellFromPointer(e) {
+  return pointerToCell(e);
 }
 
 function startFill(e) {
@@ -778,7 +873,7 @@ function onKeydown(e) {
     case 'PageUp':
     case 'PageDown': {
       e.preventDefault();
-      const page = Math.max(1, Math.floor(view.height / ROW_H) - 1);
+      const page = Math.max(1, Math.floor((view.height - frozenH.value) / ROW_H) - 1);
       moveSel(key === 'PageUp' ? -page : page, 0, e.shiftKey);
       return;
     }
@@ -835,7 +930,7 @@ function onPaste(e) {
           v-for="h in colHeads"
           :key="h.c"
           class="col-head"
-          :class="{ 'is-active': h.active }"
+          :class="{ 'is-active': h.active, 'is-frozen': h.frozen }"
           :style="{ left: h.left + 'px', width: h.width + 'px' }"
           @click="onColHeadClick(h.c, $event)"
         >
@@ -852,7 +947,7 @@ function onPaste(e) {
           v-for="h in rowHeads"
           :key="h.r"
           class="row-head"
-          :class="{ 'is-active': h.active }"
+          :class="{ 'is-active': h.active, 'is-frozen': h.frozen }"
           :style="{ top: h.top + 'px' }"
           @click="onRowHeadClick(h.r, $event)"
         >
@@ -889,10 +984,22 @@ function onPaste(e) {
           role="gridcell"
         >{{ cell.text }}</div>
 
-        <div v-if="selStyle" class="sel-box" :style="selStyle" aria-hidden="true"></div>
-        <div class="active-box" :style="activeStyle" aria-hidden="true"></div>
-        <div v-if="antsStyle" class="ants-box" :style="antsStyle" aria-hidden="true"></div>
-        <div v-if="fillPreviewStyle" class="fill-preview" :style="fillPreviewStyle" aria-hidden="true"></div>
+        <div v-for="b in selBoxes" :key="'sel-' + b.key" class="sel-box" :style="b.css" aria-hidden="true"></div>
+        <div v-for="b in activeBoxes" :key="'act-' + b.key" class="active-box" :style="b.css" aria-hidden="true"></div>
+        <div v-for="b in antsBoxes" :key="'ants-' + b.key" class="ants-box" :style="b.css" aria-hidden="true"></div>
+        <div v-for="b in fillPreviewBoxes" :key="'fp-' + b.key" class="fill-preview" :style="b.css" aria-hidden="true"></div>
+        <div
+          v-if="frozenH > 0 && frozenH < view.height"
+          class="freeze-line freeze-line-h"
+          :style="{ top: view.top + frozenH - 1 + 'px', width: totalW + 'px' }"
+          aria-hidden="true"
+        ></div>
+        <div
+          v-if="frozenW > 0 && frozenW < view.width"
+          class="freeze-line freeze-line-v"
+          :style="{ left: view.left + frozenW - 1 + 'px', height: totalH + 'px' }"
+          aria-hidden="true"
+        ></div>
         <button
           v-if="showFillHandle"
           type="button"

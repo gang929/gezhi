@@ -234,6 +234,20 @@ function cellXml(cell, result, s) {
   return `<c r="${ref}"${sAttr} t="inlineStr"><is><t xml:space="preserve">${escXml(raw)}</t></is></c>`;
 }
 
+// 冻结窗格：xSplit / ySplit 是冻结列数 / 行数，topLeftCell 指向非冻结区左上角
+function sheetViewsXml(sheet) {
+  const y = clamp(Math.trunc(Number(sheet.frozenRows) || 0), 0, ROWS - 1);
+  const x = clamp(Math.trunc(Number(sheet.frozenCols) || 0), 0, COLS - 1);
+  if (!x && !y) return '<sheetViews><sheetView workbookViewId="0"/></sheetViews>';
+  const topLeftCell = keyOf(y, x);
+  const activePane = y && x ? 'bottomRight' : y ? 'bottomLeft' : 'topRight';
+  const a = [];
+  if (x) a.push(`xSplit="${x}"`);
+  if (y) a.push(`ySplit="${y}"`);
+  a.push(`topLeftCell="${topLeftCell}"`, `activePane="${activePane}"`, 'state="frozen"');
+  return `<sheetViews><sheetView workbookViewId="0"><pane ${a.join(' ')}/></sheetView></sheetViews>`;
+}
+
 function sheetXml(sheet, xfOf) {
   const cells = sheet.cells || {};
   const results = sheet.results || {};
@@ -259,7 +273,7 @@ function sheetXml(sheet, xfOf) {
       return `<row r="${r + 1}">${items}</row>`;
     })
     .join('');
-  return `${XML_HEAD}<worksheet xmlns="${NS_MAIN}">${colsXml(sheet.colWidths)}<sheetData>${rows}</sheetData></worksheet>`;
+  return `${XML_HEAD}<worksheet xmlns="${NS_MAIN}">${sheetViewsXml(sheet)}${colsXml(sheet.colWidths)}<sheetData>${rows}</sheetData></worksheet>`;
 }
 
 // sheets: [{ name, cells, colWidths, results }]，results 是该表的求值结果（公式缓存值用）
@@ -434,6 +448,17 @@ function cachedValue(innerXml, t, shared) {
 function parseSheet(xml, shared, styles) {
   const cells = {};
   const colWidths = {};
+  // 冻结窗格：只认 state="frozen" 的 pane，xSplit / ySplit 是冻结的列数 / 行数
+  let frozenRows = 0;
+  let frozenCols = 0;
+  const paneMatch = /<pane\b[^>]*\/>/.exec(xml);
+  if (paneMatch) {
+    const pa = attrs(paneMatch[0]);
+    if (pa.state === 'frozen') {
+      frozenRows = clamp(Math.trunc(Number(pa.ySplit) || 0), 0, ROWS - 1);
+      frozenCols = clamp(Math.trunc(Number(pa.xSplit) || 0), 0, COLS - 1);
+    }
+  }
 
   const colsBlock = /<cols\b[^>]*>([\s\S]*?)<\/cols>/.exec(xml);
   if (colsBlock) {
@@ -494,7 +519,7 @@ function parseSheet(xml, shared, styles) {
       cells[keyOf(r, c)] = cell;
     }
   }
-  return { cells, colWidths };
+  return { cells, colWidths, frozenRows, frozenCols };
 }
 
 // bytes: Uint8Array（或 ArrayBuffer）→ { sheets: [{ name, cells, colWidths }] }；格式不对时抛 Error
@@ -532,7 +557,11 @@ export function readXLSX(bytes) {
     const xml = textOf('xl/' + target);
     if (xml === null) continue; // 图表页等不是工作表的内容跳过
     const parsed = parseSheet(xml, shared, styles);
-    sheets.push({ name: a.name, cells: parsed.cells, colWidths: parsed.colWidths });
+    const sheet = { name: a.name, cells: parsed.cells, colWidths: parsed.colWidths };
+    // 冻结字段只在非 0 时出现，保持与工作簿工作表结构一致（缺省 = 不冻结）
+    if (parsed.frozenRows) sheet.frozenRows = parsed.frozenRows;
+    if (parsed.frozenCols) sheet.frozenCols = parsed.frozenCols;
+    sheets.push(sheet);
   }
   return { sheets };
 }
