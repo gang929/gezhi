@@ -7,9 +7,10 @@
 | 0 | v1：Vue 3 + 纯 JS 模块 + 手写 `public/`，跑通全部功能 | 已完成（已被 v2 取代） |
 | 1 | 用 Vite + Vue 3 SFC + UnoCSS 重构工程，业务逻辑与界面分离 | 已完成 |
 | 2 | 用 Git 管理工程：从空项目按功能逐项提交，项目目录直接由 `.git` 管理 | 已完成（初始 13 个提交） |
-| 3 | 浏览器回归验证与响应式打磨 | 进行中：首屏已验证，交互项待跑；无浏览器环境，交互逻辑靠 happy-dom 组件测试覆盖 |
+| 3 | 浏览器回归验证与响应式打磨 | 进行中：首屏与界面布局已用无头浏览器截图核对；真实下载 / 文件选择 / 触屏待用户确认，交互逻辑靠 happy-dom 组件测试覆盖 |
 | 4 | 迭代计划（6 → 4 → 3 → 2）：工程化 → 多工作表 → 编辑增强 → 导入导出 | 已完成（见下表与提交清单） |
-| 5 | 云端保存（Worker API + D1）与多人协作 | 后续阶段 |
+
+> 项目定位为**纯前端**：数据只保存在浏览器本机 `localStorage`，没有后端接口。云端保存与多人协作已从计划中移除（用户确认），后续只做浏览器端能力。
 
 ### 本轮迭代（4）完成情况
 
@@ -87,17 +88,17 @@
 - **4 个新函数**：`SUMPRODUCT`（全区域参数、维度不一致 `#VALUE!`、错误传播、文本 / 布尔 / 空白按 0）、`INDEX`（单行时第二参为列号，否则为行号且列默认 1；越界 / 0 → `#REF!`；空白 → 0）、`MATCH`（区域必须单行或单列否则 `#N/A`；默认 mode 1；0 精确不区分大小写 + 通配符；1 升序最后一个 ≤；-1 降序最后一个 ≥）、`TEXT`（`formatTextPattern` 支持 `0` / `#` 占位、千分位、小数位、百分号、前后缀；`@` 返回原文本；非数字文本原样返回；布尔 → `TRUE` / `FALSE`；未知格式回退 `String(num)`）。普通函数 33 个 + 惰性求值的 `IF` / `IFERROR` = 35 个。
 - **导入导出**：存储层只产出文本 / 字节或解析回来，不触发下载；浏览器下载放在 `TopBar.vue` 调用 `core/download.js` 的 `downloadBlob`（Blob + `URL.createObjectURL` + 临时 `<a>`）。`core/csv.js` 的 `parseCSV` 去 BOM、按前 5 个非空行引号外出现次数自动识别 `,` `;` `\t`，`toCSV` 按需加引号并用 CRLF，`exportCSV` 用显示值并在下载内容前加 BOM。`core/xlsx.js` 用 `fflate@0.8.4` 的 `zipSync / unzipSync`：导出文本用 `inlineStr`、数字写数值、公式带缓存值、样式映射到 `styles.xml`（内置 3 / 4，自定义 164 `0.##%`、165 `"¥"#,##0.00`）、列宽 `(px-5)/7`；导入共享公式 / 数组公式按缓存值作为普通值，错误值转成 `=#ERR` 公式字面量，普通公式还原为 `=公式`，列宽 `width*7+5` 并限制在 40–480。导入统一走 `appendImportedSheets(items)`：先 `commitEditing(0)`，一次 `transact` 追加并切到第一张导入的表，选区回 A1；达到 `MAX_SHEETS` 时只导入能放下的部分或拒绝并提示。
 - **示例数据**：A11 为 `=IF(D7<0,"本月超支","本月有结余")`；`F2:F4` 演示百分比与计数；差额列 `D2:D7` 为货币格式。
-- **构建输出**：`vite build` 直接输出到 `public/`（`index.html`、`assets/app.js`、`assets/style.css`），`public/` 在 `.gitignore` 中不入库；Worker（`src/worker.js`）只负责用 `ASSETS` 提供静态资源，后续 `/api/...` 加在这里。
+- **构建输出**：`vite build` 直接输出到 `public/`（`index.html`、`assets/app.js`、`assets/style.css`），`public/` 在 `.gitignore` 中不入库；Worker（`src/worker.js`）只负责用 `ASSETS` 提供静态资源，不提供任何接口（纯前端）。
 - **CSS 顺序**：`main.js` 先引入 `main.css` 再引入 `virtual:uno.css`，同优先级时 UnoCSS 工具类可以覆盖组件默认样式。
 - **网格尺寸常量**：`workbook.js` 的 `ROW_H` / `COL_HEADER_H` / `ROW_HEADER_W` / `DEFAULT_COL_W` / `MIN_COL_W` / `MAX_COL_W` 与 `main.css` 的 CSS 变量 `--row-h` / `--col-head-h` / `--row-head-w` 对应，改一处要同步另一处；`core/xlsx.js` 里也内联了一份同样的尺寸 / 列宽常量（避免与 store 循环依赖），改常量时三处同步。
 
 ## 五、后续阶段
 
-1. **云端保存**：在 `src/worker.js` 增加 `/api/workbooks/:id`（GET / PUT），用 D1 存储，前端在 localStorage 之上做同步与冲突提示；wrangler 配置加 D1 绑定。
-2. **浏览器端 e2e**：用 Playwright 跑 `docs/TEST_PLAN.md` 第五节的清单，纳入 CI（目前交互逻辑靠 19 项 happy-dom 组件测试覆盖，真实下载、文件选择、触屏手势仍需人工确认）。
-3. **导入导出补全**：共享公式 / 数组公式的可重算导入、合并单元格与日期格式的映射。
-4. **编辑继续增强**：拖拽移动单元格区域、条件格式、冻结窗格、撤销历史跨刷新持久化。
-5. **协作**：在云端保存稳定后，再评估基于操作日志或 CRDT 的方案。
+以下均属浏览器端能力；云端保存、后端接口、账号登录与多人协作不在计划内（纯前端定位，已移除）：
+
+1. **浏览器端 e2e**：用 Playwright 跑 `docs/TEST_PLAN.md` 第五节的清单，纳入 CI（目前交互逻辑靠 19 项 happy-dom 组件测试覆盖，真实下载、文件选择、触屏手势仍需人工确认）。
+2. **导入导出补全**：共享公式 / 数组公式的可重算导入、合并单元格与日期格式的映射。
+3. **编辑继续增强**：拖拽移动单元格区域、条件格式、冻结窗格、撤销历史跨刷新持久化。
 
 ## 六、已知风险与限制
 

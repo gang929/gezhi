@@ -3,7 +3,7 @@
 一个在浏览器里直接用的轻量表格：支持常用公式、多工作表、插入或删除行列、填充柄、撤销重做、复制粘贴（公式自动平移）、数字格式与单元格样式、CSV 与 `.xlsx` 导入导出，数据自动保存在本机浏览器，刷新不丢。界面中文，宽屏与手机都能用。
 
 - 技术栈：Vue 3（`<script setup>` SFC）+ Vite 8 + UnoCSS（`presetWind3`）+ Vitest 5；纯 JavaScript，不使用 TypeScript。
-- 数据存储：浏览器 `localStorage`，键 `gezhi.workbook.v2`（多工作表存档；首次打开时自动迁移旧的 `gezhi.workbook.v1`）。云端保存留到后续阶段。
+- 数据存储：仅保存在本机浏览器 `localStorage`，键 `gezhi.workbook.v2`（多工作表存档；首次打开时自动迁移旧的 `gezhi.workbook.v1`）。项目定位为**纯前端**，不做云端保存与协作。
 - 部署形态：`vite build` 输出到 `public/`，由 Cloudflare Worker 的 `ASSETS` 原样提供（`wrangler.jsonc` + `src/worker.js`）。
 
 ## 快速开始
@@ -35,7 +35,7 @@ npm run preview    # 本地预览构建产物 http://localhost:4173
 
 完整清单与状态见 [docs/FEATURES.md](docs/FEATURES.md)。
 
-尚未做：条件格式、合并单元格、冻结窗格、云端保存（Worker API + D1）与多人协作、共享公式 / 数组公式的可重算导入（目前按缓存值导入）、撤销历史的跨刷新持久化。见 [PLAN.md](docs/PLAN.md)。
+尚未做（后续阶段）：条件格式、合并单元格、冻结窗格、共享公式 / 数组公式的可重算导入（目前按缓存值导入）、撤销历史的跨刷新持久化。见 [PLAN.md](docs/PLAN.md)。云端保存、后端接口与多人协作不属于本项目规划。
 
 ## 目录结构
 
@@ -51,7 +51,7 @@ wrangler.jsonc           Worker 配置：ASSETS 绑定到 ./public
 src/
   main.js                挂载应用；先引入 main.css 再引入 virtual:uno.css
   App.vue                外壳：TopBar / Toolbar / FormulaBar / Grid / SheetTabs / StatusBar + toast
-  worker.js              Worker 入口，目前只返回静态资源
+  worker.js              Worker 入口，只托管静态资源（纯前端，无后端接口）
   styles/main.css        设计令牌、基础样式与网格 / 工具栏 / 公式栏 / 填充柄 / 工作表标签等专用样式
   core/
     utils.js             地址互转、数字格式、displayOf、TSV 解析与生成
@@ -85,7 +85,7 @@ public/                  构建产物（不入库）
 ## 部署
 
 - 构建：`npm run build`，产物在 `public/`。
-- Cloudflare Worker：`wrangler.jsonc` 已配置 `assets.directory = ./public` 与 `ASSETS` 绑定，`src/worker.js` 将请求交给静态资源；后续云端保存接口（`/api/...` + D1）加在这里。
+- Cloudflare Worker：`wrangler.jsonc` 已配置 `assets.directory = ./public` 与 `ASSETS` 绑定，`src/worker.js` 将请求交给静态资源。项目是纯前端，Worker 不提供任何接口，数据只存在浏览器 `localStorage` 里。
 - 在 Freecode 工作区中可通过预览面板直接查看；需要公开链接时使用发布功能（发布要求应用能在 Worker 上运行，本项目当前形态满足）。
 
 ## 持续集成与发布
@@ -96,7 +96,7 @@ public/                  构建产物（不入库）
 
 ## Git 版本管理
 
-项目目录直接由 Git 管理：`main` 分支包含 33 个提交（按功能、修复、组件测试与文档同步划分），提交清单见 [docs/PLAN.md](docs/PLAN.md)。日常用法和普通仓库一样：
+项目目录直接由 Git 管理：`main` 分支包含 34 个提交（按功能、修复、组件测试与文档同步划分），提交清单见 [docs/PLAN.md](docs/PLAN.md)。日常用法和普通仓库一样：
 
 ```sh
 git status
