@@ -11,7 +11,7 @@
 ```sh
 npm install        # 安装依赖（package-lock.json 已锁定版本）
 npm run dev        # 开发服务器 http://localhost:5173
-npm test           # 单元与组件测试（Vitest，24 个文件 416 项）
+npm test           # 单元与组件测试（Vitest，25 个文件 457 项）
 npm run build      # 构建到 public/
 npm run preview    # 本地预览构建产物 http://localhost:4173
 ```
@@ -34,6 +34,8 @@ npm run preview    # 本地预览构建产物 http://localhost:4173
 - 单元格边框：全部 / 外侧 / 上 / 下 / 左 / 右 / 无边框、斜线上 / 下 / 清除斜线，线型（细 / 中粗 / 粗 / 虚线 / 点线 / 双线）与颜色；「绘制边框」拖动模式一步撤销；xlsx border（含 diagonal）读写。
 - 编辑效率：工具栏格式刷（单击用一次 / 双击锁定连续使用）、粘贴面板（只粘贴值 / 公式 / 格式 / 列宽、转置、粘贴链接、加减乘除运算、跳过空单元格）、自动求和（Σ 面板与 `Alt+=`）。
 - 排序与筛选：工具栏「排序筛选」面板与单元格右键入口；自定义排序对话框（最多 8 级、按值 / 填充色 / 字体色 / 自定义序列、按行 / 按列、数据包含标题）与自定义序列管理；表头漏斗自动筛选（按值、文本 / 数字 / 日期条件、前 10 项）；高级筛选（条件区域同行 AND / 行间 OR、比较符与通配符、原区域隐藏或复制到目标格）；合并区拒绝排序、隐藏行不参与排序且留在原位、空白始终排在最后；状态栏在有筛选条件时显示「筛选 可见/总数」。
+- 数据验证：工具栏「数据验证」或单元格右键入口；整数 / 小数 / 序列下拉 / 文本长度 / 日期 / 时间 / 自定义公式，忽略空值、输入提示、出错警告（停止拒绝、警告 / 信息允许并提示）、圈释无效数据；粘贴 / 填充 / 自动填充跳过不合规目标格，xlsx 读写。
+- 数据整理：工具栏「数据整理」面板与单元格右键入口；删除重复项、分列（分隔符 / 固定宽度）、快速填充（`Ctrl+E`）、序列对话框（等差 / 等比 / 日期 / 自动填充，按列 / 按行）、插入 / 删除单元格（右移 / 下移 / 左移 / 上移，也可整行 / 整列）；每步一步撤销。
 - 字体与字符格式：字体族 / 字号（增大 / 减小）、删除线、上标 / 下标、工作簿默认字体（可持久化与撤销）；工具栏字体面板与 xlsx 字体（字体族、pt/px 字号、删除线、上下标）读写。
 - 导入导出补全：共享公式按主公式平移展开为活公式、数组公式主格成活公式；日期与自定义数字格式（序列号日期时间、千分位、小数位、科学计数、负值段）读写；冻结窗格、合并单元格与条件格式（dxf / conditionalFormatting）xlsx 对等读写。
 - 查找与替换增强：查找栏新增通配符（`*` `?` `~` 转义）/ 正则模式（互斥，非法正则按无匹配处理）、范围（当前工作表 / 所选范围固定快照 / 整个工作簿跨表自动切表）、内容类型（值 / 公式原文 / 结果内容，结果内容不可替换）；结果列表可点击跳转，命中格与当前格在网格中高亮，查找历史去重保留最近 10 条。\n- 拖动移动单元格区域：选中区域左上角出现小圆点手柄，按住拖到目标位置（带虚线预览与边缘自动滚动）松手即整体移动；被移动格公式按偏移平移，其他格公式里指向源区域的引用跟随（含绝对引用与整块区域）；目标区被覆盖、合并区随行、一步撤销。
@@ -104,11 +106,11 @@ public/                  构建产物（不入库）
 
 - **CI**（`.github/workflows/ci.yml`）：推送到 `main` 或提 Pull Request 时在 Node 24 上执行 `npm ci`、`npm test`、`npm run build`，并检查 `public/index.html`、`public/assets/app.js`、`public/assets/style.css` 存在。
 - **发布**（`.github/workflows/release.yml`）：推送形如 `v0.2.0` 的标签时跑测试与构建，把 `public/` 打成 `gezhi-public.zip`，用 `gh release create` 创建 GitHub Release 并上传 zip。真正部署到 Cloudflare 还需额外配置密钥，工作流只产出可上传的静态产物。
-- 本地没有浏览器也能跑全部 416 项测试（含 118 项 happy-dom 组件测试：components 19 + find-components 31 + freeze-components 10 + font 6 + layout 7 + number-format 7 + edit-efficiency 5 + context-menu 12 + sort-components 12 + validation-components 9）验证交互逻辑；真实浏览器检查项见 [docs/TEST_PLAN.md](docs/TEST_PLAN.md)。
+- 本地没有浏览器也能跑全部 457 项测试（含 118 项 happy-dom 组件测试：components 19 + find-components 31 + freeze-components 10 + font 6 + layout 7 + number-format 7 + edit-efficiency 5 + context-menu 12 + sort-components 12 + validation-components 9）验证交互逻辑；真实浏览器检查项见 [docs/TEST_PLAN.md](docs/TEST_PLAN.md)。
 
 ## Git 版本管理
 
-项目目录直接由 Git 管理：`main` 分支包含 59 个提交（按功能、修复、组件测试与文档同步划分），提交清单见 [docs/PLAN.md](docs/PLAN.md)。日常用法和普通仓库一样：
+项目目录直接由 Git 管理：`main` 分支包含 61 个提交（按功能、修复、组件测试与文档同步划分），提交清单见 [docs/PLAN.md](docs/PLAN.md)。日常用法和普通仓库一样：
 
 ```sh
 git status
@@ -118,7 +120,7 @@ git add -A && git commit -m "说明"
 
 - 仓库里的提交身份是本地配置的 `Freecode <dev@freecode.local>`；要换成自己的，执行 `git config user.name "你的名字"` 与 `git config user.email "你的邮箱"`。
 - `.gitignore` 忽略 `node_modules/`、`public/`（构建产物，由 `npm run build` 重新生成）、`coverage/` 与 `git-history/repo.tgz`；`.git/info/exclude` 另外只在本地忽略工作区内部文件 `.freecode/`、`.freecode-source-ready`。
-- 测试数随提交演进：16 → 61 → 81 → 88 → 93（初始 13 个提交）→ 94（列宽拖拽回归）→ 104（CI 与组件测试）→ 117（多工作表）→ 135（行列插入删除引擎、store 动作与工具栏）→ 141（填充柄）→ 148（4 个新函数）→ 162（CSV / xlsx 导入导出）→ 164（顶栏文件菜单组件测试）→ 165（界面修复：调色板组件测试）→ 263（查找与替换：find 67 + find-components 31）→ 289（冻结窗格：freeze 16 + freeze-components 10）→ 293（合并单元格：merge 4）→ 299（条件格式首版：cf 6）→ 304（拖动移动区域：move 5）→ 312（查找与替换增强：find-enhance 8）→ 318（导入导出补全：io-enhance 6）→ 324（字体与字符格式：font 6）→ 329（单元格边框：border 5）→ 336（单元格布局：layout 7）→ 343（数字格式扩展：number-format 7）→ 348（编辑效率：edit-efficiency 5）→ 360（右键上下文菜单与快捷键：context-menu 12）→ 387（排序与筛选：sort-filter 15 + sort-components 12）→ 416（数据验证：validation 20 + validation-components 9）。提交 1–6 之后纯逻辑测试即可运行；提交 12 起界面组件齐全，可完整构建。
+- 测试数随提交演进：16 → 61 → 81 → 88 → 93（初始 13 个提交）→ 94（列宽拖拽回归）→ 104（CI 与组件测试）→ 117（多工作表）→ 135（行列插入删除引擎、store 动作与工具栏）→ 141（填充柄）→ 148（4 个新函数）→ 162（CSV / xlsx 导入导出）→ 164（顶栏文件菜单组件测试）→ 165（界面修复：调色板组件测试）→ 263（查找与替换：find 67 + find-components 31）→ 289（冻结窗格：freeze 16 + freeze-components 10）→ 293（合并单元格：merge 4）→ 299（条件格式首版：cf 6）→ 304（拖动移动区域：move 5）→ 312（查找与替换增强：find-enhance 8）→ 318（导入导出补全：io-enhance 6）→ 324（字体与字符格式：font 6）→ 329（单元格边框：border 5）→ 336（单元格布局：layout 7）→ 343（数字格式扩展：number-format 7）→ 348（编辑效率：edit-efficiency 5）→ 360（右键上下文菜单与快捷键：context-menu 12）→ 387（排序与筛选：sort-filter 15 + sort-components 12）→ 416（数据验证：validation 20 + validation-components 9）→ 457（数据整理：dataclean 41）。提交 1–6 之后纯逻辑测试即可运行；提交 12 起界面组件齐全，可完整构建。
 
 ### 没有 .git 时的备用传递
 
