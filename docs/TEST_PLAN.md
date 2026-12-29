@@ -10,7 +10,6 @@
 | 构建验证 | Vite 8 | `public/` 产物 | `npm run build` |
 | 持续集成 | GitHub Actions | `.github/workflows/ci.yml`、`release.yml` | push / PR / `v*` 标签 |
 | 浏览器冒烟与交互验证 | 预览检查 | 预览地址 | 人工或自动化脚本 |
-| （后续）端到端回归 | 浏览器自动化 | — | 纳入 CI |
 
 ## 二、测试范围（263 项）
 

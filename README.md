@@ -36,7 +36,7 @@ npm run preview    # 本地预览构建产物 http://localhost:4173
 
 完整清单与状态见 [docs/FEATURES.md](docs/FEATURES.md)。
 
-尚未做（后续阶段）：条件格式、合并单元格、冻结窗格、共享公式 / 数组公式的可重算导入（目前按缓存值导入）、撤销历史的跨刷新持久化，以及查找与替换的后续增强（通配符 / 正则、结果列表、公式与结果查找、选区范围、跨表查找，首版按 `docs/iterations/find-replace/01-requirements.md` 不做）。见 [PLAN.md](docs/PLAN.md)。云端保存、后端接口与多人协作不属于本项目规划。
+尚未实现的功能已按 Excel 功能体系对照整理成分批开发计划（冻结窗格、合并单元格、条件格式、拖拽移动、查找增强、导入导出补全，以及字体字号、边框、行高、数字格式、排序筛选、数据验证、跨表引用、函数库、图表、数据透视表等），见 [PLAN.md](docs/PLAN.md) 第五节。云端保存、后端接口与多人协作不属于本项目规划。见 [PLAN.md](docs/PLAN.md)。云端保存、后端接口与多人协作不属于本项目规划。
 
 ## 目录结构
 
@@ -98,7 +98,7 @@ public/                  构建产物（不入库）
 
 ## Git 版本管理
 
-项目目录直接由 Git 管理：`main` 分支包含 36 个提交（按功能、修复、组件测试与文档同步划分），提交清单见 [docs/PLAN.md](docs/PLAN.md)。日常用法和普通仓库一样：
+项目目录直接由 Git 管理：`main` 分支包含 37 个提交（按功能、修复、组件测试与文档同步划分），提交清单见 [docs/PLAN.md](docs/PLAN.md)。日常用法和普通仓库一样：
 
 ```sh
 git status
@@ -127,7 +127,7 @@ bundle 只包含受版本管理的文件（`node_modules/`、`public/` 不会进
 ## 文档索引
 
 - [docs/FEATURES.md](docs/FEATURES.md) — 功能列表与边界
-- [docs/PLAN.md](docs/PLAN.md) — 开发计划、提交清单、关键设计决策、后续阶段
+- [docs/PLAN.md](docs/PLAN.md) — 开发计划、提交清单、关键设计决策、Excel 功能对照与分批开发计划
 - [docs/TEST_PLAN.md](docs/TEST_PLAN.md) — 测试分层、263 项测试范围、浏览器验证清单与回归流程
 - [docs/iterations/find-replace/](docs/iterations/find-replace/) — 试点「查找与替换」的需求分析、功能设计与测试报告
 - [AGENTS.md](AGENTS.md) — 给后续协作者 / 智能体的项目速记
