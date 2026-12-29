@@ -2,7 +2,7 @@
 // 顶栏：品牌、可重命名的表格标题、文件菜单（导入导出 CSV / .xlsx）、本机保存状态
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { state, ui, setTitle, toast, exportCSV, exportXLSX, importCSV, importXLSX } from '../stores/workbook.js';
-import { focusGrid } from '../core/bridge.js';
+import { focusGrid, registerPanelCloser } from '../core/bridge.js';
 import { downloadBlob } from '../core/download.js';
 import Icon from './Icon.vue';
 
@@ -66,16 +66,31 @@ function closeMenu() {
 function onDocPointerDown(e) {
   if (menuOpen.value && menuWrap.value && !menuWrap.value.contains(e.target)) menuOpen.value = false;
 }
+// 文件菜单打开时第一次 Esc 只关菜单：阻止继续传播，避免同一次按键把查找栏也一起关掉
 function onDocKey(e) {
-  if (e.key === 'Escape' && menuOpen.value) menuOpen.value = false;
+  if (e.key === 'Escape' && menuOpen.value) {
+    menuOpen.value = false;
+    e.stopImmediatePropagation();
+  }
 }
+// 向 bridge 登记“关闭文件菜单”：打开查找栏（按钮 / Ctrl+F / Ctrl+H）前由 dismissPanels() 调用
+let unregisterPanelCloser = null;
 onMounted(() => {
   window.addEventListener('pointerdown', onDocPointerDown, true);
   window.addEventListener('keydown', onDocKey);
+  unregisterPanelCloser = registerPanelCloser(() => {
+    if (!menuOpen.value) return false;
+    menuOpen.value = false;
+    return true;
+  });
 });
 onUnmounted(() => {
   window.removeEventListener('pointerdown', onDocPointerDown, true);
   window.removeEventListener('keydown', onDocKey);
+  if (unregisterPanelCloser) {
+    unregisterPanelCloser();
+    unregisterPanelCloser = null;
+  }
 });
 
 function runExport(kind) {

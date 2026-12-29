@@ -13,3 +13,28 @@ export function focusGrid() {
 export function revealCell(r, c) {
   if (gridBridge.reveal) gridBridge.reveal(r, c);
 }
+
+// 浮层面板（工具栏下拉、顶栏文件菜单）的“互相收起”登记处：
+// 面板挂载时用 registerPanelCloser(fn) 登记关闭回调（返回注销函数），
+// 打开查找栏之前调用 dismissPanels() 把它们全部收起；返回是否确实收起了某个面板。
+const panelClosers = new Set();
+
+export function registerPanelCloser(fn) {
+  if (typeof fn !== 'function') return () => {};
+  panelClosers.add(fn);
+  return () => {
+    panelClosers.delete(fn);
+  };
+}
+
+export function dismissPanels() {
+  let closed = false;
+  for (const close of Array.from(panelClosers)) {
+    try {
+      if (close() === true) closed = true;
+    } catch {
+      /* 单个面板出错不影响其它面板与查找栏 */
+    }
+  }
+  return closed;
+}

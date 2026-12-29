@@ -17,9 +17,12 @@ import {
   deleteRows,
   insertCols,
   deleteCols,
+  find,
+  openFind,
+  closeFind,
 } from '../stores/workbook.js';
 import { displayOf } from '../core/utils.js';
-import { focusGrid } from '../core/bridge.js';
+import { focusGrid, registerPanelCloser } from '../core/bridge.js';
 import Icon from './Icon.vue';
 
 const FORMATS = [
@@ -54,6 +57,14 @@ const rootEl = ref(null);
 
 function togglePanel(name) {
   openPanel.value = openPanel.value === name ? null : name;
+}
+
+// 查找与替换入口：先收起工具栏下拉面板；查找栏关闭时打开（沿用当前模式），已打开时关闭。
+// 按钮用了 @mousedown.prevent，行内 / 公式栏编辑器的草稿由 openFind 内部的 commitEditing(0) 提交。
+function onFindClick() {
+  openPanel.value = null;
+  if (find.open) closeFind();
+  else openFind(null, 'query');
 }
 
 // 当前选区覆盖的行数 / 列数：行列面板按这个数量批量插入或删除
@@ -122,19 +133,33 @@ function doClearFormat() {
 function onDocPointerDown(e) {
   if (openPanel.value && rootEl.value && !rootEl.value.contains(e.target)) openPanel.value = null;
 }
+// 面板打开时第一次 Esc 只关面板：阻止继续传播，避免 App 的全局监听把查找栏也一起关掉
 function onDocKey(e) {
   if (e.key === 'Escape' && openPanel.value) {
     openPanel.value = null;
+    e.stopImmediatePropagation();
     focusGrid();
   }
 }
+
+// 向 bridge 登记“收起下拉面板”：打开查找栏（按钮 / Ctrl+F / Ctrl+H）前由 dismissPanels() 调用
+let unregisterPanelCloser = null;
 onMounted(() => {
   window.addEventListener('pointerdown', onDocPointerDown, true);
   window.addEventListener('keydown', onDocKey);
+  unregisterPanelCloser = registerPanelCloser(() => {
+    if (!openPanel.value) return false;
+    openPanel.value = null;
+    return true;
+  });
 });
 onUnmounted(() => {
   window.removeEventListener('pointerdown', onDocPointerDown, true);
   window.removeEventListener('keydown', onDocKey);
+  if (unregisterPanelCloser) {
+    unregisterPanelCloser();
+    unregisterPanelCloser = null;
+  }
 });
 
 // 切换选区时收起打开的面板，避免面板里的“当前格式”对不上
@@ -151,6 +176,22 @@ watch(activeKey, () => {
     </button>
     <button type="button" class="icon-btn" title="重做 (Ctrl+Shift+Z)" aria-label="重做" :disabled="!history.canRedo" @mousedown.prevent @click="doRedo">
       <Icon name="redo" />
+    </button>
+
+    <span class="tb-sep" aria-hidden="true"></span>
+
+    <!-- 查找与替换：打开 / 关闭公式栏与网格之间的查找栏 -->
+    <button
+      type="button"
+      class="icon-btn find-toggle"
+      :class="{ 'icon-btn-on': find.open }"
+      title="查找与替换（Ctrl+F / Ctrl+H）"
+      aria-label="查找与替换"
+      :aria-pressed="find.open"
+      @mousedown.prevent
+      @click="onFindClick"
+    >
+      <Icon name="search" />
     </button>
 
     <span class="tb-sep" aria-hidden="true"></span>

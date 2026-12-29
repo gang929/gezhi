@@ -1,18 +1,83 @@
 <script setup>
-// 应用外壳：顶栏 + 工具栏 + 公式栏 + 网格 + 工作表标签 + 状态栏，外加全局轻提示
-import { onMounted } from 'vue';
+// 应用外壳：顶栏 + 工具栏 + 公式栏 + 查找栏 + 网格 + 工作表标签 + 状态栏，外加全局轻提示
+import { onMounted, onUnmounted } from 'vue';
 import TopBar from './components/TopBar.vue';
 import Toolbar from './components/Toolbar.vue';
 import FormulaBar from './components/FormulaBar.vue';
+import FindBar from './components/FindBar.vue';
 import Grid from './components/Grid.vue';
 import SheetTabs from './components/SheetTabs.vue';
 import StatusBar from './components/StatusBar.vue';
-import { ui } from './stores/workbook.js';
-import { focusGrid } from './core/bridge.js';
+import { ui, find, openFind, closeFind } from './stores/workbook.js';
+import { focusGrid, dismissPanels } from './core/bridge.js';
+
+// 是否是可输入文本的控件：文本类 INPUT、TEXTAREA、contenteditable。
+// checkbox / radio / button / file 等不算，焦点在这些控件上时 Ctrl+F / Ctrl+H 仍然归格纸处理。
+const NON_TEXT_INPUT_TYPES = ['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color', 'image', 'hidden'];
+function isTextEntry(el) {
+  if (!el || !el.tagName) return false;
+  const tag = el.tagName;
+  if (tag === 'TEXTAREA') return true;
+  if (tag === 'INPUT') {
+    const type = (el.getAttribute('type') || 'text').toLowerCase();
+    return !NON_TEXT_INPUT_TYPES.includes(type);
+  }
+  return el.isContentEditable === true;
+}
+
+// 全局查找快捷键与“网格 / 空白处”的 Esc（window 冒泡阶段，注册晚于工具栏 / 文件菜单，
+// 所以面板打开时先由面板自己的 Esc 处理并 stopImmediatePropagation，不会顺手关掉查找栏）。
+function onWindowKeydown(e) {
+  const t = e.target;
+  const inFind = !!(t && typeof t.closest === 'function' && t.closest('.find-bar'));
+  const editingText = isTextEntry(t);
+  // 标题框、工作表重命名框、公式栏、行内编辑器、查找栏以外的任意文本控件：不拦截，保持原行为
+  if (!inFind && editingText) return;
+  // 输入法组词中的按键不触发快捷键
+  if (e.isComposing || e.keyCode === 229) return;
+
+  const rawKey = typeof e.key === 'string' ? e.key : '';
+  const key = rawKey.length === 1 ? rawKey.toLowerCase() : rawKey;
+
+  // 只在没有按 Alt / Shift 时识别；Ctrl+Shift+F/H、Cmd+Shift+F/H 交给浏览器
+  if (!e.altKey && !e.shiftKey) {
+    // Ctrl+F / Cmd+F：打开（或切回）查找模式，焦点进入查找内容输入框并全选已有查询词
+    if (key === 'f' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      dismissPanels();
+      openFind('find', 'query');
+      return;
+    }
+    // Ctrl+H：打开替换模式；不绑定 Cmd+H（macOS 上那是隐藏窗口）
+    if (key === 'h' && e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      dismissPanels();
+      // 已打开且焦点在查找框：展开替换行并聚焦 / 全选替换框；
+      // 已打开且焦点已在替换框：保持焦点并全选替换词（R1）；
+      // 其余情况（查找栏关闭，或焦点在网格 / 按钮上）：打开替换模式，焦点进入查找框。
+      const inFindInput = find.open && inFind && t && (t.id === 'find-query' || t.id === 'find-replace');
+      openFind('replace', inFindInput ? 'replace' : 'query');
+      return;
+    }
+  }
+
+  // Esc：焦点在网格或页面空白处（不在可编辑控件、不在查找栏内）时关闭查找栏并归还网格焦点。
+  // 查找栏内的 Esc 由 FindBar 自己处理并 stopPropagation；行内编辑器 / 公式栏的 Esc 只取消编辑。
+  if (key === 'Escape' && find.open && !inFind && !editingText) {
+    e.preventDefault();
+    closeFind();
+    return;
+  }
+}
 
 onMounted(() => {
   // 子组件先挂载，Grid 已在这里登记好聚焦方法
   focusGrid();
+  window.addEventListener('keydown', onWindowKeydown);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', onWindowKeydown);
 });
 </script>
 
@@ -21,6 +86,7 @@ onMounted(() => {
     <TopBar />
     <Toolbar />
     <FormulaBar />
+    <FindBar />
     <Grid />
     <SheetTabs />
     <StatusBar />

@@ -1221,3 +1221,259 @@ body.is-resizing * {
     background: none;
   }
 }
+
+/* ---------------- 查找与替换栏 ---------------- */
+/* 停靠在公式栏与网格之间，随应用外壳占据正常布局高度（flex: none），不覆盖网格。
+ * 行布局用 flex + wrap（不用等分列），所有可伸缩项都能收到 min-width: 0，长文本只在输入框内滚动。 */
+
+.find-bar {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 12px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line-strong);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+.find-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.find-input {
+  display: block;
+  height: 32px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--paper);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ink);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.find-input::placeholder {
+  color: var(--ink-3);
+}
+
+.find-input:hover {
+  border-color: var(--ink-3);
+}
+
+.find-input:focus {
+  outline: none;
+  border-color: var(--accent-2);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.find-query {
+  flex: 1 1 220px;
+  width: auto;
+}
+
+.find-replace-input {
+  flex: 1 1 240px;
+  width: auto;
+  font-family: var(--font-mono);
+}
+
+.find-actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  min-width: 0;
+}
+
+.find-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 32px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--paper);
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.find-btn:hover:not(:disabled) {
+  background: var(--paper-2);
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.find-btn:active:not(:disabled) {
+  background: var(--paper-3);
+}
+
+.find-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.find-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+}
+
+.find-arrow-up {
+  transform: rotate(180deg);
+}
+
+.find-mode-toggle.is-on {
+  background: var(--accent-soft);
+  border-color: var(--accent-2);
+  color: var(--accent);
+}
+
+.find-mode-toggle.is-on:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* 主按钮（替换 / 全部替换）：墨绿底白字；禁用时降透明度但仍能看出是主操作 */
+.find-replace-one,
+.find-replace-all {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.find-replace-one:hover:not(:disabled),
+.find-replace-all:hover:not(:disabled) {
+  background: var(--accent-2);
+  border-color: var(--accent-2);
+  color: #fff;
+}
+
+.find-replace-one:active:not(:disabled),
+.find-replace-all:active:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.find-close {
+  width: 32px;
+  padding: 0;
+  color: var(--ink-2);
+}
+
+.find-status {
+  flex: 1 1 150px;
+  min-width: 0;
+  min-height: 18px;
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.find-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.find-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px; /* 触控目标与输入框 / 按钮一致，整段标签文字都可点 */
+  padding: 0 2px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.find-check input[type='checkbox'] {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.find-scope {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+/* 键盘焦点：按钮、复选框用 accent-2 描边；输入框同时有边框 + 外圈（与 .formula-input 一致） */
+.find-btn:focus-visible,
+.find-close:focus-visible,
+.find-check input:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
+/* 窄屏（≤640px，含 360px 视口）：主行折为 查找框 / 上一下一个 / 模式切换 / 状态 / 选项 / 关闭，
+ * 替换行折为 替换框 / 两个按钮各占一半；不截断文字、不隐藏范围提示、不产生横向滚动。 */
+@media (max-width: 640px) {
+  .find-bar {
+    padding: 6px 8px;
+  }
+
+  .find-query,
+  .find-replace-input {
+    flex-basis: 100%;
+  }
+
+  .find-options {
+    flex-basis: 100%;
+  }
+
+  .find-actions {
+    flex: 1 1 100%;
+  }
+
+  .find-actions .find-btn {
+    flex: 1 1 0;
+    min-width: 64px;
+  }
+
+  .find-status {
+    flex-basis: 100%;
+  }
+
+  .find-close {
+    margin-left: auto;
+  }
+}

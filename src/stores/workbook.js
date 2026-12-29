@@ -1,10 +1,12 @@
 // 工作簿状态仓库：单元格数据、选区、撤销重做、剪贴板、本地持久化
 // 纯逻辑（不依赖 DOM），可以在 Node 里配合 localStorage 垫片做单元测试。
-import { reactive, computed } from 'vue';
+import { reactive, computed, watch, nextTick } from 'vue';
 import { keyOf, parseKey, clamp, displayOf, parseDelimited, toTSV } from '../core/utils.js';
 import { evaluateWorkbook, translateFormula, shiftFormulaRefs } from '../core/engine/index.js';
 import { parseCSV, toCSV, withBOM, safeFileName, sheetNameFromFile } from '../core/csv.js';
 import { buildXLSX, readXLSX } from '../core/xlsx.js';
+import { isSearchable, scanCells, stepIndex, replaceOccurrences } from '../core/find.js';
+import { focusGrid, revealCell, dismissPanels } from '../core/bridge.js';
 
 // ---------- 常量：网格尺寸。Grid.vue 的行列标题尺寸直接从 CSS 变量读取，改这里即可 ----------
 export const ROWS = 2000;
@@ -494,6 +496,7 @@ export function resetTransient() {
   ui.anchor.c = 0;
   ui.focus.r = 0;
   ui.focus.c = 0;
+  resetFind();
 }
 
 // ---------- 选区 ----------
@@ -504,6 +507,12 @@ export function selectCell(r, c) {
   ui.anchor.c = cc;
   ui.focus.r = rr;
   ui.focus.c = cc;
+  // 查找栏打开时，手工选中命中格（包括再次点选当前活动格，此时 activeKey 不变、
+  // 上面的 watcher 不会触发）应让该格成为游标并清掉动作反馈；切换工作表的内部收拢选区不算。
+  if (find.open && !findSheetJustChanged) {
+    find.unlocated = false;
+    find.feedback = null;
+  }
 }
 
 // 方向键移动：不按 Shift 时收拢为单格并相对活动单元格移动；按 Shift 时把选区终点向同一方向扩展
@@ -1261,6 +1270,317 @@ export function importXLSX(bytes, fileName = '导入.xlsx') {
   if (items.length <= added.length) toast(label, 2600);
   return added[0];
 }
+
+// ---------- 查找与替换 ----------
+// 查找状态只在当前页面会话的内存里：不进 snapshot()（撤销历史）、不进 localStorage、不进 URL。
+// 替换仍然通过 transact + putCell 走现有的撤销 / 保存流程。
+// 口径：只查当前活动工作表的常量原文（raw 非空且不以 '=' 开头），按行优先排序；
+// 游标 = 「未标记为未定位时，活动单元格恰好是命中格」，不另存坐标或下标，所以编辑 / 撤销 / 切表后自动刷新。
+export const find = reactive({
+  open: false,
+  mode: 'find', // 'find' | 'replace'
+  query: '',
+  replacement: '',
+  caseSensitive: false,
+  wholeCell: false,
+  composing: false, // 输入法组词中（组词期间不写入 query、不重算）
+  unlocated: true, // true = 不使用活动单元格作为游标
+  feedback: null, // { kind: 'replaced' | 'unchanged', cells, occurrences, stamp }
+  focusRequest: null, // { target: 'query' | 'replace', nonce }：只用来触发聚焦，不存 DOM
+});
+
+let findFocusNonce = 0;
+// 切换工作表时 setActiveSheet / addSheet / deleteSheet / 导入会在改 activeSheetId 之后把选区收拢到 A1，
+// 这一步不是用户点选命中格；用一个同步标记让这次 activeKey 变化不把游标置为“已定位”。
+let findSheetJustChanged = false;
+function markFindSheetChanged() {
+  findSheetJustChanged = true;
+  Promise.resolve().then(() => {
+    findSheetJustChanged = false;
+  });
+}
+
+function findOpts() {
+  return { caseSensitive: find.caseSensitive, wholeCell: find.wholeCell };
+}
+
+// 当前表内容的“指纹”：只看键的顺序与 raw（不看样式），用于区分自身替换写入与外部内容变化
+function contentStamp() {
+  const cells = state.cells;
+  let s = state.activeSheetId + '\u0000';
+  for (const key of Object.keys(cells)) {
+    const cell = cells[key];
+    s += key + '\u0001' + ((cell && cell.raw) || '') + '\u0002';
+  }
+  return s;
+}
+
+// 命中单元格列表（按行优先）：随 state.cells / 当前表变化自动重算，不缓存副本
+export const findHits = computed(() => scanCells(state.cells, find.query, findOpts()));
+
+// 当前游标在 findHits 里的下标；-1 表示未定位或活动单元格不是命中格
+export const findIndex = computed(() => {
+  if (find.unlocated) return -1;
+  const key = activeKey.value;
+  return findHits.value.findIndex((h) => h.key === key);
+});
+
+// 状态区文案：动作反馈 > 空查询 > 无命中 > 有游标（第 k / N 个）> 共 N 个单元格
+export const findStatus = computed(() => {
+  const fb = find.feedback;
+  if (fb) {
+    if (fb.kind === 'replaced') return `已替换 ${fb.cells} 个单元格（${fb.occurrences} 处）`;
+    return '内容未变化';
+  }
+  if (find.query === '') return '';
+  const hits = findHits.value;
+  const n = hits.length;
+  if (n === 0) return '未找到匹配项';
+  const i = findIndex.value;
+  if (i >= 0) return `第 ${i + 1} / ${n} 个`;
+  return `共 ${n} 个单元格`;
+});
+
+// 上/下一个是否可用；替换 / 全部替换还要求处于替换模式
+export const canFind = computed(() => find.query !== '' && findHits.value.length > 0);
+export const canReplace = computed(() => find.mode === 'replace' && canFind.value);
+
+// 恢复查找栏的初始状态（启动、刷新、测试重载时由 resetTransient 调用）
+export function resetFind() {
+  find.open = false;
+  find.mode = 'find';
+  find.query = '';
+  find.replacement = '';
+  find.caseSensitive = false;
+  find.wholeCell = false;
+  find.composing = false;
+  find.unlocated = true;
+  find.feedback = null;
+  find.focusRequest = null;
+  findSheetJustChanged = false;
+}
+
+function requestFindFocus(target) {
+  findFocusNonce++;
+  find.focusRequest = { target: target === 'replace' ? 'replace' : 'query', nonce: findFocusNonce };
+}
+
+// 打开查找栏。mode 省略时沿用当前模式；target 决定焦点去查找框还是替换框。
+// 已打开时重复调用只改模式 / 发出新的聚焦请求，不清除已有反馈（R1：Ctrl+H 在查找框时展开替换行）。
+export function openFind(mode, target = 'query') {
+  if (ui.editing) commitEditing(0); // 点工具栏按钮时 @mousedown.prevent 不会让编辑器失焦，草稿在这里提交
+  dismissPanels(); // 打开查找前收起工具栏下拉与文件菜单
+  if (!find.open) {
+    // R5：查找栏打开（即使保留了旧查询）时游标失效，重新进入未定位
+    find.feedback = null;
+    find.composing = false;
+    find.unlocated = true;
+  }
+  if (mode === 'find' || mode === 'replace') find.mode = mode;
+  find.open = true;
+  requestFindFocus(target);
+  return true;
+}
+
+// 关闭查找栏：保留查询词、替换词、选项、模式与已定位状态；清掉动作反馈；焦点还给网格
+export function closeFind() {
+  if (!find.open) return false;
+  find.open = false;
+  find.feedback = null;
+  find.composing = false;
+  nextTick(focusGrid);
+  return true;
+}
+
+// 工具栏按钮：关闭时打开（沿用当前模式），打开时关闭
+export function toggleFind() {
+  if (find.open) return closeFind();
+  return openFind(null, 'query');
+}
+
+// 查询词只有在非组词状态下才写入；值变化时清反馈并把游标退回未定位
+export function setFindQuery(text) {
+  if (find.composing) return false;
+  const next = text === null || text === undefined ? '' : String(text);
+  if (next === find.query) return false;
+  find.query = next;
+  find.feedback = null;
+  find.unlocated = true;
+  return true;
+}
+
+// 替换词可为空；修改替换词不改变命中、不清反馈
+export function setFindReplacement(text) {
+  const next = text === null || text === undefined ? '' : String(text);
+  if (next === find.replacement) return false;
+  find.replacement = next;
+  return true;
+}
+
+// 选项：key 为 'caseSensitive' | 'wholeCell'；值变化时清反馈、游标退回未定位
+export function setFindOption(key, value) {
+  if (key !== 'caseSensitive' && key !== 'wholeCell') return false;
+  const next = !!value;
+  if (find[key] === next) return false;
+  find[key] = next;
+  find.feedback = null;
+  find.unlocated = true;
+  return true;
+}
+
+// 切换查找 / 替换模式：只改 mode，不动查询词、替换词、选项、选区、游标与反馈
+export function setFindMode(mode) {
+  if (mode !== 'find' && mode !== 'replace') return false;
+  if (find.mode === mode) return false;
+  find.mode = mode;
+  return true;
+}
+
+// 上一个 / 下一个：按行优先定位并首尾循环，命中格成为单格选区并滚入视野。
+// 纯定位只改选区与滚动，不调用 transact（不记历史、不保存、不改 updatedAt）。
+export function findStep(dir) {
+  if (!canFind.value) return false;
+  if (ui.editing) commitEditing(0);
+  const hits = findHits.value;
+  const i = stepIndex(hits, { cursorIndex: findIndex.value, anchor: ui.anchor }, dir < 0 ? -1 : 1);
+  if (i < 0) return false;
+  const hit = hits[i];
+  find.feedback = null;
+  selectCell(hit.r, hit.c);
+  find.unlocated = false;
+  revealCell(hit.r, hit.c);
+  return true;
+}
+
+// 单个替换：把当前参考命中格内的全部出现（或整格）替换掉，保留样式；
+// 随后自动选到“被替换格之后”的下一个命中（没有命中时停在刚替换的格 / 不动）。
+export function replaceCurrent() {
+  if (!canReplace.value) return false;
+  if (ui.editing) commitEditing(0);
+  const hits = findHits.value;
+  if (!hits.length) return false;
+  const opts = findOpts();
+  const query = find.query;
+  const replacement = find.replacement;
+
+  // 1. 取目标：已有游标就用游标所在的命中格；未定位时按活动单元格找下一个并先选中
+  let target = null;
+  if (findIndex.value >= 0) target = hits[findIndex.value];
+  if (!target) {
+    const ti = stepIndex(hits, { cursorIndex: -1, anchor: ui.anchor }, 1);
+    if (ti < 0) return false;
+    target = hits[ti];
+    selectCell(target.r, target.c);
+    revealCell(target.r, target.c);
+    find.unlocated = false;
+  }
+  const r = target.r;
+  const c = target.c;
+  const key = target.key;
+
+  // 2. 改写这一格的 raw：有变化才走 transact（无变化不记历史、不保存、不改 updatedAt），样式原样保留
+  const cell = state.cells[key];
+  const out = isSearchable(cell) ? replaceOccurrences(cell.raw, query, replacement, opts) : { raw: '', count: 0, changed: false };
+  if (out.changed) {
+    transact(() => putCell(state.cells, r, c, out.raw, cell.style));
+  }
+
+  // 3. 先写入、再取更新后的命中集合；以“被替换格坐标”为参考找下一个，a → aa 也不会卡在同一格
+  const nh = findHits.value;
+  const ni = stepIndex(nh, { cursorIndex: -1, anchor: { r, c } }, 1);
+  if (ni >= 0) {
+    selectCell(nh[ni].r, nh[ni].c);
+    revealCell(nh[ni].r, nh[ni].c);
+    find.unlocated = false;
+  } else {
+    find.unlocated = true;
+  }
+
+  // 4. 反馈最后写：selectCell 会同步触发 activeKey watcher 清反馈；stamp 取写入与选区移动都完成后的内容指纹
+  find.feedback = {
+    kind: out.changed ? 'replaced' : 'unchanged',
+    cells: out.changed ? 1 : 0,
+    occurrences: out.changed ? out.count : 0,
+    stamp: contentStamp(),
+  };
+  return out.changed;
+}
+
+// 全部替换：固定操作开始时的命中集合，逐格只处理一次、格内全部出现；整次只记一步撤销。
+// 不改选区；无变化不记历史；游标清为未定位。
+export function replaceAllMatches() {
+  if (!canReplace.value) return false;
+  if (ui.editing) commitEditing(0);
+  const targets = findHits.value.slice(); // 固定起始集合，替换后新产生的匹配不再处理（不递归）
+  if (!targets.length) return false;
+  const opts = findOpts();
+  const query = find.query;
+  const replacement = find.replacement;
+
+  // 1. 只读地算出每一格的替换结果，收集真正发生变化的格（保留各自 style 与处数）
+  const edits = [];
+  for (const t of targets) {
+    const cell = state.cells[t.key];
+    if (!isSearchable(cell)) continue;
+    const out = replaceOccurrences(cell.raw, query, replacement, opts);
+    if (out.changed) edits.push({ r: t.r, c: t.c, raw: out.raw, style: cell.style, count: out.count });
+  }
+
+  // 2. 一次 transact 写入所有变化格；无变化时完全不调用 transact
+  let changedCells = 0;
+  let changedOccurrences = 0;
+  if (edits.length) {
+    changedCells = edits.length;
+    changedOccurrences = edits.reduce((s, e) => s + e.count, 0);
+    transact(() => {
+      for (const e of edits) putCell(state.cells, e.r, e.c, e.raw, e.style);
+    });
+  }
+
+  // 3. 顺序：数据写入 → 清游标 → 写反馈。数据 watcher 用 stamp 把这次写入识别为自身操作，不会清掉反馈
+  find.unlocated = true;
+  find.composing = false;
+  find.feedback = {
+    kind: edits.length ? 'replaced' : 'unchanged',
+    cells: changedCells,
+    occurrences: changedOccurrences,
+    stamp: contentStamp(),
+  };
+  return edits.length > 0;
+}
+
+// 用户移动选区（点选、方向键、定位等）：命中格自动成为游标；清掉动作反馈。
+// 同步监听，保证 selectCell 之后立刻读 findIndex / findStatus 就是最新值。
+watch(
+  activeKey,
+  () => {
+    find.feedback = null;
+    find.unlocated = findSheetJustChanged;
+  },
+  { flush: 'sync' }
+);
+
+// 当前表数据或活动工作表变化（编辑提交、撤销/重做、替换、删除、插入删除行列、导入、切表、恢复存档）。
+// 不监听样式：只改样式的操作不改变命中，也不清反馈。
+watch(
+  () => [state.activeSheetId, contentStamp()],
+  (next, prev) => {
+    if (!prev) return;
+    if (next[0] !== prev[0]) {
+      // 切换 / 恢复到了另一张工作表：清反馈，游标未定位（在新表上重新扫描）
+      find.feedback = null;
+      find.unlocated = true;
+      markFindSheetChanged();
+      return;
+    }
+    if (next[1] === prev[1]) return;
+    if (find.feedback && find.feedback.stamp === next[1]) return; // 本次替换自己的写入：保留反馈
+    // 外部内容变化：反馈让位，游标按“活动单元格是否是命中格”由 findIndex 自动判定
+    find.feedback = null;
+    find.unlocated = false;
+  },
+  { flush: 'sync' }
+);
 
 // 模块加载即初始化：读取本地存档，没有就写入示例工作簿
 initWorkbook();
