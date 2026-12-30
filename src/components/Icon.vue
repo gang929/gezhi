@@ -7,6 +7,8 @@ const props = defineProps({
   name: { type: String, required: true },
   size: { type: [Number, String], default: 18 },
   stroke: { type: [Number, String], default: 1.8 },
+  // 默认 24×24 线性图标；彩色图标（如 formatPainter）可用 32×32 等原始视窗
+  viewBox: { type: String, default: '0 0 24 24' },
 });
 
 const inner = computed(() => iconPaths[props.name] || '');
@@ -16,7 +18,7 @@ const inner = computed(() => iconPaths[props.name] || '');
   <svg
     :width="size"
     :height="size"
-    viewBox="0 0 24 24"
+    :viewBox="viewBox"
     fill="none"
     stroke="currentColor"
     :stroke-width="stroke"
