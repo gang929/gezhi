@@ -3889,6 +3889,14 @@ body.is-resizing-row * {
   outline: 2px solid #2f7d5b;
   outline-offset: -1px;
 }
+.tb-calc-hint {
+  padding: 4px 10px 6px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #6b7a72;
+  border-top: 1px dashed #d9e2dc;
+  margin-top: 2px;
+}
 .status-calc b {
   color: #b26a00;
 }

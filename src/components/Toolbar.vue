@@ -1547,51 +1547,27 @@ watch(activeKey, () => {
           <Icon name="chevronDown" :size="14" :stroke="2" />
         </button>
         <div v-if="openPanel === 'calc'" class="tb-panel tb-calc-panel" role="group" aria-label="计算选项">
-          <button
-            type="button"
-            class="fmt-item tb-calc-auto"
-            title="自动计算：每次修改单元格后自动重新计算所有公式"
-            @mousedown.prevent
-            @click="doSetCalcMode('auto')"
-          >
+          <button type="button" class="fmt-item tb-calc-auto" @mousedown.prevent @click="doSetCalcMode('auto')">
             <span class="tb-menu-ico"><Icon v-if="state.calc.mode === 'auto'" name="check" :size="16" /></span>
             <span class="flex-1 text-left">自动计算</span>
           </button>
-          <button
-            type="button"
-            class="fmt-item tb-calc-manual"
-            title="手动计算：修改后先保留旧结果，按 F9 或「开始计算」才刷新公式结果"
-            @mousedown.prevent
-            @click="doSetCalcMode('manual')"
-          >
+          <button type="button" class="fmt-item tb-calc-manual" @mousedown.prevent @click="doSetCalcMode('manual')">
             <span class="tb-menu-ico"><Icon v-if="state.calc.mode === 'manual'" name="check" :size="16" /></span>
             <span class="flex-1 text-left">手动计算</span>
           </button>
           <div class="tb-panel-rule" aria-hidden="true"></div>
-          <button
-            type="button"
-            class="fmt-item tb-recalc-btn"
-            title="开始计算（F9）：立即重新计算所有公式，手动计算模式下用它刷新结果"
-            @mousedown.prevent
-            @click="doRecalc"
-          >
+          <button type="button" class="fmt-item tb-recalc-btn" @mousedown.prevent @click="doRecalc">
             <span class="tb-menu-ico"><Icon name="recalc" :size="16" /></span>
             <span class="flex-1 text-left">开始计算</span>
             <span class="text-12px text-muted">F9</span>
           </button>
           <div class="tb-panel-rule" aria-hidden="true"></div>
-          <button
-            type="button"
-            class="fmt-item tb-calc-iter"
-            title="启用迭代计算：循环引用处用上一轮的值继续计算，直到变化不超过最大误差或达到最多迭代次数"
-            @mousedown.prevent
-            @click="doToggleIterate"
-          >
+          <button type="button" class="fmt-item tb-calc-iter" @mousedown.prevent @click="doToggleIterate">
             <span class="tb-menu-ico"><Icon v-if="state.calc.iterate" name="check" :size="16" /></span>
             <span class="flex-1 text-left">启用迭代计算</span>
           </button>
           <div v-if="state.calc.iterate" class="tb-calc-iter-opts">
-            <label title="最多迭代次数：迭代计算最多重复的轮数（1–1000），达到后停止并保留当前结果">
+            <label>
               <span>最多迭代次数</span>
               <input
                 type="number"
@@ -1601,11 +1577,10 @@ watch(activeKey, () => {
                 step="1"
                 :value="state.calc.maxIterations"
                 aria-label="最多迭代次数"
-                title="最多迭代次数：迭代计算最多重复的轮数（1–1000），达到后停止并保留当前结果"
                 @change="doSetCalcLimit('maxIterations', $event.target.value)"
               />
             </label>
-            <label title="最大误差：相邻两轮计算结果的变化不超过此值时，认为已收敛并停止迭代">
+            <label>
               <span>最大误差</span>
               <input
                 type="number"
@@ -1614,11 +1589,11 @@ watch(activeKey, () => {
                 step="0.001"
                 :value="state.calc.maxChange"
                 aria-label="最大误差"
-                title="最大误差：相邻两轮计算结果的变化不超过此值时，认为已收敛并停止迭代"
                 @change="doSetCalcLimit('maxChange', $event.target.value)"
               />
             </label>
           </div>
+          <div class="tb-calc-hint">手动计算：修改后按 F9 或「开始计算」刷新结果。迭代计算：循环引用处用上一轮的值继续计算，直到变化不超过最大误差或达到最多迭代次数。</div>
         </div>
       </div>
 
