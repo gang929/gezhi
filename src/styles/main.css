@@ -243,6 +243,21 @@ button {
   color: var(--ink);
 }
 
+/* 粘贴按钮：图标 + 文字 + 下拉箭头。.icon-btn 快捷类（UnoCSS，后加载）固定 32px 宽，
+ * 必须带上 .toolbar 与 .tb-paste-btn 提高优先级，否则「粘贴」两字与箭头被挤在 32px 里 */
+.toolbar .icon-btn.tb-paste-btn {
+  gap: 4px;
+  width: auto;
+  padding: 0 8px 0 8px;
+  white-space: nowrap;
+}
+
+.tb-paste-label {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+}
+
 /* 文字颜色 / 填充颜色按钮：上图标（A 或油漆桶）+ 下色条，整组在 32px 按钮里水平、垂直居中 */
 .glyph {
   display: inline-flex;

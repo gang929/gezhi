@@ -9,6 +9,8 @@ export const iconPaths = {
   fill: '<path d="m11 3 8 8-8 8-8-8 8-8Z"/><path d="m19 15 1.5 2.5a2 2 0 1 1-3 0L19 15Z"/><path d="M3 21h18"/>',
   eraser: '<path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l10-10a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L13 19"/><path d="M21 21H7"/><path d="m9 9 6 6"/>',
   paint: '<path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-.9 2-1.8 0-1.5-1-1.7-1-2.7 0-.8.7-1.5 1.6-1.5H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8Z"/><circle cx="7.5" cy="11.5" r="1"/><circle cx="11" cy="7.5" r="1"/><circle cx="15.5" cy="9" r="1"/>',
+  clipboard: '<rect x="8" y="3" width="8" height="4" rx="1.2"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><path d="M8 12h8M8 16h5"/>',
+  brush: '<path d="M19 3.5 20.5 5 11 14.5 9.5 13Z"/><path d="M9.5 13c-1.5.2-2.5 1.3-2.7 2.8-.1.9-.7 1.7-1.8 2.2 1 .8 2.2 1.2 3.4 1 2-.3 3.4-2 3.4-4 0-.8-.3-1.5-.8-2Z"/>',
   chevronDown: '<path d="m6 9 6 6 6-6"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
@@ -30,5 +32,5 @@ export const iconPaths = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   freeze: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/><path d="M12 14h5M12 17.5h5"/>',
   cf: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M7 16.5l2.5-3 2 1.8 4-4.3"/>',
-  merge: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 12h18"/><path d="M8.5 9 6 12l2.5 3M15.5 9 18 12l-2.5 3"/>',
+  merge: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M12 6v12"/><path d="M5.5 12h5M8.5 9.5 11 12l-2.5 2.5M18.5 12h-5M15.5 9.5 13 12l2.5 2.5"/>',
 };

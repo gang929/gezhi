@@ -584,7 +584,8 @@ watch(activeKey, () => {
         @mousedown.prevent
         @click="togglePanel('paste')"
       >
-        <span class="text-13px font-600 leading-none">粘贴</span>
+        <Icon name="clipboard" :size="16" />
+        <span class="tb-paste-label">粘贴</span>
         <Icon name="chevronDown" :size="12" :stroke="2" />
       </button>
       <div v-if="openPanel === 'paste'" class="tb-panel tb-paste-panel" role="group" aria-label="选择性粘贴">
@@ -624,7 +625,7 @@ watch(activeKey, () => {
       @mousedown.prevent
       @click="doFormatPainter($event)"
     >
-      <Icon name="paint" :size="16" />
+      <Icon name="brush" :size="16" />
     </button>
 
     <span class="tb-sep" aria-hidden="true"></span>
