@@ -570,7 +570,6 @@ watch(activeKey, () => {
         <Icon name="redo" />
       </button>
       </div>
-      <div class="ribbon-group-label" aria-hidden="true">快速访问</div>
     </div>
 
     <div class="ribbon-group" role="group" aria-label="剪贴板">
@@ -631,7 +630,6 @@ watch(activeKey, () => {
         <Icon name="brush" :size="16" />
       </button>
       </div>
-      <div class="ribbon-group-label" aria-hidden="true">剪贴板</div>
     </div>
 
     <div class="ribbon-group" role="group" aria-label="字体">
@@ -880,7 +878,6 @@ watch(activeKey, () => {
         </div>
       </div>
       </div>
-      <div class="ribbon-group-label" aria-hidden="true">字体</div>
     </div>
 
     <div class="ribbon-group" role="group" aria-label="对齐方式">
@@ -984,7 +981,6 @@ watch(activeKey, () => {
         </div>
       </div>
       </div>
-      <div class="ribbon-group-label" aria-hidden="true">对齐方式</div>
     </div>
 
     <div class="ribbon-group" role="group" aria-label="数字">
@@ -1034,7 +1030,6 @@ watch(activeKey, () => {
         </div>
       </div>
       </div>
-      <div class="ribbon-group-label" aria-hidden="true">数字</div>
     </div>
 
     <div class="ribbon-group" role="group" aria-label="样式">
@@ -1152,7 +1147,6 @@ watch(activeKey, () => {
         </div>
       </div>
       </div>
-      <div class="ribbon-group-label" aria-hidden="true">样式</div>
     </div>
 
     <div class="ribbon-group" role="group" aria-label="单元格">
@@ -1208,7 +1202,6 @@ watch(activeKey, () => {
         </div>
       </div>
       </div>
-      <div class="ribbon-group-label" aria-hidden="true">单元格</div>
     </div>
 
     <div class="ribbon-group" role="group" aria-label="编辑">
@@ -1293,7 +1286,6 @@ watch(activeKey, () => {
         <Icon name="search" />
       </button>
       </div>
-      <div class="ribbon-group-label" aria-hidden="true">编辑</div>
     </div>
 
     <div class="ribbon-group" role="group" aria-label="数据">
@@ -1347,7 +1339,6 @@ watch(activeKey, () => {
         </div>
       </div>
       </div>
-      <div class="ribbon-group-label" aria-hidden="true">数据</div>
     </div>
 
     <div class="ribbon-group" role="group" aria-label="视图">
@@ -1413,7 +1404,6 @@ watch(activeKey, () => {
         </div>
       </div>
       </div>
-      <div class="ribbon-group-label" aria-hidden="true">视图</div>
     </div>
   </div>
 </template>

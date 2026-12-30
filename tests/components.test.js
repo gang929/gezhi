@@ -346,10 +346,11 @@ describe('组件：工具栏', () => {
     const { wrapper } = mountComp(Toolbar);
     await nextTick();
     const groups = wrapper.findAll('.toolbar > .ribbon-group');
-    expect(groups.map((g) => g.find('.ribbon-group-label').text())).toEqual([
+    expect(groups.map((g) => g.attributes('aria-label'))).toEqual([
       '快速访问', '剪贴板', '字体', '对齐方式', '数字', '样式', '单元格', '编辑', '数据', '视图',
     ]);
-    const clipboard = groups.find((g) => g.find('.ribbon-group-label').text() === '剪贴板');
+    expect(wrapper.findAll('.ribbon-group-label')).toHaveLength(0);
+    const clipboard = groups.find((g) => g.attributes('aria-label') === '剪贴板');
     const paste = clipboard.find('.tb-paste-btn');
     expect(paste.find('.tb-paste-glyph').exists()).toBe(true);
     expect(paste.find('.tb-paste-label').text()).toContain('粘贴');

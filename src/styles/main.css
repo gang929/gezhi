@@ -232,7 +232,7 @@ button {
   align-items: stretch;
   gap: 0;
   min-height: 42px;
-  padding: 4px 10px 0;
+  padding: 4px 10px;
   background: var(--paper-2);
   border-bottom: 1px solid var(--line);
 }
@@ -241,8 +241,7 @@ button {
 .toolbar .ribbon-group {
   display: flex;
   flex: none;
-  flex-direction: column;
-  padding: 0 7px 2px;
+  padding: 0 7px;
   border-right: 1px solid var(--line);
 }
 
@@ -260,18 +259,7 @@ button {
   flex-wrap: nowrap;
   align-items: center;
   gap: 1px;
-  min-height: 50px;
-}
-
-.toolbar .ribbon-group-label {
-  height: 14px;
-  font-size: 11px;
-  line-height: 14px;
-  letter-spacing: 0.2px;
-  color: var(--ink-3);
-  text-align: center;
-  white-space: nowrap;
-  user-select: none;
+  height: 48px;
 }
 
 /* .icon-btn 是 UnoCSS 快捷类（后加载，固定 32px）；带上 .toolbar 提高优先级压成 28px */
