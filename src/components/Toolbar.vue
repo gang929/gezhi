@@ -626,13 +626,34 @@ watch(activeKey, () => {
           <span class="tb-paste-label">粘贴<Icon name="chevronDown" :size="10" :stroke="2.2" /></span>
         </button>
         <div v-if="openPanel === 'paste'" class="tb-panel tb-paste-panel" role="group" aria-label="选择性粘贴">
-          <button type="button" class="fmt-item tb-paste-all" @mousedown.prevent @click="doPasteSpecial('all')">全部粘贴</button>
-          <button type="button" class="fmt-item tb-paste-values" @mousedown.prevent @click="doPasteSpecial('values')">只粘贴值</button>
-          <button type="button" class="fmt-item tb-paste-formulas" @mousedown.prevent @click="doPasteSpecial('formulas')">只粘贴公式</button>
-          <button type="button" class="fmt-item tb-paste-formats" @mousedown.prevent @click="doPasteSpecial('formats')">只粘贴格式</button>
-          <button type="button" class="fmt-item tb-paste-transpose" @mousedown.prevent @click="doPasteSpecial('all', { transpose: true })">转置粘贴</button>
-          <button type="button" class="fmt-item tb-paste-colw" @mousedown.prevent @click="doPasteSpecial('colWidths')">粘贴列宽</button>
-          <button type="button" class="fmt-item tb-paste-link" @mousedown.prevent @click="doPasteSpecial('link')">粘贴链接</button>
+          <button type="button" class="fmt-item tb-paste-all" @mousedown.prevent @click="doPasteSpecial('all')">
+            <span class="tb-menu-ico"><Icon name="paste" :size="16" /></span>
+            <span class="flex-1 text-left">全部粘贴</span>
+          </button>
+          <button type="button" class="fmt-item tb-paste-values" @mousedown.prevent @click="doPasteSpecial('values')">
+            <span class="tb-menu-ico"><Icon name="pasteValues" :size="16" /></span>
+            <span class="flex-1 text-left">只粘贴值</span>
+          </button>
+          <button type="button" class="fmt-item tb-paste-formulas" @mousedown.prevent @click="doPasteSpecial('formulas')">
+            <span class="tb-menu-ico"><Icon name="pasteFormulas" :size="16" /></span>
+            <span class="flex-1 text-left">只粘贴公式</span>
+          </button>
+          <button type="button" class="fmt-item tb-paste-formats" @mousedown.prevent @click="doPasteSpecial('formats')">
+            <span class="tb-menu-ico"><Icon name="pasteFormats" :size="16" /></span>
+            <span class="flex-1 text-left">只粘贴格式</span>
+          </button>
+          <button type="button" class="fmt-item tb-paste-transpose" @mousedown.prevent @click="doPasteSpecial('all', { transpose: true })">
+            <span class="tb-menu-ico"><Icon name="transpose" :size="16" /></span>
+            <span class="flex-1 text-left">转置粘贴</span>
+          </button>
+          <button type="button" class="fmt-item tb-paste-colw" @mousedown.prevent @click="doPasteSpecial('colWidths')">
+            <span class="tb-menu-ico"><Icon name="ruler" :size="16" /></span>
+            <span class="flex-1 text-left">粘贴列宽</span>
+          </button>
+          <button type="button" class="fmt-item tb-paste-link" @mousedown.prevent @click="doPasteSpecial('link')">
+            <span class="tb-menu-ico"><Icon name="link" :size="16" /></span>
+            <span class="flex-1 text-left">粘贴链接</span>
+          </button>
           <div class="tb-panel-rule" aria-hidden="true"></div>
           <label class="tb-paste-row">
             <span>运算</span>

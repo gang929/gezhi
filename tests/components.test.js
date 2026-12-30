@@ -379,7 +379,7 @@ describe('组件：工具栏', () => {
     expect(iconOf('button[title="填充颜色"]')).toBe('bucket');
     expect(iconOf('.tb-border-btn')).toBe('borders');
     // 图标定义缺失时 <Icon> 会渲染成空白：逐个校验图标库里有对应路径
-    for (const name of ['formatPainter', 'cut', 'copy', 'merge', 'bucket', 'borders', 'sliders', 'numberFmt', 'sortAsc', 'validation', 'dataClean', 'dedupe', 'textToCols', 'series']) {
+    for (const name of ['formatPainter', 'cut', 'copy', 'paste', 'pasteValues', 'pasteFormulas', 'pasteFormats', 'transpose', 'ruler', 'link', 'merge', 'bucket', 'borders', 'sliders', 'numberFmt', 'sortAsc', 'validation', 'dataClean', 'dedupe', 'textToCols', 'series']) {
       expect(iconPaths[name], `icons.js 缺少 ${name}`).toBeTruthy();
     }
     // 格式刷图标缩到 16（32 视窗内容约 13px），与其它 18px 线性图标的可视高度一致
@@ -406,6 +406,31 @@ describe('组件：工具栏', () => {
     for (const [sel, name] of [['.tb-dup-btn', 'dedupe'], ['.tb-t2c-btn', 'textToCols'], ['.tb-flash-btn', 'flash'], ['.tb-series-btn', 'series'], ['.tb-ins-cells-btn', 'cellsInsert'], ['.tb-del-cells-btn', 'cellsDelete']]) {
       expect(panel.find(`${sel} .tb-menu-ico`).findComponent(Icon).props('name'), sel).toBe(name);
     }
+  });
+
+  it('粘贴下拉面板：7 个菜单项都带图标，名称与类名不变', async () => {
+    const { wrapper } = mountComp(Toolbar);
+    await nextTick();
+    await wrapper.find('.tb-paste-btn').trigger('click');
+    await nextTick();
+    const panel = wrapper.find('.tb-paste-panel');
+    expect(panel.exists()).toBe(true);
+    expect(panel.findAll('.fmt-item')).toHaveLength(7);
+    expect(panel.findAll('.tb-menu-ico svg')).toHaveLength(7);
+    for (const [sel, name] of [
+      ['.tb-paste-all', 'paste'],
+      ['.tb-paste-values', 'pasteValues'],
+      ['.tb-paste-formulas', 'pasteFormulas'],
+      ['.tb-paste-formats', 'pasteFormats'],
+      ['.tb-paste-transpose', 'transpose'],
+      ['.tb-paste-colw', 'ruler'],
+      ['.tb-paste-link', 'link'],
+    ]) {
+      expect(panel.find(`${sel} .tb-menu-ico`).findComponent(Icon).props('name'), sel).toBe(name);
+    }
+    // 运算与跳过空单元格两行保持原样，不进入菜单项
+    expect(panel.find('.tb-paste-op').exists()).toBe(true);
+    expect(panel.find('.tb-paste-skip').exists()).toBe(true);
   });
 
   it('剪贴板组：复制写入内部剪贴板且不改内容，剪切清空源内容，粘贴可用', async () => {

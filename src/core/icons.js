@@ -88,4 +88,10 @@ export const iconPaths = {
   dedupe: '<rect x="7" y="7" width="12" height="12" rx="2"/><path d="M4 9V6a2 2 0 0 1 2-2h9"/><path d="m11 13 4 4M15 13l-4 4"/>',
   textToCols: '<path d="M12 3v18" stroke-dasharray="2 2"/><path d="M8 8 4 12l4 4M16 8l4 4-4 4"/>',
   series: '<rect x="3" y="4" width="5" height="5" rx="1"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><rect x="16" y="15" width="5" height="5" rx="1"/>',
+  // 粘贴下拉面板（全部粘贴复用 paste，粘贴列宽复用 ruler）
+  pasteValues: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/>',
+  pasteFormulas: '<path d="M11 4H9.2A2.7 2.7 0 0 0 6.5 6.7V20"/><path d="M5.5 10h5.5"/><path d="m14.5 11.5 6 8M20.5 11.5l-6 8"/>',
+  pasteFormats: '<rect x="3" y="4" width="12" height="5" rx="1.5"/><path d="M15 6.5h3a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-7"/><path d="M11 12.5V15"/><rect x="9" y="15" width="4" height="6" rx="1"/>',
+  transpose: '<path d="M4 8h13M14 5l3 3-3 3"/><path d="M20 16H7M10 13l-3 3 3 3"/>',
+  link: '<path d="M10.5 13.5a4.5 4.5 0 0 0 6.4 0l2.6-2.6a4.5 4.5 0 0 0-6.4-6.4l-1.3 1.3"/><path d="M13.5 10.5a4.5 4.5 0 0 0-6.4 0l-2.6 2.6a4.5 4.5 0 0 0 6.4 6.4l1.3-1.3"/>',
 };
