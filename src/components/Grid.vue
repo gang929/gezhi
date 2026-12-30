@@ -352,6 +352,32 @@ const cells = computed(() => {
     const cf = m.c1 <= vc.frozenLast;
     push(m.r1, m.c1, offs[m.c1] + (cf ? view.left : 0), ro[m.r1] + (rf ? view.top : 0), offs[m.c2 + 1] - offs[m.c1], ro[m.r2 + 1] - ro[m.r1], rf, cf, true);
   }
+  // 相邻两格在同一条公共边上画了完全相同的边框（如「所有框线」）时，只保留左格 / 上格那条，
+  // 否则右边 / 下边格的内边框紧贴着再画一遍，中间线变成双倍宽
+  const byKey = new Map();
+  for (const it of list) byKey.set(it.key, it);
+  const sameSide = (a, b) => !!(a && b && a.s === b.s && (a.c || '#1b2a23') === (b.c || '#1b2a23'));
+  for (const it of list) {
+    const bd = it.style && it.style.border;
+    if (!bd) continue;
+    const leftN = byKey.get(keyOf(it.r, it.c - 1));
+    const topN = byKey.get(keyOf(it.r - 1, it.c));
+    const nbdL = leftN && leftN.style && leftN.style.border;
+    const nbdT = topN && topN.style && topN.style.border;
+    const dropL = !!(nbdL && sameSide(bd.l, nbdL.r));
+    const dropT = !!(nbdT && sameSide(bd.t, nbdT.b));
+    if (!dropL && !dropT) continue;
+    const next = { ...bd };
+    if (dropL) {
+      delete next.l;
+      delete it.css.borderLeft;
+    }
+    if (dropT) {
+      delete next.t;
+      delete it.css.borderTop;
+    }
+    Object.assign(it.css, borderCssOf(next) || {});
+  }
   return list;
 });
 
