@@ -10,6 +10,7 @@ import Grid from '../src/components/Grid.vue';
 import Toolbar from '../src/components/Toolbar.vue';
 import TopBar from '../src/components/TopBar.vue';
 import SheetTabs from '../src/components/SheetTabs.vue';
+import Icon from '../src/components/Icon.vue';
 
 function makeStorage() {
   const map = new Map();
@@ -339,6 +340,24 @@ describe('组件：工具栏', () => {
     expect(S.colWidthAt(5)).toBe(28); // 原 E 列宽 → F
     expect(S.colWidthAt(6)).toBe(120); // 原 F 列宽 → G
     expect(S.colWidthAt(4)).toBe(S.DEFAULT_COL_W);
+  });
+
+  it('工具栏采用 Excel 风格功能区：分组顺序、粘贴大按钮、格式刷 / 合并 / 边框 / 填充图标', async () => {
+    const { wrapper } = mountComp(Toolbar);
+    await nextTick();
+    const groups = wrapper.findAll('.toolbar > .ribbon-group');
+    expect(groups.map((g) => g.find('.ribbon-group-label').text())).toEqual([
+      '快速访问', '剪贴板', '字体', '对齐方式', '数字', '样式', '单元格', '编辑', '数据', '视图',
+    ]);
+    const clipboard = groups.find((g) => g.find('.ribbon-group-label').text() === '剪贴板');
+    const paste = clipboard.find('.tb-paste-btn');
+    expect(paste.find('.tb-paste-glyph').exists()).toBe(true);
+    expect(paste.find('.tb-paste-label').text()).toContain('粘贴');
+    const iconOf = (sel) => wrapper.find(sel).findComponent(Icon).props('name');
+    expect(iconOf('.tb-format-painter')).toBe('brush');
+    expect(iconOf('.merge-toggle')).toBe('merge');
+    expect(iconOf('button[title="填充颜色"]')).toBe('bucket');
+    expect(iconOf('.tb-border-btn')).toBe('borders');
   });
 });
 

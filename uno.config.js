@@ -26,7 +26,7 @@ export default defineConfig({
     'tb-sep': 'w-1px h-20px mx-7px bg-line shrink-0',
     // w-max：面板宽度取内容最大宽度，不依赖绝对定位的 shrink-to-fit，菜单项始终单行
     'tb-panel':
-      'absolute top-[calc(100%+8px)] left-0 z-60 grid w-max gap-6px p-9px bg-white border border-line rounded-12px shadow-[0_12px_32px_rgba(20,40,30,0.16),0_2px_6px_rgba(20,40,30,0.08)]',
+      'absolute top-[calc(100%+5px)] left-0 z-60 grid w-max gap-0 p-4px bg-white border border-[#d4d4d4] rounded-8px shadow-[0_4px_14px_rgba(0,0,0,0.16),0_1px_3px_rgba(0,0,0,0.08)]',
     'top-panel':
       'absolute top-[calc(100%+8px)] right-0 z-60 grid w-max gap-6px p-9px bg-white border border-line rounded-12px shadow-[0_12px_32px_rgba(20,40,30,0.16),0_2px_6px_rgba(20,40,30,0.08)]',
     swatch:

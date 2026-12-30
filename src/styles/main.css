@@ -229,13 +229,56 @@ button {
   display: flex;
   flex: none;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
-  row-gap: 3px;
+  align-items: stretch;
+  gap: 0;
   min-height: 42px;
-  padding: 5px 12px;
+  padding: 4px 10px 0;
   background: var(--paper-2);
   border-bottom: 1px solid var(--line);
+}
+
+/* Excel 风格功能区：每个功能组底部带组名，组间用细竖线分隔，按钮平时无边框、悬停浅灰底 */
+.toolbar .ribbon-group {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  padding: 0 7px 2px;
+  border-right: 1px solid var(--line);
+}
+
+.toolbar .ribbon-group:last-child {
+  border-right: 0;
+}
+
+.toolbar .ribbon-quick {
+  padding-left: 0;
+}
+
+.toolbar .ribbon-group-body {
+  display: flex;
+  flex: 1;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 1px;
+  min-height: 50px;
+}
+
+.toolbar .ribbon-group-label {
+  height: 14px;
+  font-size: 11px;
+  line-height: 14px;
+  letter-spacing: 0.2px;
+  color: var(--ink-3);
+  text-align: center;
+  white-space: nowrap;
+  user-select: none;
+}
+
+/* .icon-btn 是 UnoCSS 快捷类（后加载，固定 32px）；带上 .toolbar 提高优先级压成 28px */
+.toolbar .icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
 }
 
 .toolbar .icon-btn.is-open {
@@ -243,19 +286,69 @@ button {
   color: var(--ink);
 }
 
-/* 粘贴按钮：图标 + 文字 + 下拉箭头。.icon-btn 快捷类（UnoCSS，后加载）固定 32px 宽，
- * 必须带上 .toolbar 与 .tb-paste-btn 提高优先级，否则「粘贴」两字与箭头被挤在 32px 里 */
+.toolbar .icon-btn.icon-btn-on {
+  background: var(--paper-3);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-2);
+}
+
+/* 粘贴按钮：Excel 的「大按钮」——上方剪贴板图标、下方「粘贴 + 下拉箭头」。
+ * .icon-btn 快捷类固定 32px 宽，必须带上 .toolbar 与 .tb-paste-btn 提高优先级 */
 .toolbar .icon-btn.tb-paste-btn {
-  gap: 4px;
-  width: auto;
-  padding: 0 8px 0 8px;
+  flex-direction: column;
+  gap: 1px;
+  width: 58px;
+  height: 48px;
+  padding: 3px 4px 2px;
+  border-radius: 4px;
   white-space: nowrap;
 }
 
+.toolbar .icon-btn.tb-paste-btn:hover {
+  background: var(--paper-3);
+}
+
+.tb-paste-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+}
+
 .tb-paste-label {
-  font-size: 13px;
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  font-size: 11px;
+  font-weight: 500;
   line-height: 1;
+}
+
+/* 功能区里的下拉按钮：扁平化，没有常驻边框，悬停/展开时浅灰底 */
+.toolbar .fmt-btn {
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px 0 7px;
+  border-color: transparent;
+  border-radius: 4px;
+  background: transparent;
+  font-size: 12px;
+  box-shadow: none;
+}
+
+.toolbar .fmt-btn:hover {
+  border-color: transparent;
+  background: var(--paper-3);
+}
+
+.toolbar .fmt-btn.is-open,
+.toolbar .fmt-btn.icon-btn-on {
+  border-color: var(--accent-2);
+  background: var(--paper-3);
+  color: var(--accent);
+  box-shadow: none;
 }
 
 /* 文字颜色 / 填充颜色按钮：上图标（A 或油漆桶）+ 下色条，整组在 32px 按钮里水平、垂直居中 */
@@ -336,8 +429,8 @@ button {
   gap: 8px;
   width: 100%;
   height: 30px;
-  padding: 0 8px 0 4px;
-  border-radius: 7px;
+  padding: 0 12px 0 6px;
+  border-radius: 4px;
   font-size: 13px;
   color: var(--ink);
   white-space: nowrap;
@@ -345,13 +438,17 @@ button {
 }
 
 .fmt-item:hover {
-  background: var(--paper-2);
+  background: var(--paper-3);
 }
 
 .fmt-item.is-on {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
+}
+
+.toolbar .swatch-panel .swatch {
+  border-radius: 3px;
 }
 
 .fmt-item-danger {
@@ -364,7 +461,7 @@ button {
 
 .tb-panel-rule {
   height: 1px;
-  margin: 2px 4px;
+  margin: 4px 0;
   background: var(--line);
 }
 
@@ -861,7 +958,7 @@ body.is-resizing-row * {
 
 /* 字体面板：字体族列表 + 字号列表并排 */
 .tb-font-btn {
-  min-width: 108px;
+  min-width: 0;
 }
 
 /* 格式刷模式：整个网格显示复制光标 */
@@ -874,10 +971,10 @@ body.is-resizing-row * {
 .tb-paste-panel,
 .tb-autosum-panel {
   width: 220px;
-  padding: 6px;
+  padding: 4px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
 }
 
 .tb-paste-row {
@@ -942,7 +1039,7 @@ body.is-resizing-row * {
 
 /* 单元格布局面板 */
 .tb-layout-btn {
-  min-width: 68px;
+  min-width: 0;
 }
 
 .tb-layout-panel {
@@ -996,7 +1093,7 @@ body.is-resizing-row * {
 
 /* 单元格边框面板 */
 .tb-border-btn {
-  min-width: 82px;
+  min-width: 0;
 }
 
 .tb-border-panel {
@@ -1047,8 +1144,8 @@ body.is-resizing-row * {
 
 .tb-font-panel {
   display: flex;
-  gap: 4px;
-  padding: 6px;
+  gap: 0;
+  padding: 4px;
 }
 
 .tb-font-col {
@@ -1073,8 +1170,8 @@ body.is-resizing-row * {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
-  min-width: 140px;
+  gap: 6px;
+  min-width: 116px;
 }
 
 .glyph-strike {
