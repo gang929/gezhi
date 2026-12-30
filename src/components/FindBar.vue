@@ -8,6 +8,7 @@ import {
   findStatus,
   findHits,
   findResults,
+  findAlt,
   canFind,
   canReplace,
   setFindQuery,
@@ -26,6 +27,7 @@ import {
   clearFindHistory,
   toggleFindList,
   toggleFindHistory,
+  useFindAlt,
 } from '../stores/workbook.js';
 import { colName } from '../core/utils.js';
 import Icon from './Icon.vue';
@@ -40,6 +42,8 @@ const CONTENT_TEXT = {
   formulas: '仅公式原文（以 = 开头）',
   results: '公式与数值的显示结果',
 };
+// 当前内容类型下 0 命中时，提示其他内容类型里的命中数（点击切换）
+const ALT_TEXT = { results: '结果内容', formulas: '公式原文', values: '值' };
 const scopeText = computed(() => {
   let scope = SCOPE_TEXT[find.scope] || SCOPE_TEXT.sheet;
   if (find.scope === 'selection' && find.range) {
@@ -177,6 +181,17 @@ watch(
       </button>
 
       <p class="find-status" role="status" aria-live="polite" aria-atomic="true">{{ findStatus }}</p>
+
+      <button
+        v-if="findAlt"
+        type="button"
+        class="find-btn find-alt"
+        :title="`当前「内容」类型下没有匹配，「${ALT_TEXT[findAlt.content]}」里有 ${findAlt.count} 个，点击切换并定位第一个`"
+        @click="useFindAlt()"
+      >
+        <Icon name="search" :size="14" :stroke="2" />
+        <span>{{ ALT_TEXT[findAlt.content] }}中有 {{ findAlt.count }} 个匹配，点击定位</span>
+      </button>
 
       <div class="find-options" role="group" aria-label="查找选项">
         <label class="find-check">

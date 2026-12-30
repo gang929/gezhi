@@ -21,6 +21,8 @@ import InsertFunctionDialog from './components/InsertFunctionDialog.vue';
 import EvaluateFormulaDialog from './components/EvaluateFormulaDialog.vue';
 import ErrorCheckDialog from './components/ErrorCheckDialog.vue';
 import WatchWindowDialog from './components/WatchWindowDialog.vue';
+import SheetMoveDialog from './components/SheetMoveDialog.vue';
+import SheetUnhideDialog from './components/SheetUnhideDialog.vue';
 import FormulaAssist from './components/FormulaAssist.vue';
 import {
   ui,
@@ -70,7 +72,10 @@ function onWindowKeydown(e) {
     ui.cellsDialog ||
     ui.fnDialog ||
     ui.evalDialog ||
-    ui.errCheckDialog
+    ui.errCheckDialog ||
+    ui.wbConfirm ||
+    ui.sheetMoveId ||
+    ui.sheetUnhide
   )
     return;
 
@@ -191,6 +196,8 @@ onUnmounted(() => {
     <EvaluateFormulaDialog />
     <ErrorCheckDialog />
     <WatchWindowDialog />
+    <SheetMoveDialog />
+    <SheetUnhideDialog />
     <FormulaAssist />
 
     <Transition name="toast">

@@ -81,6 +81,14 @@ export const iconPaths = {
   sheetRename: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="m13 19 1-3.5 4-4 2.5 2.5-4 4z"/>',
   sheetAdd: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M12 12.5v5M9.5 15h5"/>',
   sheetDelete: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="m9.5 13 5 4M14.5 13l-5 4"/>',
+  // 工作表标签：移动或复制、隐藏（带斜线眼睛）、取消隐藏（睁开的眼睛）
+  sheetMove: '<rect x="3" y="5" width="11" height="14" rx="2"/><path d="M3 10h11"/><path d="M17 9h4M17 15h4M19 5v4M19 15v4"/>',
+  sheetHide: '<path d="M3 3l18 18"/><path d="M10.6 5.3A9.7 9.7 0 0 1 12 5.2c4.6 0 7.8 3.6 9 6.8a14 14 0 0 1-2.6 3.6"/><path d="M6.3 6.8A14 14 0 0 0 3 12c1.2 3.2 4.4 6.8 9 6.8 1.5 0 2.9-.4 4.1-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+  sheetUnhide: '<path d="M3 12c1.2-3.2 4.4-6.8 9-6.8s7.8 3.6 9 6.8c-1.2 3.2-4.4 6.8-9 6.8S4.2 15.2 3 12Z"/><circle cx="12" cy="12" r="3"/>',
+  // 文件菜单：新建空白工作簿、重置为示例、打开整本工作簿
+  fileNew: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/><path d="M12 11v6M9 14h6"/>',
+  refresh: '<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20v-4h-4"/>',
+  folderOpen: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H3Z"/><path d="M3 10h18l-2 8a2 2 0 0 1-2 1.6H6.5A2 2 0 0 1 4.5 18Z"/>',
   // 工具栏文字按钮与下拉菜单图标
   sliders: '<path d="M4 7h8M16 7h4M4 12h2M10 12h10M4 17h10M18 17h2"/><circle cx="14" cy="7" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="17" r="2"/>',
   numberFmt: '<path d="M9.5 4 7.5 20M16.5 4l-2 16M4.5 9h15M4 15h15"/>',

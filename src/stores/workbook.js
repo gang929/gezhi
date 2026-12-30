@@ -221,6 +221,9 @@ export const ui = reactive({
   trace: null, // 追踪高亮：{ kind: 'prec' | 'dep' | 'err', sheetId, cells: [{ sheetId, r, c }] } | null
   errorRules: { errors: true }, // 错误检查规则（目前只有：公式结果为错误值）
   evalTarget: null, // 逐步求值目标：{ sheetId, r, c } | null
+  wbConfirm: '', // 顶栏文件菜单的工作簿级确认：'' | 'new' 新建空白 | 'demo' 重置示例 | 'open' 打开 .xlsx 替换
+  sheetMoveId: '', // 「移动或复制工作表」对话框：目标工作表 id（'' 表示关闭）
+  sheetUnhide: false, // 「取消隐藏」对话框是否打开
 });
 
 // 内部剪贴板是响应式的：复制后网格要在源区域画一圈流动虚线
@@ -448,7 +451,8 @@ function restore(json) {
   state.title = snap.title;
   state.sheets = snap.sheets;
   state.names = Array.isArray(snap.names) ? snap.names : [];
-  state.activeSheetId = snap.sheets.some((s) => s.id === snap.activeSheetId) ? snap.activeSheetId : (snap.sheets[0] && snap.sheets[0].id) || '';
+  const restoredActive = snap.sheets.find((s) => s.id === snap.activeSheetId && !s.hidden);
+  state.activeSheetId = restoredActive ? restoredActive.id : ((snap.sheets.find((s) => !s.hidden) || snap.sheets[0])?.id || '');
   state.defaultFont = sanitizeDefaultFont(snap.defaultFont);
   state.customLists = sanitizeCustomLists(snap.customLists);
   state.calc = sanitizeCalc(snap.calc);
@@ -713,8 +717,13 @@ export function sanitizeSheets(input) {
     if (validations.length) entry.validations = validations;
     const filter = sanitizeFilter(raw.filter, ROWS, COLS);
     if (filter) entry.filter = filter;
+    // 工作表标签颜色（#rrggbb，缺省 / 非法视为无颜色）与隐藏状态
+    if (typeof raw.color === 'string' && HEX.test(raw.color)) entry.color = raw.color.toLowerCase();
+    if (raw.hidden === true) entry.hidden = true;
     out.push(entry);
   }
+  // 至少保留一张可见工作表：全部被标记隐藏时取消第一张的隐藏
+  if (out.length && out.every((s) => s.hidden)) delete out[0].hidden;
   return out;
 }
 
@@ -831,6 +840,79 @@ function seedDemo() {
   state.updatedAt = Date.now();
 }
 
+// ---------- 工作簿级操作：新建空白 / 重置示例 / 打开整本 .xlsx 替换 ----------
+// 三者都会重置工作簿内容并清空撤销历史（等同于打开新文件），立即写入本地存档。
+function resetWorkbookMeta() {
+  state.names = [];
+  state.customLists = [];
+  state.defaultFont = { ...DEFAULT_FONT };
+  state.calc = sanitizeCalc(null);
+  manualCalc.sheets = {};
+  manualCalc.version++;
+}
+
+export function newWorkbook() {
+  resetTransient();
+  resetWorkbookMeta();
+  const sheet = { id: newSheetId(), name: '工作表1', cells: {}, colWidths: {} };
+  state.title = '未命名表格';
+  state.sheets = [sheet];
+  state.activeSheetId = sheet.id;
+  state.updatedAt = Date.now();
+  selectCell(0, 0);
+  flushSave();
+  return true;
+}
+
+export function resetDemoWorkbook() {
+  resetTransient();
+  resetWorkbookMeta();
+  seedDemo();
+  selectCell(0, 0);
+  flushSave();
+  return true;
+}
+
+// 打开整本 .xlsx 作为当前工作簿（替换全部现有内容）。文件无效时提示并保持原工作簿不变，返回 null。
+export function openWorkbookXLSX(bytes, fileName = '工作簿.xlsx') {
+  let book;
+  try {
+    book = readXLSX(bytes);
+  } catch (e) {
+    toast((e && e.message) || '读取 .xlsx 失败', 3200);
+    return null;
+  }
+  const sheets = sanitizeSheets(book.sheets);
+  if (!sheets.length) {
+    toast('这个 .xlsx 里没有工作表', 2600);
+    return null;
+  }
+  resetTransient();
+  resetWorkbookMeta();
+  const base = String(fileName || '').replace(/\.xlsx$/i, '').trim().slice(0, 60);
+  state.title = base || '未命名表格';
+  state.sheets = sheets;
+  const first = sheets.find((s) => !s.hidden) || sheets[0];
+  if (first && first.hidden) delete first.hidden;
+  state.activeSheetId = first.id;
+  state.names = sanitizeNames(book.names);
+  state.updatedAt = Date.now();
+  selectCell(0, 0);
+  flushSave();
+  return sheets.length;
+}
+
+// 顶栏文件菜单的工作簿级确认对话框：kind = 'new' | 'demo' | 'open'
+export function requestWorkbookConfirm(kind) {
+  if (kind !== 'new' && kind !== 'demo' && kind !== 'open') return false;
+  ui.wbConfirm = kind;
+  return true;
+}
+
+export function cancelWorkbookConfirm() {
+  ui.wbConfirm = '';
+}
+
 function bindLifecycle() {
   if (typeof window === 'undefined' || window.__gezhiLifecycle) return;
   window.__gezhiLifecycle = true;
@@ -900,7 +982,8 @@ export function initWorkbook() {
     if (sheets.length) {
       state.title = typeof saved.title === 'string' && saved.title.trim() ? saved.title.trim().slice(0, 60) : '未命名表格';
       state.sheets = sheets;
-      state.activeSheetId = sheets.some((s) => s.id === saved.activeSheetId) ? saved.activeSheetId : sheets[0].id;
+      const savedActive = sheets.find((s) => s.id === saved.activeSheetId && !s.hidden);
+      state.activeSheetId = savedActive ? savedActive.id : (sheets.find((s) => !s.hidden) || sheets[0]).id;
       state.defaultFont = sanitizeDefaultFont(saved.defaultFont);
       state.customLists = sanitizeCustomLists(saved.customLists);
       state.updatedAt = Number(saved.updatedAt) || Date.now();
@@ -948,6 +1031,9 @@ export function resetTransient() {
   ui.watches = [];
   ui.trace = null;
   ui.evalTarget = null;
+  ui.wbConfirm = '';
+  ui.sheetMoveId = '';
+  ui.sheetUnhide = false;
   clip.data = null;
   clip.sysText = null;
   ui.anchor.r = 0;
@@ -3512,11 +3598,26 @@ function nextDefaultSheetName() {
 // 撤销历史跨工作表共享（快照里带 activeSheetId），撤销别的表上的修改会自动切回去。
 export function setActiveSheet(id) {
   if (id === state.activeSheetId) return false;
-  if (!state.sheets.some((s) => s.id === id)) return false;
+  const target = state.sheets.find((s) => s.id === id);
+  if (!target || target.hidden) return false; // 隐藏的工作表不能直接切换过去
   if (ui.editing) commitEditing(0);
   state.activeSheetId = id;
   selectCell(0, 0);
   return true;
+}
+
+// 从 startIdx 开始找最近的一张可见工作表（先向右、再向左）；找不到返回 null
+function nearestVisibleSheet(startIdx, excludeId = '') {
+  const n = state.sheets.length;
+  const ok = (s) => s && !s.hidden && s.id !== excludeId;
+  for (let i = startIdx; i < n; i++) if (ok(state.sheets[i])) return state.sheets[i];
+  for (let i = Math.min(startIdx - 1, n - 1); i >= 0; i--) if (ok(state.sheets[i])) return state.sheets[i];
+  return null;
+}
+
+// 可见工作表列表（标签栏按它渲染）
+export function visibleSheets() {
+  return state.sheets.filter((s) => !s.hidden);
 }
 
 // 新增工作表并切换过去。name 省略时自动取「工作表N」；重名（不区分大小写）自动加后缀。
@@ -3583,14 +3684,141 @@ export function deleteSheet(id) {
   const wasActive = state.activeSheetId === id;
   if (wasActive && ui.editing) ui.editing = null;
   const goneName = state.sheets[idx].name;
+  // 删除的是当前表且它是隐藏的（正常操作不会出现）也要保证活跃表可见
+  const needPick = wasActive || state.sheets[idx].hidden;
+  let nextId = '';
+  if (needPick) {
+    const rest = state.sheets.filter((s) => s.id !== id);
+    // 优先选右侧最近的可见表，没有就选左侧最近的一张（若全隐藏则选剩下的第一张）
+    let pick = null;
+    for (let i = idx; i < state.sheets.length && !pick; i++) {
+      if (state.sheets[i].id !== id && !state.sheets[i].hidden) pick = state.sheets[i];
+    }
+    for (let i = idx - 1; i >= 0 && !pick; i--) {
+      if (state.sheets[i].id !== id && !state.sheets[i].hidden) pick = state.sheets[i];
+    }
+    pick = pick || rest[0] || null;
+    nextId = pick ? pick.id : '';
+  }
   const ok = transact(() => {
     state.sheets.splice(idx, 1);
     // 其他工作表里指向被删表的引用变成 #REF!
     for (const s of state.sheets) s.cells = mapSheetFormulas(s.cells, (f) => breakSheetRefs(f, goneName));
-    if (wasActive) state.activeSheetId = state.sheets[Math.min(idx, state.sheets.length - 1)].id;
+    if (needPick && nextId) state.activeSheetId = nextId;
+    // 若删掉了最后一张可见表（例如删除的是隐藏表且只剩它可见的邻表被删），取消剩余第一张的隐藏
+    if (state.sheets.length && !state.sheets.some((s) => !s.hidden)) delete state.sheets[0].hidden;
   });
-  if (wasActive) selectCell(0, 0);
+  if (needPick) selectCell(0, 0);
   return ok;
+}
+
+// 设置工作表标签颜色：color 为 #rrggbb，传空 / 非法值表示去掉颜色。可撤销。
+export function setSheetColor(id, color) {
+  const sheet = state.sheets.find((s) => s.id === id);
+  if (!sheet) return false;
+  const next = typeof color === 'string' && HEX.test(color) ? color.toLowerCase() : '';
+  if ((sheet.color || '') === next) return false;
+  return transact(() => {
+    if (next) sheet.color = next;
+    else delete sheet.color;
+  });
+}
+
+// 移动工作表到 state.sheets 的目标下标（0..length-1，按移动后的最终位置计）。可撤销。
+export function moveSheet(id, toIndex) {
+  const from = state.sheets.findIndex((s) => s.id === id);
+  if (from < 0) return false;
+  const n = state.sheets.length;
+  const to = Math.max(0, Math.min(n - 1, Math.trunc(Number(toIndex) || 0)));
+  if (to === from) return false;
+  return transact(() => {
+    const [sheet] = state.sheets.splice(from, 1);
+    state.sheets.splice(to, 0, sheet);
+  });
+}
+
+// 复制工作表：深拷贝内容 / 格式 / 颜色 / 冻结等，副本可见（不隐藏），插入到 index（缺省紧跟原表之后），
+// 并切换为当前表。重名自动加「 (2)」后缀；达到 MAX_SHEETS 时提示并返回 null。可撤销。
+export function copySheet(id, opts = {}) {
+  const idx = state.sheets.findIndex((s) => s.id === id);
+  if (idx < 0) return null;
+  if (state.sheets.length >= MAX_SHEETS) {
+    toast(`最多 ${MAX_SHEETS} 张工作表`);
+    return null;
+  }
+  if (ui.editing) commitEditing(0);
+  const src = state.sheets[idx];
+  const used = new Set(state.sheets.map((s) => s.name.toLowerCase()));
+  const base = sanitizeSheetName(opts.name) || src.name;
+  const sheet = JSON.parse(JSON.stringify(src));
+  sheet.id = newSheetId();
+  sheet.name = dedupeSheetName(base, used);
+  delete sheet.hidden;
+  const at = Math.max(0, Math.min(state.sheets.length, Number.isInteger(opts.index) ? opts.index : idx + 1));
+  transact(() => {
+    state.sheets.splice(at, 0, sheet);
+    state.activeSheetId = sheet.id;
+  });
+  selectCell(0, 0);
+  return activeSheet();
+}
+
+// 隐藏工作表：至少保留一张可见表；隐藏当前表时先切到邻近的可见表；选区回到 A1。可撤销。
+export function hideSheet(id) {
+  const idx = state.sheets.findIndex((s) => s.id === id);
+  if (idx < 0) return false;
+  const sheet = state.sheets[idx];
+  if (sheet.hidden) return false;
+  if (state.sheets.filter((s) => !s.hidden).length <= 1) {
+    toast('至少保留一张可见工作表');
+    return false;
+  }
+  if (ui.editing) commitEditing(0);
+  const wasActive = state.activeSheetId === id;
+  const next = wasActive ? nearestVisibleSheet(idx, id) : null;
+  const ok = transact(() => {
+    sheet.hidden = true;
+    if (wasActive && next) state.activeSheetId = next.id;
+  });
+  if (wasActive && ok) selectCell(0, 0);
+  return ok;
+}
+
+// 取消隐藏并切换过去。可撤销。
+export function unhideSheet(id) {
+  const sheet = state.sheets.find((s) => s.id === id);
+  if (!sheet || !sheet.hidden) return false;
+  if (ui.editing) commitEditing(0);
+  const ok = transact(() => {
+    delete sheet.hidden;
+    state.activeSheetId = id;
+  });
+  if (ok) selectCell(0, 0);
+  return ok;
+}
+
+export function openSheetMoveDialog(id) {
+  const s = state.sheets.find((x) => x.id === id);
+  if (!s) return false;
+  ui.sheetMoveId = id;
+  return true;
+}
+
+export function closeSheetMoveDialog() {
+  ui.sheetMoveId = '';
+}
+
+export function openSheetUnhideDialog() {
+  if (!state.sheets.some((s) => s.hidden)) {
+    toast('没有隐藏的工作表');
+    return false;
+  }
+  ui.sheetUnhide = true;
+  return true;
+}
+
+export function closeSheetUnhideDialog() {
+  ui.sheetUnhide = false;
 }
 
 // ---------- 剪贴板 ----------
@@ -4336,6 +4564,8 @@ export function exportXLSX() {
     merges: s.merges || [],
     cf: s.cf || [],
     validations: s.validations || [],
+    color: s.color,
+    hidden: s.hidden === true,
     results: s.id === state.activeSheetId ? results.value : evalSheet(s),
   }));
   const bytes = buildXLSX(sheets, state.names);
@@ -4375,11 +4605,17 @@ function appendImportedSheets(items) {
     if (cf.length) sheet.cf = cf;
     const validations = sanitizeValidations(it.validations, ROWS, COLS);
     if (validations.length) sheet.validations = validations;
+    if (typeof it.color === 'string' && HEX.test(it.color)) sheet.color = it.color.toLowerCase();
+    if (it.hidden === true) sheet.hidden = true;
     return sheet;
   });
+  // 导入的表若全是隐藏的，取消第一张的隐藏，保证切换过去的当前表可见
+  const firstVisible = added.find((s) => !s.hidden);
+  const pick = firstVisible || added[0];
+  if (!firstVisible && pick) delete pick.hidden;
   transact(() => {
     state.sheets.push(...added);
-    state.activeSheetId = added[0].id;
+    state.activeSheetId = pick.id;
   });
   selectCell(0, 0);
   if (items.length > room) toast(`最多 ${MAX_SHEETS} 张工作表，只导入了前 ${room} 张`, 3200);
@@ -4442,6 +4678,8 @@ export function importXLSX(bytes, fileName = '导入.xlsx') {
     merges: sanitizeMerges(s.merges),
     cf: sanitizeCF(s.cf, ROWS, COLS),
     validations: s.validations,
+    color: s.color,
+    hidden: s.hidden,
   }));
   const added = appendImportedSheets(items);
   if (!added.length) return null;
@@ -4528,25 +4766,21 @@ function contentStamp() {
 // - sheet：只扫当前表，命中项保持 { key, r, c, count }（首版形状不变）；
 // - selection：在 sheet 基础上按 captureFindRange() 的固定矩形过滤（切到别的表则无命中）；
 // - workbook：按工作表顺序扫描全部表，命中项附加 sheetId / sheetName。
-export const findHits = computed(() => {
+// 按指定内容类型扫描（findHits 与 findAlt 共用）：范围、选区过滤与命中形状完全一致。
+function scanFindContent(content) {
   if (find.query === '') return [];
-  const o = findOpts();
+  const o = { ...findOpts(), content };
   if (find.scope === 'workbook') {
     const out = [];
     for (const sheet of state.sheets) {
       const isActive = sheet.id === state.activeSheetId;
-      const res =
-        find.content === 'results'
-          ? isActive
-            ? results.value
-            : evalSheet(sheet)
-          : null;
+      const res = content === 'results' ? (isActive ? results.value : evalSheet(sheet)) : null;
       const hits = scanCells(sheet.cells, find.query, res ? { ...o, results: res } : o);
       for (const h of hits) out.push({ ...h, sheetId: sheet.id, sheetName: sheet.name });
     }
     return out;
   }
-  const opts = find.content === 'results' ? { ...o, results: results.value } : o;
+  const opts = content === 'results' ? { ...o, results: results.value } : o;
   let hits = scanCells(state.cells, find.query, opts);
   if (find.scope === 'selection' && find.range) {
     const rg = find.range;
@@ -4554,6 +4788,32 @@ export const findHits = computed(() => {
     hits = hits.filter((h) => h.r >= rg.r1 && h.r <= rg.r2 && h.c >= rg.c1 && h.c <= rg.c2);
   }
   return hits;
+}
+
+export const findHits = computed(() => scanFindContent(find.content));
+
+// 当前「内容」类型下没有命中时，依次看另外两种内容类型能否找到（结果内容优先）：
+// 返回 { content, hits } 或 null；只有真正 0 命中时才扫描其他类型。
+const findAltScan = computed(() => {
+  if (find.query === '' || findHits.value.length > 0) return null;
+  for (const content of ['results', 'formulas', 'values']) {
+    if (content === find.content) continue;
+    const hits = scanFindContent(content);
+    if (hits.length > 0) return { content, hits };
+  }
+  return null;
+});
+
+// 其他内容类型里的命中格：既用于查找栏提示（findAlt），也用于网格虚框预览（findAltHits）。
+export const findAltHits = computed(() => {
+  const scan = findAltScan.value;
+  return scan ? scan.hits : [];
+});
+
+// 供查找栏提示：{ content, count } 或 null。
+export const findAlt = computed(() => {
+  const scan = findAltScan.value;
+  return scan ? { content: scan.content, count: scan.hits.length } : null;
 });
 
 // 当前游标在 findHits 里的下标；-1 表示未定位或活动单元格不是命中格
@@ -4772,6 +5032,16 @@ export function setFindContent(content) {
   return true;
 }
 
+// 点击查找栏「其他内容类型里有 N 个匹配」提示：切到该内容类型，定位到第一个命中，焦点回到查找框。
+export function useFindAlt() {
+  const alt = findAlt.value;
+  if (!alt) return false;
+  setFindContent(alt.content);
+  findStep(1);
+  requestFindFocus('query');
+  return true;
+}
+
 // ---------- 查找历史（仅内存，去重，最多 10 条，最新在前） ----------
 export function recordFindHistory(text) {
   const q = text === undefined ? find.query : text === null ? '' : String(text);
@@ -4831,7 +5101,14 @@ function focusFindHit(hit) {
 // 纯定位只改选区、滚动与活动工作表，不调用 transact（不记历史、不保存、不改 updatedAt）。
 export function findStep(dir) {
   if (find.query !== '') recordFindHistory();
-  if (!canFind.value) return false;
+  // 当前内容类型下没有命中、但其他内容类型里有：先切过去再定位（与查找栏提示按钮一致）
+  if (!canFind.value) {
+    const alt = findAlt.value;
+    if (!alt) return false;
+    setFindContent(alt.content);
+    findStep(dir);
+    return true;
+  }
   if (ui.editing) commitEditing(0);
   const hits = findHits.value;
   const i = stepIndex(hits, { cursorIndex: findIndex.value, anchor: ui.anchor }, dir < 0 ? -1 : 1);

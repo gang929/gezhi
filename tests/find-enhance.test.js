@@ -66,6 +66,24 @@ describe('查找增强：通配符与正则纯函数', () => {
     expect(countOccurrences('12.5', '12.5', { content: 'results' })).toBe(0);
     expect(replaceOccurrences('12.5', '12', '9', { content: 'results' })).toEqual({ raw: '12.5', count: 0, changed: false });
   });
+
+  it('结果内容：显示文本不命中时按底层值匹配（5828 命中 ¥5,828.00），整格匹配同样适用', () => {
+    const cells = {
+      A1: { raw: '=SUM(B2:B6)', style: { fmt: 'currency' } },
+      B1: { raw: '=1/2', style: { fmt: 'percent' } },
+      C1: { raw: '合计 ¥5,828.00' },
+    };
+    const results = { A1: { value: 5828 }, B1: { value: 0.5 }, C1: { value: '合计 ¥5,828.00' } };
+    const keys = (q, extra = {}) => scanCells(cells, q, { content: 'results', results, ...extra }).map((h) => h.key);
+    expect(keys('5828')).toEqual(['A1']); // 底层数值
+    expect(keys('5,828')).toEqual(['A1', 'C1']); // A1 按底层值文本、C1 按显示文本
+    expect(keys('¥5,828.00')).toEqual(['A1', 'C1']); // A1 按显示文本
+    expect(keys('5828', { wholeCell: true })).toEqual(['A1']);
+    expect(keys('¥5,828.00', { wholeCell: true })).toEqual(['A1']);
+    expect(keys('0.5')).toEqual(['B1']); // 底层数值
+    expect(keys('50%')).toEqual(['B1']); // 显示文本
+    expect(scanCells(cells, '5828', { content: 'values' })).toEqual([]); // 默认「值」仍只查常量原文
+  });
 });
 
 describe('查找增强：store 模式、范围、内容、跨表与历史', () => {
@@ -136,6 +154,40 @@ describe('查找增强：store 模式、范围、内容、跨表与历史', () =
     expect(S.canReplace.value).toBe(false);
     expect(S.replaceAllMatches()).toBe(false);
     expect(S.findResults.value.items[0]).toMatchObject({ address: 'B1', text: '20' });
+  });
+
+  it('默认「值」查不到公式结果时提示其他内容类型（findAlt），useFindAlt 一键切换并定位', async () => {
+    const { S } = await loadStore();
+    S.setRaw(0, 0, '2');
+    S.setRaw(0, 1, '=A1*10');
+    S.openFind('find');
+    S.setFindQuery('20');
+    expect(S.findHits.value).toEqual([]);
+    expect(S.findAlt.value).toEqual({ content: 'results', count: 1 });
+    expect(S.findAltHits.value.map((h) => h.key)).toEqual(['B1']); // 网格虚框预览用
+    expect(S.useFindAlt()).toBe(true);
+    expect(S.find.content).toBe('results');
+    expect(S.findHits.value.map((h) => h.key)).toEqual(['B1']);
+    expect(S.findAlt.value).toBe(null);
+    expect(S.findIndex.value).toBe(0); // 已定位到第一个匹配
+    // 结果内容也能用底层数值查到：B1 显示 20，搜 20 命中；搜不存在的词不提示
+    S.setFindQuery('2');
+    expect(S.findHits.value.map((h) => h.key)).toContain('B1');
+    S.setFindQuery('不存在');
+    expect(S.findAlt.value).toBe(null);
+    // 值是常量、命中只在公式原文时提示切到「公式原文」
+    S.setFindContent('values');
+    S.setFindQuery('A1*10');
+    expect(S.findHits.value).toEqual([]);
+    expect(S.findAlt.value).toEqual({ content: 'formulas', count: 1 });
+    expect(S.findAltHits.value.map((h) => h.key)).toEqual(['B1']);
+    expect(S.findStatus.value).toBe('未找到匹配项'); // 状态文案不受提示影响
+    // 直接按回车 / 点下一个：当前内容 0 命中但其他内容类型有匹配时，自动切过去并定位
+    expect(S.findStep(1)).toBe(true);
+    expect(S.find.content).toBe('formulas');
+    expect(S.findHits.value.map((h) => h.key)).toEqual(['B1']);
+    expect(S.findIndex.value).toBe(0);
+    expect(S.findAltHits.value).toEqual([]);
   });
 
   it('整个工作簿：命中带表名、findStep 自动切表、全部替换跨表一步撤销、结果列表摘要', async () => {

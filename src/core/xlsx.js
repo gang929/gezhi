@@ -596,7 +596,10 @@ function sheetXml(sheet, xfOf) {
     : '';
   const cf = cfXml(sheet, xfOf.dxfOf);
   const dv = dvXml(sheet);
-  return `${XML_HEAD}<worksheet xmlns="${NS_MAIN}">${sheetViewsXml(sheet)}${colsXml(sheet.colWidths, sheet.hiddenCols)}<sheetData>${rows}</sheetData>${mergeXml}${cf}${dv}</worksheet>`;
+  // 工作表标签颜色：<sheetPr><tabColor rgb="FFrrggbb"/></sheetPr> 必须排在 sheetViews 之前
+  const tabColor = typeof sheet.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(sheet.color) ? `FF${sheet.color.slice(1).toUpperCase()}` : '';
+  const sheetPr = tabColor ? `<sheetPr><tabColor rgb="${tabColor}"/></sheetPr>` : '';
+  return `${XML_HEAD}<worksheet xmlns="${NS_MAIN}">${sheetPr}${sheetViewsXml(sheet)}${colsXml(sheet.colWidths, sheet.hiddenCols)}<sheetData>${rows}</sheetData>${mergeXml}${cf}${dv}</worksheet>`;
 }
 
 // sheets: [{ name, cells, colWidths, results }]，results 是该表的求值结果（公式缓存值用）
@@ -631,7 +634,7 @@ export function buildXLSX(sheets, names) {
         .join('')}</definedNames>`
     : '';
   const sheetsTags = sheets
-    .map((s, i) => `<sheet name="${escXml(String(s.name || `工作表${i + 1}`).slice(0, 31))}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`)
+    .map((s, i) => `<sheet name="${escXml(String(s.name || `工作表${i + 1}`).slice(0, 31))}" sheetId="${i + 1}"${s.hidden ? ' state="hidden"' : ''} r:id="rId${i + 1}"/>`)
     .join('');
   const workbookXml =
     `${XML_HEAD}<workbook xmlns="${NS_MAIN}" xmlns:r="${NS_REL_DOC}">` +
@@ -1045,6 +1048,18 @@ function parseSheet(xml, shared, styles) {
   const rowHeights = {};
   const hiddenRows = {};
   const hiddenCols = {};
+  // 工作表标签颜色：<sheetPr><tabColor rgb="FFrrggbb"/>（也接受 theme / indexed 以外的写法，非 rgb 忽略）
+  let color = '';
+  const prBlock = /<sheetPr\b[^>]*>([\s\S]*?)<\/sheetPr>/.exec(xml);
+  if (prBlock) {
+    const tc = /<tabColor\b[^>]*\/>/.exec(prBlock[1]);
+    if (tc) {
+      const ta = attrs(tc[0]);
+      const rgb = String(ta.rgb || '').replace(/^#/, '');
+      if (/^[0-9a-fA-F]{8}$/.test(rgb)) color = '#' + rgb.slice(2).toLowerCase();
+      else if (/^[0-9a-fA-F]{6}$/.test(rgb)) color = '#' + rgb.toLowerCase();
+    }
+  }
   // 冻结窗格：只认 state="frozen" 的 pane，xSplit / ySplit 是冻结的列数 / 行数
   let frozenRows = 0;
   let frozenCols = 0;
@@ -1213,7 +1228,7 @@ function parseSheet(xml, shared, styles) {
     }
   }
   const validations = sanitizeValidations(dvRaw, ROWS, COLS);
-  return { cells, colWidths, frozenRows, frozenCols, merges, cf, validations, rowHeights, hiddenRows, hiddenCols };
+  return { cells, colWidths, frozenRows, frozenCols, merges, cf, validations, rowHeights, hiddenRows, hiddenCols, color };
 }
 
 // bytes: Uint8Array（或 ArrayBuffer）→ { sheets: [{ name, cells, colWidths }] }；格式不对时抛 Error
@@ -1261,6 +1276,8 @@ export function readXLSX(bytes) {
     if (parsed.merges && parsed.merges.length) sheet.merges = parsed.merges;
     if (parsed.cf && parsed.cf.length) sheet.cf = parsed.cf;
     if (parsed.validations && parsed.validations.length) sheet.validations = parsed.validations;
+    if (parsed.color) sheet.color = parsed.color;
+    if (a.state === 'hidden' || a.state === 'veryHidden') sheet.hidden = true;
     sheets.push(sheet);
   }
   // 定义名称（跳过 _xlnm 内置名称，如打印区域）

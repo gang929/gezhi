@@ -3,7 +3,8 @@
 //
 // 口径（首版见 docs/iterations/find-replace/01-requirements.md 4.1；增强项默认保持首版行为）：
 // - 内容类型 content：'values'（默认）只查「可查找格」raw 为非空字符串且首字符不是 '=' 的常量原文；
-//   'formulas' 只查公式原文（raw 以 '=' 开头）；'results' 只查显示结果（由调用方传入 results 求值表）。
+//   'formulas' 只查公式原文（raw 以 '=' 开头）；'results' 查显示结果（由调用方传入 results 求值表），
+//   显示文本不命中时再按底层值文本（数字 / 布尔）匹配，例如 5828 能命中显示为 ¥5,828.00 的格。
 // - 匹配模式：默认字面量；wildcard 为 true 时 * 任意多个字符、? 单个字符、~ 转义下一个字符；
 //   regex 为 true 时按 JavaScript 正则解析（非法正则不匹配）。两者互斥，同时为真时以 regex 为准。
 // - 默认忽略大小写；字面量忽略大小写时「折叠后的文本」只用于判定匹配位置，输出永远从原文切片，
@@ -194,9 +195,20 @@ export function replaceOccurrences(raw, query, replacement = '', opts) {
   return { raw: out, count: matches.length, changed: out !== raw };
 }
 
+// 结果内容的「底层值」文本：数值用不带千分位 / 货币符号 / 百分号的原始写法（搜 5828 能命中显示为 ¥5,828.00 的格），
+// 布尔用 TRUE / FALSE；文本与错误值的显示文本本身就是底层值，返回空串（不重复匹配）。
+function plainValueText(result) {
+  if (!result || result.error) return '';
+  const v = result.value;
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+  return '';
+}
+
 // 扫描一张表的单元格，返回命中单元格列表（按行号、列号数值升序）：[{ key, r, c, count }]。
 // 空查询、不符合内容类型的格（values 的公式格 / formulas 的常量格 / 空串 / 仅样式格）都不会命中。
-// content='results' 时用 opts.results（evaluateWorkbook 的结果表）与单元格数字格式算出显示文本。
+// content='results' 时用 opts.results（evaluateWorkbook 的结果表）与单元格数字格式算出显示文本，
+// 先按显示文本匹配；显示文本不命中时再按底层值文本匹配（如 5828 / 5,828 / ¥5,828.00 都命中同一格）。
 export function scanCells(cells, query, opts) {
   const hits = [];
   if (!cells || typeof cells !== 'object') return hits;
@@ -207,12 +219,15 @@ export function scanCells(cells, query, opts) {
     const cell = cells[key];
     if (!cell || typeof cell !== 'object') continue;
     let text;
+    let plain = '';
     if (o.content === 'formulas') {
       if (!isFormulaCell(cell)) continue;
       text = cell.raw;
     } else if (o.content === 'results') {
       if (results) {
-        text = displayOf(results[key], cell.style && cell.style.fmt).text;
+        const res = results[key];
+        text = displayOf(res, cell.style && cell.style.fmt).text;
+        plain = plainValueText(res);
       } else if (isSearchable(cell)) {
         text = cell.raw;
       } else {
@@ -223,7 +238,8 @@ export function scanCells(cells, query, opts) {
       if (!isSearchable(cell)) continue;
       text = cell.raw;
     }
-    const count = findMatches(text, query, o).length;
+    let count = findMatches(text, query, o).length;
+    if (count <= 0 && plain && plain !== text) count = findMatches(plain, query, o).length;
     if (count <= 0) continue;
     const pos = parseKey(key);
     if (!pos) continue;

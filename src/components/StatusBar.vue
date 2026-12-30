@@ -42,11 +42,11 @@ const filterInfo = computed(() => {
 
     <div class="flex items-center gap-14px shrink-0 tabular-nums">
       <template v-if="stats.numeric">
-        <span class="stat"><i>求和</i><b>{{ fmt(stats.sum) }}</b></span>
-        <span class="stat hidden sm:inline-flex"><i>平均值</i><b>{{ fmt(stats.avg) }}</b></span>
-        <span class="stat hidden sm:inline-flex"><i>数值</i><b>{{ stats.numeric }}</b></span>
+        <span class="stat" title="选区内数值单元格的结果之和"><i>求和</i><b>{{ fmt(stats.sum) }}</b></span>
+        <span class="stat hidden sm:inline-flex" title="选区内数值单元格的平均值"><i>平均值</i><b>{{ fmt(stats.avg) }}</b></span>
+        <span class="stat hidden sm:inline-flex" title="选区内计算结果为数值的单元格个数（不是数值本身）"><i>计数</i><b>{{ stats.numeric }}</b></span>
       </template>
-      <span v-else-if="stats.count" class="stat"><i>计数</i><b>{{ stats.count }}</b></span>
+      <span v-else-if="stats.count" class="stat" title="选区内有内容的单元格个数（含文本、逻辑值、错误值）"><i>计数</i><b>{{ stats.count }}</b></span>
       <span v-if="filterInfo" class="stat status-filter"><i>筛选</i><b>{{ filterInfo.shown }}/{{ filterInfo.total }}</b></span>
       <span v-if="state.calc.mode === 'manual'" class="stat status-calc" title="手动计算：按 F9 或「开始计算」刷新结果"><i>计算</i><b>手动</b></span>
       <span v-if="circularInfo" class="stat status-circ" title="当前工作表存在循环引用（可在「计算选项」中启用迭代计算）"><i>循环引用</i><b>{{ circularInfo }}</b></span>

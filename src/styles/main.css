@@ -1722,6 +1722,7 @@ body.is-resizing-row * {
 }
 
 .sheet-tab {
+  position: relative;
   display: flex;
   flex: none;
   align-items: center;
@@ -1732,6 +1733,35 @@ body.is-resizing-row * {
   background: transparent;
   color: var(--ink-2);
   transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+/* 工作表标签颜色：标签底部一条色条（Excel 的标签颜色样式） */
+.sheet-tab.has-color::after {
+  content: '';
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  bottom: -1px;
+  height: 3px;
+  border-radius: 2px 2px 0 0;
+  background: var(--tab-color);
+  pointer-events: none;
+}
+
+.sheet-tab.is-dragging {
+  z-index: 1;
+  cursor: grabbing;
+  opacity: 0.72;
+  box-shadow: 0 4px 10px rgba(20, 40, 30, 0.18);
+}
+
+.sheet-tabs-scroll.is-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.sheet-tabs-scroll.is-dragging .sheet-tab-btn {
+  cursor: grabbing;
 }
 
 .sheet-tab:hover {
@@ -1829,6 +1859,61 @@ body.is-resizing-row * {
 .sheet-add:disabled {
   opacity: 0.3;
   cursor: default;
+}
+
+/* 工作表标签颜色小面板（固定定位，出现在右键位置附近） */
+.sheet-color-pop {
+  position: fixed;
+  z-index: 130;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--paper);
+  box-shadow: 0 12px 32px rgba(14, 40, 30, 0.22);
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.sheet-color-pop .swatch-grid {
+  grid-template-columns: repeat(5, 22px);
+}
+
+.sheet-color-pop .swatch-grid .swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 3px;
+  transition: none;
+}
+
+.sheet-color-pop .swatch-grid .swatch:hover {
+  transform: none;
+  box-shadow: 0 0 0 1px var(--ink-3);
+}
+
+.sheet-color-pop .swatch-none {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+  transition: none;
+}
+
+.sheet-color-pop .swatch-none:hover {
+  background: var(--paper-3);
+  transform: none;
+  box-shadow: none;
 }
 
 /* ---------------- 状态栏 ---------------- */
@@ -2224,6 +2309,23 @@ body.is-resizing-row * {
   font-variant-numeric: tabular-nums;
 }
 
+/* 当前内容类型 0 命中时的提示按钮：切换「内容」类型并定位第一个匹配 */
+.find-btn.find-alt {
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-color: var(--accent-2);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.find-btn.find-alt:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .find-options {
   display: flex;
   flex-wrap: wrap;
@@ -2357,6 +2459,12 @@ body.is-resizing-row * {
 
 .cell.is-find-current {
   box-shadow: inset 0 0 0 3px #c2410c;
+}
+
+/* 当前「内容」类型 0 命中、但其他类型里有匹配：先画琥珀色虚框，提示可一键切换 */
+.cell.is-find-alt-hit {
+  outline: 2px dashed #f0b429;
+  outline-offset: -3px;
 }
 
 /* 查找栏增强行：模式按钮、范围 / 内容下拉、结果列表与历史 */
@@ -3649,6 +3757,11 @@ body.is-resizing-row * {
   background: var(--accent-2);
 }
 
+.dv-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 /* ---------------- 数据验证：网格内红圈 / 序列下拉 / 输入提示 ---------------- */
 /* 仅作用于网格画布里的红圈；对话框底部同名按钮 .dv-btn.dv-circle 保持普通按钮样式 */
 .grid-scroll .dv-circle {
@@ -3747,6 +3860,117 @@ body.is-resizing-row * {
   .dv-grid2 {
     grid-template-columns: 1fr;
   }
+}
+
+/* ---------------- 工作表：移动或复制、取消隐藏、工作簿级确认 ---------------- */
+.sm-dialog {
+  width: min(420px, 100%);
+}
+
+.sm-name {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.sm-before {
+  cursor: pointer;
+}
+
+.sm-copy-label {
+  align-items: flex-start;
+  line-height: 1.45;
+}
+
+.sm-copy-label input {
+  margin-top: 2px;
+}
+
+.sm-hint {
+  padding-left: 2px;
+}
+
+.su-dialog {
+  width: min(360px, 100%);
+}
+
+.su-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper-2);
+}
+
+.su-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.su-item:hover {
+  background: var(--paper-3);
+}
+
+.su-item.is-active {
+  border-color: var(--accent-2);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.su-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+
+.su-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wb-confirm-dialog {
+  width: min(440px, 100%);
+}
+
+.wb-confirm-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wb-confirm-ico {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.wb-confirm-msg {
+  font-size: 13px;
 }
 
 /* ---------------- 数据整理：通用对话框、删除重复项、分列、序列、插入删除单元格 ---------------- */

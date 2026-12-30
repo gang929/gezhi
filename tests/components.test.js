@@ -661,14 +661,17 @@ describe('组件：顶栏', () => {
       await btn.trigger('click');
       expect(wrapper.find('.top-panel').exists()).toBe(true);
       const items = wrapper.findAll('.top-panel .fmt-item');
-      expect(items.length).toBe(4);
-      expect(items[0].text()).toContain('导入 CSV');
-      expect(items[1].text()).toContain('导入 Excel');
-      expect(items[2].text()).toContain('导出当前工作表 CSV');
-      expect(items[3].text()).toContain('导出工作簿 .xlsx');
+      expect(items.length).toBe(7);
+      expect(items[0].text()).toContain('新建空白工作簿');
+      expect(items[1].text()).toContain('重置为示例工作簿');
+      expect(items[2].text()).toContain('打开工作簿 (.xlsx)');
+      expect(items[3].text()).toContain('导入 CSV');
+      expect(items[4].text()).toContain('导入 Excel');
+      expect(items[5].text()).toContain('导出当前工作表 CSV');
+      expect(items[6].text()).toContain('导出工作簿 .xlsx');
 
       // 导出当前工作表 CSV：触发下载、收起菜单、给出提示
-      await items[2].trigger('click');
+      await items[5].trigger('click');
       await nextTick();
       expect(wrapper.find('.top-panel').exists()).toBe(false);
       expect(downloads[0].name).toBe('家庭预算 · 示例-工作表1.csv');
@@ -677,7 +680,7 @@ describe('组件：顶栏', () => {
 
       // 导出整个工作簿 .xlsx
       await btn.trigger('click');
-      await wrapper.findAll('.top-panel .fmt-item')[3].trigger('click');
+      await wrapper.findAll('.top-panel .fmt-item')[6].trigger('click');
       await nextTick();
       expect(downloads[1].name).toBe('家庭预算 · 示例.xlsx');
       expect(downloads[1].type).toContain('spreadsheetml.sheet');

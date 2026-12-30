@@ -1,7 +1,7 @@
 <script setup>
 // 顶栏：品牌、可重命名的表格标题、文件菜单（导入导出 CSV / .xlsx）、本机保存状态
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
-import { state, ui, setTitle, toast, exportCSV, exportXLSX, importCSV, importXLSX } from '../stores/workbook.js';
+import { state, ui, setTitle, toast, exportCSV, exportXLSX, importCSV, importXLSX, newWorkbook, resetDemoWorkbook, openWorkbookXLSX, requestWorkbookConfirm, cancelWorkbookConfirm } from '../stores/workbook.js';
 import { focusGrid, registerPanelCloser } from '../core/bridge.js';
 import { downloadBlob } from '../core/download.js';
 import Icon from './Icon.vue';
@@ -58,9 +58,80 @@ const menuOpen = ref(false);
 const menuWrap = ref(null);
 const csvInput = ref(null);
 const xlsxInput = ref(null);
+const xlsxOpenInput = ref(null);
 
 function closeMenu() {
   menuOpen.value = false;
+}
+
+// ---------- 工作簿级确认：新建空白 / 重置示例 / 打开整本 .xlsx 替换 ----------
+const confirmInfo = computed(() => {
+  const kind = ui.wbConfirm;
+  if (kind === 'new') {
+    return {
+      title: '新建空白工作簿',
+      message: '将清空当前工作簿的全部内容，新建一个只有空白工作表的「未命名表格」。新建后不能撤销回当前内容。',
+      ok: '新建空白工作簿',
+      icon: 'fileNew',
+    };
+  }
+  if (kind === 'demo') {
+    return {
+      title: '重置为示例工作簿',
+      message: '将用示例「家庭预算」替换当前工作簿的全部内容，重置后不能撤销回当前内容。',
+      ok: '重置为示例',
+      icon: 'refresh',
+    };
+  }
+  if (kind === 'open') {
+    return {
+      title: '打开工作簿',
+      message: '将用所选 .xlsx 文件替换当前工作簿的全部内容（不是追加为工作表），打开后不能撤销回当前内容。',
+      ok: '选择 .xlsx 文件…',
+      icon: 'folderOpen',
+    };
+  }
+  return null;
+});
+
+function startConfirm(kind) {
+  closeMenu();
+  requestWorkbookConfirm(kind);
+}
+
+function onConfirmCancel() {
+  cancelWorkbookConfirm();
+  focusGrid();
+}
+
+function onConfirmOk() {
+  const kind = ui.wbConfirm;
+  cancelWorkbookConfirm();
+  if (kind === 'new') {
+    newWorkbook();
+    toast('已新建空白工作簿');
+    focusGrid();
+  } else if (kind === 'demo') {
+    resetDemoWorkbook();
+    toast('已重置为示例工作簿');
+    focusGrid();
+  } else if (kind === 'open') {
+    const input = xlsxOpenInput.value;
+    if (!input) return;
+    input.value = '';
+    input.click();
+  }
+}
+
+function onConfirmMaskDown(e) {
+  if (e.target === e.currentTarget) onConfirmCancel();
+}
+
+function onConfirmKey(e) {
+  if (e.key === 'Escape') {
+    e.stopPropagation();
+    onConfirmCancel();
+  }
 }
 
 function onDocPointerDown(e) {
@@ -68,6 +139,11 @@ function onDocPointerDown(e) {
 }
 // 文件菜单打开时第一次 Esc 只关菜单：阻止继续传播，避免同一次按键把查找栏也一起关掉
 function onDocKey(e) {
+  if (e.key === 'Escape' && ui.wbConfirm) {
+    cancelWorkbookConfirm();
+    e.stopImmediatePropagation();
+    return;
+  }
   if (e.key === 'Escape' && menuOpen.value) {
     menuOpen.value = false;
     e.stopImmediatePropagation();
@@ -115,7 +191,7 @@ function runExport(kind) {
 // 先清空 input 的旧值，这样连续两次选同一个文件也能触发 change
 function pickFile(kind) {
   closeMenu();
-  const input = kind === 'csv' ? csvInput.value : xlsxInput.value;
+  const input = kind === 'csv' ? csvInput.value : kind === 'xlsx' ? xlsxInput.value : xlsxOpenInput.value;
   if (!input) return;
   input.value = '';
   input.click();
@@ -139,6 +215,20 @@ async function onXlsxFile(e) {
   if (!file) return;
   try {
     importXLSX(await file.arrayBuffer(), file.name);
+  } catch {
+    toast('读取 .xlsx 文件失败');
+  }
+  focusGrid();
+}
+
+// 打开整本 .xlsx：替换当前工作簿
+async function onXlsxOpenFile(e) {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const n = openWorkbookXLSX(await file.arrayBuffer(), file.name);
+    if (n) toast(`已打开「${state.title}」，共 ${n} 张工作表`);
   } catch {
     toast('读取 .xlsx 文件失败');
   }
@@ -187,6 +277,20 @@ async function onXlsxFile(e) {
           <span class="file-btn-label">文件</span>
         </button>
         <div v-if="menuOpen" class="top-panel min-w-224px" role="menu" aria-label="导入导出">
+          <button type="button" class="fmt-item wb-menu-new" role="menuitem" @mousedown.prevent @click="startConfirm('new')">
+            <span class="w-16px inline-flex justify-center text-accent"><Icon name="fileNew" :size="16" :stroke="1.8" /></span>
+            <span class="flex-1 text-left">新建空白工作簿…</span>
+          </button>
+          <button type="button" class="fmt-item wb-menu-demo" role="menuitem" @mousedown.prevent @click="startConfirm('demo')">
+            <span class="w-16px inline-flex justify-center text-accent"><Icon name="refresh" :size="16" :stroke="1.8" /></span>
+            <span class="flex-1 text-left">重置为示例工作簿…</span>
+          </button>
+          <button type="button" class="fmt-item wb-menu-open" role="menuitem" @mousedown.prevent @click="startConfirm('open')">
+            <span class="w-16px inline-flex justify-center text-accent"><Icon name="folderOpen" :size="16" :stroke="1.8" /></span>
+            <span class="flex-1 text-left">打开工作簿 (.xlsx)…</span>
+            <span class="text-11px text-ink-3">替换当前</span>
+          </button>
+          <div class="tb-panel-rule" aria-hidden="true"></div>
           <button type="button" class="fmt-item" role="menuitem" @mousedown.prevent @click="pickFile('csv')">
             <span class="w-16px inline-flex justify-center text-accent"><Icon name="upload" :size="16" :stroke="1.8" /></span>
             <span class="flex-1 text-left">导入 CSV…</span>
@@ -209,6 +313,7 @@ async function onXlsxFile(e) {
         </div>
         <input ref="csvInput" type="file" accept=".csv,text/csv,text/plain" class="hidden" data-testid="csv-input" @change="onCsvFile" />
         <input ref="xlsxInput" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="hidden" data-testid="xlsx-input" @change="onXlsxFile" />
+        <input ref="xlsxOpenInput" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="hidden" data-testid="xlsx-open-input" @change="onXlsxOpenFile" />
       </div>
 
       <span v-if="status.text" class="save-status" :class="'is-' + status.tone" role="status" aria-live="polite">
@@ -219,6 +324,27 @@ async function onXlsxFile(e) {
       <button type="button" class="icon-btn" title="使用提示" aria-label="使用提示" @mousedown.prevent @click="showHelp">
         <Icon name="help" :size="17" />
       </button>
+    </div>
+
+    <div v-if="confirmInfo" class="dc-mask" @pointerdown="onConfirmMaskDown">
+      <div
+        class="dc-dialog wb-confirm-dialog"
+        role="alertdialog"
+        aria-modal="true"
+        aria-label="确认操作"
+        tabindex="-1"
+        @keydown="onConfirmKey"
+      >
+        <h2 class="dc-title wb-confirm-title">
+          <span class="wb-confirm-ico" aria-hidden="true"><Icon :name="confirmInfo.icon" :size="17" /></span>
+          {{ confirmInfo.title }}
+        </h2>
+        <p class="dc-note wb-confirm-msg">{{ confirmInfo.message }}</p>
+        <footer class="dv-foot">
+          <button type="button" class="dv-btn wb-confirm-cancel" @click="onConfirmCancel">取消</button>
+          <button type="button" class="dv-btn dv-ok wb-confirm-ok" @click="onConfirmOk">{{ confirmInfo.ok }}</button>
+        </footer>
+      </div>
     </div>
   </header>
 </template>
