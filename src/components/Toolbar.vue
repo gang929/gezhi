@@ -587,7 +587,7 @@ watch(activeKey, () => {
           @mousedown.prevent
           @click="togglePanel('paste')"
         >
-          <span class="tb-paste-glyph"><Icon name="clipboard" :size="22" /></span>
+          <span class="tb-paste-glyph"><Icon name="clipboard" :size="16" /></span>
           <span class="tb-paste-label">粘贴<Icon name="chevronDown" :size="10" :stroke="2.2" /></span>
         </button>
         <div v-if="openPanel === 'paste'" class="tb-panel tb-paste-panel" role="group" aria-label="选择性粘贴">

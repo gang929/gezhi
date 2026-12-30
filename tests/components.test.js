@@ -342,7 +342,7 @@ describe('组件：工具栏', () => {
     expect(S.colWidthAt(4)).toBe(S.DEFAULT_COL_W);
   });
 
-  it('工具栏采用 Excel 风格功能区：分组顺序、粘贴大按钮、格式刷 / 合并 / 边框 / 填充图标', async () => {
+  it('工具栏采用 Excel 风格功能区：分组顺序、粘贴按钮、格式刷 / 合并 / 边框 / 填充图标', async () => {
     const { wrapper } = mountComp(Toolbar);
     await nextTick();
     const groups = wrapper.findAll('.toolbar > .ribbon-group');
