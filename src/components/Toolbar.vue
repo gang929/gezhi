@@ -61,6 +61,7 @@ import {
   openRemoveDuplicatesDialog,
   openTextToColumnsDialog,
   openSeriesDialog,
+  openNamesDialog,
   openCellsDialog,
   flashFill,
 } from '../stores/workbook.js';
@@ -278,6 +279,10 @@ function doOpenT2C() {
 function doOpenSeries() {
   openPanel.value = null;
   openSeriesDialog();
+}
+function doOpenNames() {
+  openPanel.value = null;
+  openNamesDialog();
 }
 function doFlashFill() {
   openPanel.value = null;
@@ -1453,6 +1458,15 @@ watch(activeKey, () => {
         @mousedown.prevent
         @click="doOpenDataValidation"
       ><Icon name="validation" :size="16" /><span>数据验证</span></button>
+
+      <button
+        type="button"
+        class="fmt-btn tb-names-btn"
+        title="名称管理器：定义、修改或删除名称，也可从所选内容创建"
+        aria-label="名称管理器"
+        @mousedown.prevent
+        @click="doOpenNames"
+      ><Icon name="function" :size="16" /><span>名称管理器</span></button>
 
       <!-- 数据整理：删除重复项 / 分列 / 快速填充 / 序列 / 插入删除单元格 -->
       <div class="relative">

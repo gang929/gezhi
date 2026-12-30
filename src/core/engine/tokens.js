@@ -109,9 +109,9 @@ export function tokenize(src) {
       continue;
     }
     // 引用 / 函数名 / 标识符（引用记录原文起止位置 s / e，供插入删除行列时改写公式用）
-    if (/[A-Za-z_$]/.test(ch)) {
+    if (/[A-Za-z_$\u0080-\uFFFF]/.test(ch)) {
       const start = i;
-      const m = /^[A-Za-z_$][A-Za-z0-9_$.]*/.exec(src.slice(i));
+      const m = /^[A-Za-z_$\u0080-\uFFFF][A-Za-z0-9_$.\u0080-\uFFFF]*/.exec(src.slice(i));
       const word = m[0];
       i += word.length;
       const isCall = /^\s*\(/.test(src.slice(i));

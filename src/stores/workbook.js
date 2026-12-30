@@ -176,6 +176,7 @@ export const ui = reactive({
   dupDialog: false, // 「删除重复项」对话框是否打开
   t2cDialog: false, // 「分列」对话框是否打开
   seriesDialog: false, // 「序列」对话框是否打开
+  namesDialog: false, // 「名称管理器」对话框是否打开
   cellsDialog: '', // 「插入 / 删除单元格」对话框：'' | 'insert' | 'delete'
 });
 
@@ -852,6 +853,7 @@ export function resetTransient() {
   ui.dupDialog = false;
   ui.t2cDialog = false;
   ui.seriesDialog = false;
+  ui.namesDialog = false;
   ui.cellsDialog = '';
   clip.data = null;
   clip.sysText = null;
@@ -2096,14 +2098,27 @@ export function closeTextToColumnsDialog() {
   return true;
 }
 
+export function openNamesDialog() {
+  if (ui.editing) commitEditing(0);
+  ui.namesDialog = true;
+  return true;
+}
+export function closeNamesDialog() {
+  if (!ui.namesDialog) return false;
+  ui.namesDialog = false;
+  return true;
+}
+
 export function openSeriesDialog() {
   prepareDataCleanDialog();
+  ui.namesDialog = false;
   ui.seriesDialog = true;
   return true;
 }
 export function closeSeriesDialog() {
   if (!ui.seriesDialog) return false;
   ui.seriesDialog = false;
+  ui.namesDialog = false;
   return true;
 }
 
@@ -4616,9 +4631,9 @@ export function resolveName(text) {
   const hit = state.names.find((x) => x.name.toLowerCase() === q);
   if (!hit) return null;
   const ref = String(hit.refersTo).replace(/^=+/, '').trim();
-  const m = /^(?:'((?:[^']|'')+)'|([A-Za-z_\u0080-\uFFFF][A-Za-z0-9_.\u0080-\uFFFF]*))?!\$?([A-Za-z]{1,3})\$?(\d+)(?::\$?([A-Za-z]{1,3})\$?(\d+))?$/.exec(ref);
+  const m = /^(?:(?:'((?:[^']|'')+)'|([A-Za-z_\u0080-\uFFFF][A-Za-z0-9_.\u0080-\uFFFF]*))!)?\$?([A-Za-z]{1,3})\$?(\d+)(?::\$?([A-Za-z]{1,3})\$?(\d+))?$/.exec(ref);
   if (!m) return null;
-  const sheetName = (m[1] ? m[1].replace(/''/g, "'") : m[2]).toLowerCase();
+  const sheetName = (m[1] ? m[1].replace(/''/g, "'") : m[2] || '').toLowerCase();
   const sheet = state.sheets.find((x) => x.name.toLowerCase() === sheetName) || activeSheet();
   if (!sheet) return null;
   const c1 = colIndex(m[3]);
