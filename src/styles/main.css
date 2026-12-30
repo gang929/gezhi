@@ -1495,8 +1495,8 @@ body.is-resizing-row * {
   }
 }
 
-/* 填充柄：选区右下角交点上的小方块，尺寸与左上角拖移圆点一致（可见 7px、悬停 9px、透明命中区 18×18）；
- * 1px 白描边让它压在深色填充上也能分清边界，白底上则与 Excel 一样只是一个实心小方块 */
+/* 填充柄：选区右下角的圆点，外观与左上角拖移圆点完全一致
+ * （7px 圆点含 1px 白描边、悬停 9px、透明命中区 18×18） */
 .fill-handle {
   position: absolute;
   z-index: 5;
@@ -1518,9 +1518,11 @@ body.is-resizing-row * {
   width: 7px;
   height: 7px;
   margin: -3.5px 0 0 -3.5px;
-  border-radius: 1px;
-  background: var(--accent);
-  box-shadow: 0 0 0 1px var(--paper);
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 1px solid #fff;
+  background: #14795c;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
   transition: width 0.08s ease, height 0.08s ease, margin 0.08s ease;
 }
 
@@ -1529,6 +1531,7 @@ body.is-resizing-row * {
   width: 9px;
   height: 9px;
   margin: -4.5px 0 0 -4.5px;
+  background: #0e5c46;
 }
 
 .fill-preview {
