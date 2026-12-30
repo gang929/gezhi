@@ -615,22 +615,8 @@ function doCopy() {
 }
 
 function doClearFormat() {
-  openPanel.value = null;
   clearSelectionFormatting();
   focusGrid();
-}
-// 字体「更多」菜单里的项：先收起面板再执行
-function doToggleStrike() {
-  openPanel.value = null;
-  toggleStrike();
-}
-function doToggleScript(kind) {
-  openPanel.value = null;
-  toggleScript(kind);
-}
-function doBumpSize(dir) {
-  openPanel.value = null;
-  bumpSize(dir);
 }
 
 // 点到工具栏以外的地方、或按下 Esc，就收起面板
@@ -773,6 +759,11 @@ watch(activeKey, () => {
       >
         <Icon name="formatPainter" :size="16" view-box="0 0 32 32" />
       </button>
+
+      <!-- 清除格式：紧跟格式刷（复制格式 → 清除格式） -->
+      <button type="button" class="icon-btn tb-clear-format" title="清除格式" aria-label="清除格式" @mousedown.prevent @click="doClearFormat">
+        <Icon name="eraser" />
+      </button>
       </div>
     </div>
 
@@ -864,6 +855,26 @@ watch(activeKey, () => {
 
       <button type="button" class="icon-btn" :class="{ 'icon-btn-on': style.underline }" title="下划线 (Ctrl+U)" aria-label="下划线" :aria-pressed="!!style.underline" @mousedown.prevent @click="toggleUnderline">
         <Icon name="underline" />
+      </button>
+
+      <button type="button" class="icon-btn tb-strike" :class="{ 'icon-btn-on': style.strike }" title="删除线" aria-label="删除线" :aria-pressed="!!style.strike" @mousedown.prevent @click="toggleStrike">
+        <Icon name="strike" />
+      </button>
+
+      <button type="button" class="icon-btn tb-super" :class="{ 'icon-btn-on': style.script === 'super' }" title="上标" aria-label="上标" :aria-pressed="style.script === 'super'" @mousedown.prevent @click="toggleScript('super')">
+        <Icon name="sup" />
+      </button>
+
+      <button type="button" class="icon-btn tb-sub" :class="{ 'icon-btn-on': style.script === 'sub' }" title="下标" aria-label="下标" :aria-pressed="style.script === 'sub'" @mousedown.prevent @click="toggleScript('sub')">
+        <Icon name="sub" />
+      </button>
+
+      <button type="button" class="icon-btn tb-size-up" title="增大字号" aria-label="增大字号" @mousedown.prevent @click="bumpSize(1)">
+        <span class="text-14px font-600 leading-none">A+</span>
+      </button>
+
+      <button type="button" class="icon-btn tb-size-down" title="减小字号" aria-label="减小字号" @mousedown.prevent @click="bumpSize(-1)">
+        <span class="text-14px font-600 leading-none">A−</span>
       </button>
 
       <!-- 单元格边框 -->
@@ -1025,75 +1036,6 @@ watch(activeKey, () => {
           <button type="button" class="swatch swatch-none" title="默认颜色" aria-label="默认文字颜色" @mousedown.prevent @click="pickColor('color', null)">
             <span class="swatch-none-glyph" aria-hidden="true"></span>
             <span>默认颜色</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- 更多字体格式：不常用的字体按钮收进菜单（删除线 / 上标 / 下标 / 增大减小字号 / 清除格式） -->
-      <div class="relative">
-        <button
-          type="button"
-          class="icon-btn tb-font-more-btn"
-          :class="{ 'is-open': openPanel === 'fontMore' }"
-          title="更多字体格式：删除线、上标、下标、增大 / 减小字号、清除格式"
-          aria-label="更多字体格式"
-          aria-haspopup="true"
-          :aria-expanded="openPanel === 'fontMore'"
-          @mousedown.prevent
-          @click="togglePanel('fontMore')"
-        >
-          <Icon name="more" />
-        </button>
-        <div v-if="openPanel === 'fontMore'" class="tb-panel tb-font-more-panel" role="group" aria-label="更多字体格式">
-          <button
-            type="button"
-            class="fmt-item tb-strike"
-            :class="{ 'is-on': style.strike }"
-            title="删除线"
-            :aria-pressed="!!style.strike"
-            @mousedown.prevent
-            @click="doToggleStrike"
-          >
-            <span class="tb-menu-ico"><Icon :name="style.strike ? 'check' : 'strike'" :size="16" /></span>
-            <span class="flex-1 text-left">删除线</span>
-          </button>
-          <button
-            type="button"
-            class="fmt-item tb-super"
-            :class="{ 'is-on': style.script === 'super' }"
-            title="上标"
-            :aria-pressed="style.script === 'super'"
-            @mousedown.prevent
-            @click="doToggleScript('super')"
-          >
-            <span class="tb-menu-ico"><Icon :name="style.script === 'super' ? 'check' : 'sup'" :size="16" /></span>
-            <span class="flex-1 text-left">上标</span>
-          </button>
-          <button
-            type="button"
-            class="fmt-item tb-sub"
-            :class="{ 'is-on': style.script === 'sub' }"
-            title="下标"
-            :aria-pressed="style.script === 'sub'"
-            @mousedown.prevent
-            @click="doToggleScript('sub')"
-          >
-            <span class="tb-menu-ico"><Icon :name="style.script === 'sub' ? 'check' : 'sub'" :size="16" /></span>
-            <span class="flex-1 text-left">下标</span>
-          </button>
-          <div class="tb-panel-rule" aria-hidden="true"></div>
-          <button type="button" class="fmt-item tb-size-up" title="增大字号" @mousedown.prevent @click="doBumpSize(1)">
-            <span class="tb-menu-ico"><Icon name="plus" :size="16" /></span>
-            <span class="flex-1 text-left">增大字号</span>
-          </button>
-          <button type="button" class="fmt-item tb-size-down" title="减小字号" @mousedown.prevent @click="doBumpSize(-1)">
-            <span class="tb-menu-ico"><Icon name="minus" :size="16" /></span>
-            <span class="flex-1 text-left">减小字号</span>
-          </button>
-          <div class="tb-panel-rule" aria-hidden="true"></div>
-          <button type="button" class="fmt-item tb-clear-format" title="清除格式" @mousedown.prevent @click="doClearFormat">
-            <span class="tb-menu-ico"><Icon name="eraser" :size="16" /></span>
-            <span class="flex-1 text-left">清除格式</span>
           </button>
         </div>
       </div>

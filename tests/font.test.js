@@ -236,25 +236,17 @@ describe('字体与字符格式：工具栏与网格渲染', () => {
     await pickByText('.tb-font-size', '16').trigger('click');
     expect(S.state.cells.A1.style.size).toBe(16);
 
-    // 增大 / 减小字号、删除线、上标、下标收在字体「更多」菜单里：每次点完菜单会自动收起，需重新打开
-    const openMore = async () => { await toolbar.find('.tb-font-more-btn').trigger('click'); };
-    await openMore();
     await toolbar.find('.tb-size-up').trigger('click');
     expect(S.state.cells.A1.style.size).toBe(18);
-    await openMore();
     await toolbar.find('.tb-size-down').trigger('click');
     expect(S.state.cells.A1.style.size).toBe(16);
 
-    await openMore();
     await toolbar.find('.tb-strike').trigger('click');
     expect(S.state.cells.A1.style.strike).toBe(true);
-    await openMore();
     await toolbar.find('.tb-super').trigger('click');
     expect(S.state.cells.A1.style.script).toBe('super');
-    await openMore();
     await toolbar.find('.tb-sub').trigger('click');
     expect(S.state.cells.A1.style.script).toBe('sub');
-    await openMore();
     await toolbar.find('.tb-sub').trigger('click');
     expect(S.state.cells.A1.style.script).toBeUndefined();
 
