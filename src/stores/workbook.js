@@ -191,13 +191,13 @@ function bookOf(override) {
 }
 function evalSheet(sheet) {
   if (!sheet) return {};
-  return evaluateWorkbook(sheet.cells, ROWS, COLS, { sheet: sheet.name, book: bookOf() });
+  return evaluateWorkbook(sheet.cells, ROWS, COLS, { sheet: sheet.name, book: bookOf(), hiddenRows: sheet.hiddenRows || {} });
 }
 
 export const results = computed(() => {
   const s = activeSheet();
   if (!s) return {};
-  return evaluateWorkbook(s.cells, ROWS, COLS, { sheet: s.name, book: bookOf() });
+  return evaluateWorkbook(s.cells, ROWS, COLS, { sheet: s.name, book: bookOf(), hiddenRows: s.hiddenRows || {} });
 });
 
 export const selBounds = computed(() => {

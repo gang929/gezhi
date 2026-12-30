@@ -55,7 +55,7 @@ function createEvaluator(cells, rows, cols, opts = {}) {
       let v;
       try {
         const ast = parseFormula(raw.slice(1));
-        v = evalNode(ast, target);
+        v = evalNode(ast, target, { r, c });
         if (isRange(v)) v = errVal(ERR.VALUE);
         if (v === undefined) v = null;
       } catch (e) {
@@ -93,7 +93,7 @@ function createEvaluator(cells, rows, cols, opts = {}) {
     return { __range: true, rows: out, r1, c1, r2, c2 };
   }
 
-  function evalNode(node, st) {
+  function evalNode(node, st, pos) {
     switch (node.t) {
       case 'num':
       case 'str':
@@ -108,14 +108,14 @@ function createEvaluator(cells, rows, cols, opts = {}) {
       case 'name':
         throw new FormulaError(ERR.NAME);
       case 'pct':
-        return toNum(scalarOf(evalNode(node.a, st))) / 100;
+        return toNum(scalarOf(evalNode(node.a, st, pos))) / 100;
       case 'un': {
-        const v = toNum(scalarOf(evalNode(node.a, st)));
+        const v = toNum(scalarOf(evalNode(node.a, st, pos)));
         return node.op === '-' ? -v : v;
       }
       case 'bin': {
-        const a = evalNode(node.a, st);
-        const b = evalNode(node.b, st);
+        const a = evalNode(node.a, st, pos);
+        const b = evalNode(node.b, st, pos);
         if (node.op === '&') return toText(scalarOf(a)) + toText(scalarOf(b));
         if (node.op === '=' || node.op === '<>' || node.op === '<' || node.op === '>' || node.op === '<=' || node.op === '>=') {
           const cmp = compare(scalarOf(a), scalarOf(b));
@@ -165,25 +165,144 @@ function createEvaluator(cells, rows, cols, opts = {}) {
         // 惰性求值：只计算用到的分支
         if (name === 'IF') {
           if (node.args.length < 2) throw new FormulaError(ERR.VALUE);
-          const cond = toBool(scalarOf(evalNode(node.args[0], st)));
-          if (cond) return evalNode(node.args[1], st);
-          return node.args.length > 2 ? evalNode(node.args[2], st) : false;
+          const cond = toBool(scalarOf(evalNode(node.args[0], st, pos)));
+          if (cond) return evalNode(node.args[1], st, pos);
+          return node.args.length > 2 ? evalNode(node.args[2], st, pos) : false;
         }
-        if (name === 'IFERROR') {
+        if (name === 'IFERROR' || name === 'IFNA') {
           if (node.args.length < 2) throw new FormulaError(ERR.VALUE);
           try {
-            const v = evalNode(node.args[0], st);
+            const v = evalNode(node.args[0], st, pos);
             if (isErrVal(v)) throw new FormulaError(v.error);
             return v;
           } catch (e) {
-            if (e instanceof FormulaError) return evalNode(node.args[1], st);
+            if (e instanceof FormulaError && (name === 'IFERROR' || e.code === ERR.NA)) return evalNode(node.args[1], st, pos);
             throw e;
           }
         }
+        if (name === 'ISERROR' || name === 'ISERR' || name === 'ISNA') {
+          if (!node.args.length) throw new FormulaError(ERR.VALUE);
+          try {
+            const v = evalNode(node.args[0], st, pos);
+            if (isErrVal(v)) {
+              if (name === 'ISNA') return v.error === ERR.NA;
+              if (name === 'ISERR') return v.error !== ERR.NA;
+              return true;
+            }
+            return false;
+          } catch (e) {
+            if (!(e instanceof FormulaError)) throw e;
+            if (name === 'ISNA') return e.code === ERR.NA;
+            if (name === 'ISERR') return e.code !== ERR.NA;
+            return true;
+          }
+        }
+        // 信息类函数：参数求值出错时把错误值传给函数（如 ISNUMBER(#REF!) → FALSE、ERROR.TYPE(#REF!) → 4）
+        if (name === 'ISBLANK' || name === 'ISNUMBER' || name === 'ISTEXT' || name === 'ISNONTEXT' || name === 'ISLOGICAL' || name === 'TYPE' || name === 'ERROR.TYPE' || name === 'N') {
+          if (!node.args.length) throw new FormulaError(ERR.VALUE);
+          let v;
+          try {
+            v = evalNode(node.args[0], st, pos);
+          } catch (e) {
+            if (!(e instanceof FormulaError)) throw e;
+            v = errVal(e.code);
+          }
+          const fn = FUNCTIONS[name];
+          const r = fn([v]);
+          if (isRange(r)) throw new FormulaError(ERR.VALUE);
+          return r;
+        }
+        if (name === 'IFS') {
+          if (node.args.length < 2 || node.args.length % 2 !== 0) throw new FormulaError(ERR.VALUE);
+          for (let i = 0; i < node.args.length; i += 2) {
+            if (toBool(scalarOf(evalNode(node.args[i], st, pos)))) return evalNode(node.args[i + 1], st, pos);
+          }
+          throw new FormulaError(ERR.NA);
+        }
+        if (name === 'SWITCH') {
+          if (node.args.length < 3) throw new FormulaError(ERR.VALUE);
+          const target = scalarOf(evalNode(node.args[0], st, pos));
+          if (isErrVal(target)) throw new FormulaError(target.error);
+          const rest = node.args.length - 1;
+          let i = 1;
+          for (; i + 1 < node.args.length; i += 2) {
+            const cand = scalarOf(evalNode(node.args[i], st, pos));
+            if (isErrVal(cand)) throw new FormulaError(cand.error);
+            if (compare(cand, target) === 0) return evalNode(node.args[i + 1], st, pos);
+          }
+          if (rest % 2 === 1) return evalNode(node.args[node.args.length - 1], st, pos);
+          throw new FormulaError(ERR.NA);
+        }
+        if (name === 'CHOOSE') {
+          if (node.args.length < 2) throw new FormulaError(ERR.VALUE);
+          const idx = Math.trunc(toNum(scalarOf(evalNode(node.args[0], st, pos))));
+          if (idx < 1 || idx >= node.args.length) throw new FormulaError(ERR.VALUE);
+          return evalNode(node.args[idx], st, pos);
+        }
+        // 引用类函数：参数是引用本身，不先求值成值
+        if (name === 'ROW' || name === 'COLUMN') {
+          const a = node.args[0];
+          if (!a) {
+            if (!pos) throw new FormulaError(ERR.VALUE);
+            return name === 'ROW' ? pos.r + 1 : pos.c + 1;
+          }
+          if (a.t === 'ref') return name === 'ROW' ? a.r + 1 : a.c + 1;
+          if (a.t === 'range') return name === 'ROW' ? Math.min(a.r1, a.r2) + 1 : Math.min(a.c1, a.c2) + 1;
+          const v = evalNode(a, st, pos);
+          if (isRange(v)) return name === 'ROW' ? v.r1 + 1 : v.c1 + 1;
+          throw new FormulaError(ERR.VALUE);
+        }
+        if (name === 'ROWS' || name === 'COLUMNS') {
+          const a = node.args[0];
+          if (!a) throw new FormulaError(ERR.VALUE);
+          if (a.t === 'range') return name === 'ROWS' ? Math.abs(a.r2 - a.r1) + 1 : Math.abs(a.c2 - a.c1) + 1;
+          if (a.t === 'ref') return 1;
+          const v = evalNode(a, st, pos);
+          if (isRange(v)) return name === 'ROWS' ? v.rows.length : v.rows[0].length;
+          if (isErrVal(v)) throw new FormulaError(v.error);
+          return 1;
+        }
+        // INDIRECT("A1") / INDIRECT("Sheet2!A1:B2")：把文本当作引用解析（相对公式所在表）
+        if (name === 'INDIRECT') {
+          if (!node.args.length) throw new FormulaError(ERR.VALUE);
+          const txt = toText(scalarOf(evalNode(node.args[0], st, pos)));
+          let ast = null;
+          try {
+            ast = parseFormula(txt.trim());
+          } catch {
+            throw new FormulaError(ERR.REF);
+          }
+          if (ast.t !== 'ref' && ast.t !== 'range') throw new FormulaError(ERR.REF);
+          return evalNode(ast, st, pos);
+        }
+        // OFFSET(reference, rows, cols, [height], [width])
+        if (name === 'OFFSET') {
+          if (node.args.length < 3) throw new FormulaError(ERR.VALUE);
+          const a = node.args[0];
+          let sr = 0, sc = 0, er = 0, ec = 0, sheetName;
+          if (a.t === 'ref') { sr = er = a.r; sc = ec = a.c; sheetName = a.sheet; }
+          else if (a.t === 'range') { sr = Math.min(a.r1, a.r2); er = Math.max(a.r1, a.r2); sc = Math.min(a.c1, a.c2); ec = Math.max(a.c1, a.c2); sheetName = a.sheet; }
+          else {
+            const v = evalNode(a, st, pos);
+            if (!isRange(v)) throw new FormulaError(ERR.VALUE);
+            sr = v.r1; er = v.r2; sc = v.c1; ec = v.c2;
+          }
+          const dr = Math.trunc(toNum(scalarOf(evalNode(node.args[1], st, pos))));
+          const dc = Math.trunc(toNum(scalarOf(evalNode(node.args[2], st, pos))));
+          const h = node.args.length > 3 ? Math.trunc(toNum(scalarOf(evalNode(node.args[3], st, pos)))) : er - sr + 1;
+          const w = node.args.length > 4 ? Math.trunc(toNum(scalarOf(evalNode(node.args[4], st, pos)))) : ec - sc + 1;
+          if (h < 1 || w < 1) throw new FormulaError(ERR.REF);
+          const r1 = sr + dr;
+          const c1 = sc + dc;
+          if (r1 < 0 || c1 < 0 || r1 + h - 1 >= rows || c1 + w - 1 >= cols) throw new FormulaError(ERR.REF);
+          const rng = evalRange({ t: 'range', r1, c1, r2: r1 + h - 1, c2: c1 + w - 1, sheet: sheetName }, st);
+          return h === 1 && w === 1 ? rng.rows[0][0] : rng;
+        }
         const fn = FUNCTIONS[name];
         if (!fn) throw new FormulaError(ERR.NAME);
-        const args = node.args.map((a) => evalNode(a, st));
-        const r = fn(args);
+        const args = node.args.map((a) => evalNode(a, st, pos));
+        const ctx = { pos, rows, cols, hiddenRows: opts.hiddenRows };
+        const r = fn(args, ctx);
         if (isRange(r)) throw new FormulaError(ERR.VALUE);
         if (typeof r === 'number' && !Number.isFinite(r)) throw new FormulaError(ERR.NUM);
         return r;
