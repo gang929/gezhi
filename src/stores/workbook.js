@@ -4706,7 +4706,7 @@ export const find = reactive({
   wildcard: false, // 通配符模式（* 任意多字符、? 单字符、~ 转义）；与 regex 互斥
   regex: false, // 正则模式
   scope: 'sheet', // 'sheet' 当前工作表 | 'selection' 所选范围快照 | 'workbook' 整个工作簿
-  content: 'values', // 'values' 常量原文 | 'formulas' 公式原文 | 'results' 显示结果
+  content: 'results', // 'results' 显示结果（默认，按最终看到的数据查）| 'values' 常量原文 | 'formulas' 公式原文
   range: null, // 选区范围快照 { sheetId, r1, c1, r2, c2 }（scope='selection' 时固定不变）
   history: [], // 最近查找词，最多 10 条，仅内存
   showList: false, // 结果列表展开
@@ -4872,7 +4872,7 @@ export function resetFind() {
   find.wildcard = false;
   find.regex = false;
   find.scope = 'sheet';
-  find.content = 'values';
+  find.content = 'results';
   find.range = null;
   find.history = [];
   find.showList = false;
@@ -4901,6 +4901,8 @@ export function openFind(mode, target = 'query') {
     find.unlocated = true;
   }
   if (mode === 'find' || mode === 'replace') find.mode = mode;
+  // 打开替换模式时，「结果内容」不支持替换，自动切到「值（常量原文）」（同 setFindMode）
+  if (find.mode === 'replace' && find.content === 'results') setFindContent('values');
   if (find.scope === 'selection' && !find.range) find.range = captureFindRange();
   find.open = true;
   requestFindFocus(target);
@@ -5042,11 +5044,13 @@ export function toggleFindHistory() {
   return find.showHistory;
 }
 
-// 切换查找 / 替换模式：只改 mode，不动查询词、替换词、选项、选区、游标与反馈
+// 切换查找 / 替换模式：不动查询词、替换词、选区与反馈。
+// 进入替换模式时，若内容是「结果内容」（显示结果不支持替换），自动切回「值（常量原文）」。
 export function setFindMode(mode) {
   if (mode !== 'find' && mode !== 'replace') return false;
   if (find.mode === mode) return false;
   find.mode = mode;
+  if (mode === 'replace' && find.content === 'results') setFindContent('values');
   return true;
 }
 

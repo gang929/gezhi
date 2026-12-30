@@ -156,17 +156,13 @@ describe('查找增强：store 模式、范围、内容、跨表与历史', () =
     expect(S.findResults.value.items[0]).toMatchObject({ address: 'B1', text: '20' });
   });
 
-  it('内容切到「结果内容」可查公式计算结果（含底层数值），切到「公式原文」可查公式文本', async () => {
+  it('默认按「结果内容」查找：公式计算结果与底层数值直接命中；切到「值」只查常量原文、「公式原文」查公式文本', async () => {
     const { S } = await loadStore();
     S.setRaw(0, 0, '2');
     S.setRaw(0, 1, '=A1*10');
     S.openFind('find');
+    expect(S.find.content).toBe('results'); // 默认按最终显示的数据查找
     S.setFindQuery('20');
-    expect(S.findHits.value).toEqual([]); // 默认「值」只查常量原文，不会自动切换内容类型
-    expect(S.findStep(1)).toBe(false);
-    expect(S.find.content).toBe('values');
-    // 手动切到「结果内容」：B1 显示 20，搜 20 命中，回车定位到第一个匹配
-    expect(S.setFindContent('results')).toBe(true);
     expect(S.findHits.value.map((h) => h.key)).toEqual(['B1']);
     expect(S.findStep(1)).toBe(true);
     expect(S.findIndex.value).toBe(0);
@@ -175,13 +171,41 @@ describe('查找增强：store 模式、范围、内容、跨表与历史', () =
     expect(S.findHits.value.map((h) => h.key)).toContain('B1');
     S.setFindQuery('不存在');
     expect(S.findHits.value).toEqual([]);
-    // 常量原文命中不到公式文本，切到「公式原文」后命中
-    S.setFindContent('values');
-    S.setFindQuery('A1*10');
+    // 切到「值（常量原文）」：公式计算结果不再命中
+    expect(S.setFindContent('values')).toBe(true);
+    S.setFindQuery('20');
     expect(S.findHits.value).toEqual([]);
     expect(S.findStatus.value).toBe('未找到匹配项');
+    // 公式文本只在「公式原文」内容下命中
+    S.setFindQuery('A1*10');
+    expect(S.findHits.value).toEqual([]);
     expect(S.setFindContent('formulas')).toBe(true);
     expect(S.findHits.value.map((h) => h.key)).toEqual(['B1']);
+  });
+
+  it('默认「结果内容」；进入替换模式自动切到「值（常量原文）」，手动选回结果内容时替换禁用', async () => {
+    const { S } = await loadStore();
+    S.setRaw(0, 0, '=1+1');
+    S.setRaw(0, 1, '2');
+    S.openFind('find');
+    expect(S.find.content).toBe('results');
+    S.setFindQuery('2');
+    expect(S.findHits.value.map((h) => h.key)).toEqual(['A1', 'B1']);
+    // 切到替换模式：内容自动切到「值」，只剩常量 B1 命中，可替换
+    S.setFindMode('replace');
+    expect(S.find.content).toBe('values');
+    expect(S.findHits.value.map((h) => h.key)).toEqual(['B1']);
+    expect(S.canReplace.value).toBe(true);
+    // 替换模式下手动选回结果内容：可查看命中，但不能替换
+    expect(S.setFindContent('results')).toBe(true);
+    expect(S.findHits.value.map((h) => h.key)).toEqual(['A1', 'B1']);
+    expect(S.canReplace.value).toBe(false);
+    // 关闭后在替换模式重新打开（Ctrl+H）：同样自动切回「值」
+    S.closeFind();
+    S.openFind('replace');
+    expect(S.find.content).toBe('values');
+    // 查找 / 替换模式切换时只改模式，不动查询词
+    expect(S.find.query).toBe('2');
   });
 
   it('整个工作簿：命中带表名、findStep 自动切表、全部替换跨表一步撤销、结果列表摘要', async () => {
@@ -261,7 +285,7 @@ describe('查找增强：store 模式、范围、内容、跨表与历史', () =
     S.resetTransient();
     expect(S.find.history).toEqual([]);
     expect(S.find.scope).toBe('sheet');
-    expect(S.find.content).toBe('values');
+    expect(S.find.content).toBe('results');
     expect(S.find.wildcard).toBe(false);
     expect(S.find.regex).toBe(false);
   });

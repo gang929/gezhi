@@ -183,8 +183,9 @@ describe('工具栏入口与查找栏结构', () => {
     expect(status.exists()).toBe(true);
     expect(status.attributes('role')).toBe('status');
     expect(status.text()).toBe('');
-    // 范围提示
-    expect(w.find('.find-scope').text()).toBe('仅当前工作表 · 仅直接录入内容，不含公式');
+    // 范围提示：默认按「结果内容」查找
+    expect(w.find('.find-content-select').element.value).toBe('results');
+    expect(w.find('.find-scope').text()).toBe('仅当前工作表 · 公式与数值的显示结果');
     // 查找模式不显示替换行
     expect(w.find('.find-row-replace').exists()).toBe(false);
     expect(w.find('#find-replace').exists()).toBe(false);

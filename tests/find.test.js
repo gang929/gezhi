@@ -1139,6 +1139,7 @@ describe('store：撤销 / 重做与命中、反馈刷新', () => {
   it('查找命中来自最新 cells：公式格改为常量后可命中，常量改为公式后退出；仅样式格不命中', async () => {
     const { S } = await freshSheet({ A1: '=1+1', A2: '预算', A3: { raw: '', style: { bold: true } } });
     S.openFind();
+    S.setFindContent('values'); // 本用例验证「值（常量原文）」口径（默认是「结果内容」）
     S.setFindQuery('预算');
     expect(S.findHits.value.map((h) => h.key)).toEqual(['A2']);
     S.setRaw(0, 0, '预算'); // 公式 → 常量

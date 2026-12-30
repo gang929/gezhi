@@ -251,9 +251,9 @@ watch(
         <label class="find-select-wrap">
           <span class="find-select-label">内容</span>
           <select class="find-select find-content-select" aria-label="查找内容类型" :value="find.content" @change="setFindContent($event.target.value)">
+            <option value="results">结果内容</option>
             <option value="values">值（常量原文）</option>
             <option value="formulas">公式原文</option>
-            <option value="results">结果内容</option>
           </select>
         </label>
       </div>
