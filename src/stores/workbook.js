@@ -923,6 +923,20 @@ function styleCell(cells, r, c, style) {
   }
 }
 
+// 与 styleCell 相同，但允许给空白格建立「只有样式」的单元格（边框 / 绘制边框用，Excel 里空白格也能加边框）
+function styleCellForce(cells, r, c, style) {
+  const key = keyOf(r, c);
+  const cell = cells[key] || { raw: '' };
+  const clean = sanitizeStyle(style);
+  if (clean) {
+    cell.style = clean;
+    cells[key] = cell;
+  } else if (cells[key]) {
+    delete cell.style;
+    if (cell.raw === '') delete cells[key];
+  }
+}
+
 // ---------- 编辑 ----------
 export function setRaw(r, c, value) {
   if (!inGrid(r, c)) return false;
@@ -2730,10 +2744,15 @@ export function applySelectionBorder(mode, opts = {}) {
   return transact(() => {
     for (let r = r1; r <= r2; r++) {
       for (let cc = c1; cc <= c2; cc++) {
-        const key = keyOf(r, cc);
-        const cell = state.cells[key];
-        if (!cell) continue;
-        const bd = { ...((cell.style && cell.style.border) || {}) };
+        const cell = state.cells[keyOf(r, cc)];
+        if (mode === 'none') {
+          // 清边框只处理已有单元格，空白格无需建格
+          if (!cell) continue;
+          styleCell(state.cells, r, cc, { ...(cell.style || {}), border: null });
+          continue;
+        }
+        // 空白格也参与（Excel 行为）：按空内容起算边框，算出有边框时由 styleCellForce 建「只有样式」的格
+        const bd = { ...((cell && cell.style && cell.style.border) || {}) };
         if (mode === 'all') Object.assign(bd, { t: { ...side }, r: { ...side }, b: { ...side }, l: { ...side } });
         else if (mode === 'outer') {
           for (const k of ['t', 'r', 'b', 'l']) delete bd[k];
@@ -2748,11 +2767,8 @@ export function applySelectionBorder(mode, opts = {}) {
         else if (mode === 'diagUp') bd.d = { ...side, dir: 'up' };
         else if (mode === 'diagDown') bd.d = { ...side, dir: 'down' };
         else if (mode === 'diagNone') delete bd.d;
-        else if (mode === 'none') {
-          styleCell(state.cells, r, cc, { ...(cell.style || {}), border: null });
-          continue;
-        }
-        styleCell(state.cells, r, cc, { ...(cell.style || {}), border: Object.keys(bd).length ? bd : null });
+        if (!cell && !Object.keys(bd).length) continue; // 空白格没算出边框就不建格
+        styleCellForce(state.cells, r, cc, { ...((cell && cell.style) || {}), border: Object.keys(bd).length ? bd : null });
       }
     }
   });
@@ -2767,10 +2783,9 @@ export function applyBorderToCells(keys, opts = {}) {
       const pos = parseKey(String(key));
       if (!pos) continue;
       const cell = state.cells[keyOf(pos.r, pos.c)];
-      if (!cell) continue;
-      const bd = { ...((cell.style && cell.style.border) || {}) };
+      const bd = { ...((cell && cell.style && cell.style.border) || {}) };
       Object.assign(bd, { t: { s, c }, r: { s, c }, b: { s, c }, l: { s, c } });
-      styleCell(state.cells, pos.r, pos.c, { ...(cell.style || {}), border: bd });
+      styleCellForce(state.cells, pos.r, pos.c, { ...((cell && cell.style) || {}), border: bd });
     }
   });
 }

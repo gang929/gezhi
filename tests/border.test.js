@@ -130,11 +130,39 @@ describe('单元格边框：预设与撤销', () => {
     for (const k of ['A1', 'B2']) {
       expect(S.state.cells[k].style.border).toEqual({ t: dot, r: dot, b: dot, l: dot });
     }
-    expect(S.state.cells.Z9).toBeUndefined();
+    // 空白格也能画出边框（Excel 行为）
+    expect(S.state.cells.Z9).toEqual({ raw: '', style: { border: { t: dot, r: dot, b: dot, l: dot } } });
     expect(S.undo()).toBe(true);
     expect(S.state.cells.A1.style).toBeUndefined();
     expect(S.state.cells.B2.style).toBeUndefined();
+    expect(S.state.cells.Z9).toBeUndefined();
     expect(S.state.cells.A1.raw).toBe('a');
+  });
+
+  it('空白单元格也能加边框：全部 / 外侧只画边 / 无边框清除 / 撤销', async () => {
+    const { S } = await loadStore();
+    S.selectCell(4, 2); // C5
+    S.moveSelection(2, 2, true); // C5:E7（全部是空白格）
+    const thin = { s: 'thin', c: '#112233' };
+    S.applySelectionBorder('outer', thin);
+    expect(S.state.cells.C5).toEqual({ raw: '', style: { border: { t: thin, l: thin } } });
+    expect(S.state.cells.E7.style.border).toEqual({ r: thin, b: thin });
+    expect(S.state.cells.D6).toBeUndefined(); // 中间空白格没算出边框，不建格
+    S.applySelectionBorder('all', thin);
+    const nine = ['C5', 'D5', 'E5', 'C6', 'D6', 'E6', 'C7', 'D7', 'E7'];
+    for (const k of nine) {
+      expect(S.state.cells[k].raw).toBe('');
+      expect(S.state.cells[k].style.border).toEqual({ t: thin, r: thin, b: thin, l: thin });
+    }
+    S.applySelectionBorder('none');
+    for (const k of nine) expect(S.state.cells[k]).toBeUndefined();
+    expect(S.undo()).toBe(true);
+    expect(S.state.cells.D6.style.border).toEqual({ t: thin, r: thin, b: thin, l: thin });
+    // 绘制边框（拖拽）同样作用于空白格
+    S.applyBorderToCells(['H9'], thin);
+    expect(S.state.cells.H9).toEqual({ raw: '', style: { border: { t: thin, r: thin, b: thin, l: thin } } });
+    expect(S.undo()).toBe(true);
+    expect(S.state.cells.H9).toBeUndefined();
   });
 });
 
