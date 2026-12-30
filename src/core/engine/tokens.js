@@ -9,6 +9,8 @@ export const ERR = {
   NA: '#N/A',
   NUM: '#NUM!',
   CIRC: '#CIRC!',
+  SPILL: '#SPILL!',
+  CALC: '#CALC!',
 };
 
 export class FormulaError extends Error {
@@ -121,7 +123,13 @@ export function tokenize(src) {
           const row = Number(ref[4]) - 1;
           const col = colIndex(ref[2]);
           if (row >= 0 && col >= 0) {
+            let spill = false;
+            if (src[i] === '#') {
+              spill = true; // A1#：引用溢出区域
+              i++;
+            }
             const tok = { t: 'ref', r: row, c: col, absR: ref[3] === '$', absC: ref[1] === '$', s: start, e: i };
+            if (spill) tok.spill = true;
             if (pendingSheet) {
               tok.sheet = pendingSheet.v;
               tok.pfxS = pendingSheet.s;
@@ -144,7 +152,7 @@ export function tokenize(src) {
     }
     // 错误字面量，如 #REF!、#DIV/0!（删除行列把引用改成 #REF! 后仍要能被解析和求值）
     if (ch === '#') {
-      const m = /^#(?:DIV\/0!|VALUE!|REF!|NAME\?|N\/A|NUM!|CIRC!)/i.exec(src.slice(i));
+      const m = /^#(?:DIV\/0!|VALUE!|REF!|NAME\?|N\/A|NUM!|CIRC!|SPILL!|CALC!)/i.exec(src.slice(i));
       if (!m) throw new FormulaError(ERR.VALUE);
       tokens.push({ t: 'err', v: m[0].toUpperCase() });
       i += m[0].length;
@@ -159,6 +167,12 @@ export function tokenize(src) {
     }
     if ('+-*/^&=<>'.includes(ch)) {
       tokens.push({ t: 'op', v: ch });
+      i++;
+      continue;
+    }
+    // 隐式交集运算符 @：@A1:A4 按公式所在行 / 列取值，@数组 取左上角
+    if (ch === '@') {
+      tokens.push({ t: 'at' });
       i++;
       continue;
     }
@@ -184,6 +198,22 @@ export function tokenize(src) {
     }
     if (ch === '%') {
       tokens.push({ t: 'pct' });
+      i++;
+      continue;
+    }
+    // 数组常量分隔：{1,2;3,4}
+    if (ch === '{') {
+      tokens.push({ t: 'lbrace' });
+      i++;
+      continue;
+    }
+    if (ch === '}') {
+      tokens.push({ t: 'rbrace' });
+      i++;
+      continue;
+    }
+    if (ch === ';') {
+      tokens.push({ t: 'semi' });
       i++;
       continue;
     }
@@ -256,6 +286,10 @@ export function parseTokens(tokens) {
       const op = next().v;
       return { t: 'un', op, a: parseUnary() };
     }
+    if (peek().t === 'at') {
+      next();
+      return { t: 'intersect', a: parseUnary() };
+    }
     return parsePostfix();
   }
   function parsePostfix() {
@@ -296,7 +330,7 @@ export function parseTokens(tokens) {
         next();
         return { t: 'range', r1: from.r, c1: from.c, r2: to.r, c2: to.c, sheet: t.v };
       }
-      return { t: 'ref', r: from.r, c: from.c, absR: from.absR, absC: from.absC, sheet: t.v };
+      return { t: 'ref', r: from.r, c: from.c, absR: from.absR, absC: from.absC, sheet: t.v, spill: !!from.spill };
     }
     if (t.t === 'ref') {
       next();
@@ -308,7 +342,7 @@ export function parseTokens(tokens) {
         next();
         return { t: 'range', r1: from.r, c1: from.c, r2: to.r, c2: to.c };
       }
-      return { t: 'ref', r: t.r, c: t.c, absR: t.absR, absC: t.absC };
+      return { t: 'ref', r: t.r, c: t.c, absR: t.absR, absC: t.absC, spill: !!t.spill };
     }
     if (t.t === 'ident') {
       next();
@@ -332,6 +366,27 @@ export function parseTokens(tokens) {
       const e = parseExpr();
       expect('rparen');
       return e;
+    }
+    if (t.t === 'lbrace') {
+      // 数组常量：行用 ; 分隔，列用 , 分隔；每行等宽（与 Excel 一致）
+      next();
+      const rows = [];
+      let row = [];
+      while (peek().t !== 'rbrace') {
+        row.push(parseExpr());
+        if (peek().t === 'comma') next();
+        else if (peek().t === 'semi') {
+          next();
+          rows.push(row);
+          row = [];
+        } else break;
+      }
+      expect('rbrace');
+      rows.push(row);
+      if (!rows.length || !row.length) throw new FormulaError(ERR.VALUE);
+      const w = rows[0].length;
+      if (rows.some((r) => r.length !== w)) throw new FormulaError(ERR.VALUE);
+      return { t: 'array', rows };
     }
     throw new FormulaError(ERR.VALUE);
   }

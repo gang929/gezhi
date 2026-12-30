@@ -303,6 +303,16 @@ function bitOp(args, fn) {
   return fn(a, b);
 }
 
+// 数组值：与区域一样可传给函数（rows 是二维数组），但不对应工作表坐标，可被公式溢出到相邻格
+export function makeArray(rows) {
+  return { __range: true, __array: true, rows, r1: 0, c1: 0, r2: rows.length - 1, c2: rows[0].length - 1 };
+}
+const truthy = (v) => v === true || (typeof v === 'number' && v !== 0);
+const matrixOf = (v) => {
+  if (!isRange(v)) throw new FormulaError(ERR.VALUE);
+  return v.rows;
+};
+
 export const FUNCTIONS = {
   SUM: (args) => collectNumbers(args).reduce((a, b) => a + b, 0),
   AVERAGE: (args) => {
@@ -1606,7 +1616,7 @@ export const FUNCTIONS = {
         continue;
       }
       for (let i = 0; i < a.rows.length; i++) {
-        if (hasHidden && hidden[a.r1 + i]) continue;
+        if (hasHidden && !a.__array && hidden[a.r1 + i]) continue;
         for (const v of a.rows[i]) {
           if (isErrVal(v)) throw new FormulaError(v.error);
           all.push(v);
@@ -1640,4 +1650,212 @@ export const FUNCTIONS = {
         return variance(nums, false);
     }
   },
+
+  // ===== 动态数组 =====
+  TRANSPOSE: (args) => {
+    const m = matrixOf(args[0]);
+    const h = m.length, w = m[0].length;
+    const out = [];
+    for (let j = 0; j < w; j++) {
+      const line = [];
+      for (let i = 0; i < h; i++) line.push(m[i][j]);
+      out.push(line);
+    }
+    return makeArray(out);
+  },
+  SEQUENCE: (args) => {
+    const r = Math.trunc(num(args[0]));
+    const c = args.length > 1 ? Math.trunc(num(args[1])) : 1;
+    const start = args.length > 2 ? num(args[2]) : 1;
+    const step = args.length > 3 ? num(args[3]) : 1;
+    if (r < 1 || c < 1 || r * c > 100000) throw new FormulaError(ERR.VALUE);
+    const out = [];
+    let v = start;
+    for (let i = 0; i < r; i++) {
+      const line = [];
+      for (let j = 0; j < c; j++) {
+        line.push(v);
+        v += step;
+      }
+      out.push(line);
+    }
+    return makeArray(out);
+  },
+  UNIQUE: (args) => {
+    const m = matrixOf(args[0]);
+    const byCol = args.length > 1 ? toBool(scalarOf(args[1])) : false;
+    const once = args.length > 2 ? toBool(scalarOf(args[2])) : false;
+    const vecs = byCol
+      ? m[0].map((_, j) => m.map((row) => row[j]))
+      : m.map((row) => row.slice());
+    const keyOfVec = (v) =>
+      v
+        .map((x) => {
+          if (isErrVal(x)) return 'e:' + x.error;
+          if (x === null || x === undefined) return 'z:';
+          if (typeof x === 'number') return 'n:' + x;
+          if (typeof x === 'boolean') return 'b:' + x;
+          return 's:' + x.toLowerCase();
+        })
+        .join('\u0001');
+    const counts = new Map();
+    for (const v of vecs) {
+      const k = keyOfVec(v);
+      counts.set(k, (counts.get(k) || 0) + 1);
+    }
+    const seen = new Set();
+    const picked = [];
+    for (const v of vecs) {
+      const k = keyOfVec(v);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      if (once && counts.get(k) !== 1) continue;
+      picked.push(v);
+    }
+    if (!picked.length) throw new FormulaError(ERR.CALC);
+    if (byCol) {
+      const h = picked[0].length;
+      const out = [];
+      for (let i = 0; i < h; i++) out.push(picked.map((v) => v[i]));
+      return makeArray(out);
+    }
+    return makeArray(picked);
+  },
+  SORT: (args) => {
+    const m = matrixOf(args[0]);
+    const idx = args.length > 1 && scalarOf(args[1]) !== null && scalarOf(args[1]) !== '' ? Math.trunc(num(args[1])) : 1;
+    const order = args.length > 2 && scalarOf(args[2]) !== null && scalarOf(args[2]) !== '' ? num(args[2]) : 1;
+    const byCol = args.length > 3 ? toBool(scalarOf(args[3])) : false;
+    if (order !== 1 && order !== -1) throw new FormulaError(ERR.VALUE);
+    const h = m.length, w = m[0].length;
+    const vecs = byCol
+      ? m[0].map((_, j) => m.map((row) => row[j]))
+      : m.map((row) => row.slice());
+    if (idx < 1 || idx > (byCol ? h : w)) throw new FormulaError(ERR.VALUE);
+    const keyAt = (v) => v[idx - 1];
+    const sorted = vecs
+      .map((v, i) => ({ v, i }))
+      .sort((p, q) => {
+        const a = keyAt(p.v);
+        const b = keyAt(q.v);
+        const ea = a === null || a === undefined || a === '';
+        const eb = b === null || b === undefined || b === '';
+        if (ea && eb) return p.i - q.i; // 空白始终排在最后
+        if (ea) return 1;
+        if (eb) return -1;
+        if (isErrVal(a) || isErrVal(b)) return isErrVal(a) && isErrVal(b) ? 0 : isErrVal(a) ? -1 : 1;
+        let cmp = 0;
+        if (typeof a === 'number' && typeof b === 'number') cmp = a - b;
+        else if (typeof a === 'string' && typeof b === 'string') cmp = a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0;
+        else cmp = typeRank(a) - typeRank(b);
+        return cmp !== 0 ? cmp * order : p.i - q.i;
+      })
+      .map((x) => x.v);
+    if (byCol) {
+      const out = [];
+      for (let i = 0; i < h; i++) out.push(sorted.map((v) => v[i]));
+      return makeArray(out);
+    }
+    return makeArray(sorted);
+  },
+  FILTER: (args) => {
+    if (args.length < 2) throw new FormulaError(ERR.VALUE);
+    const m = matrixOf(args[0]);
+    const inc = matrixOf(args[1]);
+    const h = m.length, w = m[0].length;
+    const empty = () => {
+      if (args.length > 2) {
+        if (isRange(args[2])) return args[2];
+        if (isErrVal(args[2])) throw new FormulaError(args[2].error);
+        return args[2];
+      }
+      throw new FormulaError(ERR.CALC);
+    };
+    let out = [];
+    if (inc.length === h && inc[0].length === 1) {
+      // 列向量条件：按行筛选
+      for (let i = 0; i < h; i++) if (truthy(inc[i][0])) out.push(m[i].slice());
+    } else if (inc.length === 1 && inc[0].length === w) {
+      // 行向量条件：按列筛选
+      const keep = [];
+      for (let j = 0; j < w; j++) if (truthy(inc[0][j])) keep.push(j);
+      if (keep.length) {
+        for (let i = 0; i < h; i++) out.push(keep.map((j) => m[i][j]));
+      }
+    } else if (inc.length === h && inc[0].length === w) {
+      for (let i = 0; i < h; i++) if (inc[i].some(truthy)) out.push(m[i].slice());
+    } else {
+      throw new FormulaError(ERR.VALUE);
+    }
+    if (!out.length) return empty();
+    if (out.length === 1 && out[0].length === 1) return out[0][0];
+    return makeArray(out);
+  },
+  XLOOKUP: (args) => {
+    if (args.length < 3) throw new FormulaError(ERR.VALUE);
+    const lookup = scalarOf(args[0]);
+    if (isErrVal(lookup)) throw new FormulaError(lookup.error);
+    const la = matrixOf(args[1]);
+    const ret = matrixOf(args[2]);
+    const hasIf = args.length > 3 && scalarOf(args[3]) !== null && scalarOf(args[3]) !== undefined;
+    const mode = args.length > 4 ? Math.trunc(num(args[4])) : 0;
+    const search = args.length > 5 ? Math.trunc(num(args[5])) : 1;
+    const laH = la.length, laW = la[0].length;
+    if (laH > 1 && laW > 1) throw new FormulaError(ERR.VALUE);
+    const byRow = laW === 1; // 列向量：返回 return_array 对应的整行
+    const len = byRow ? laH : laW;
+    if (byRow && ret.length !== len) throw new FormulaError(ERR.VALUE);
+    if (!byRow && ret[0].length !== len) throw new FormulaError(ERR.VALUE);
+    const valAt = (i) => (byRow ? la[i][0] : la[0][i]);
+    const eq = (a) => {
+      if (isErrVal(a)) return false;
+      if (mode === 2 && typeof lookup === 'string' && typeof a === 'string') return wildcardToRe(lookup).test(a);
+      if (typeof lookup === 'string' && typeof a === 'string') return a.toLowerCase() === lookup.toLowerCase();
+      return a === lookup;
+    };
+    const order = [];
+    if (search === 1) for (let i = 0; i < len; i++) order.push(i);
+    else if (search === -1) for (let i = len - 1; i >= 0; i--) order.push(i);
+    else throw new FormulaError(ERR.VALUE);
+    let hit = -1;
+    if (mode === 0 || mode === 2) {
+      for (const i of order) if (eq(valAt(i))) { hit = i; break; }
+    } else if (mode === -1 || mode === 1) {
+      // -1：精确匹配或下一个较小项；1：精确匹配或下一个较大项
+      let best = -1;
+      let bestV = null;
+      for (const i of order) {
+        const v = valAt(i);
+        if (isErrVal(v) || v === null || v === undefined) continue;
+        if (eq(v)) { best = i; bestV = null; break; }
+        if (typeRank(v) !== typeRank(lookup)) continue;
+        let cmp;
+        if (typeof v === 'number' && typeof lookup === 'number') cmp = v - lookup;
+        else if (typeof v === 'string' && typeof lookup === 'string') cmp = compare(v, lookup);
+        else cmp = compare(v, lookup);
+        const ok = mode === -1 ? cmp < 0 : cmp > 0;
+        if (!ok) continue;
+        if (best < 0 || (mode === -1 ? compare(v, bestV) > 0 : compare(v, bestV) < 0)) {
+          best = i;
+          bestV = v;
+        }
+      }
+      if (bestV !== null || (best >= 0 && eq(valAt(best)))) hit = best;
+    } else throw new FormulaError(ERR.VALUE);
+    if (hit < 0) {
+      if (hasIf) {
+        if (isRange(args[3])) return args[3];
+        if (isErrVal(args[3])) throw new FormulaError(args[3].error);
+        return args[3];
+      }
+      throw new FormulaError(ERR.NA);
+    }
+    if (byRow) {
+      const row = ret[hit].slice();
+      return row.length === 1 ? row[0] : makeArray([row]);
+    }
+    const col = ret.map((row) => [row[hit]]);
+    return col.length === 1 ? col[0][0] : makeArray(col);
+  },
+
 };

@@ -2,7 +2,7 @@
 import { colName, colIndex, keyOf } from '../utils.js';
 import { FormulaError, ERR, errVal, isErrVal, isRange, parseFormula, tokenize } from './tokens.js';
 import { toNum, toText, toBool, compare, scalarOf } from './values.js';
-import { FUNCTIONS } from './functions.js';
+import { FUNCTIONS, makeArray } from './functions.js';
 
 export { ERR } from './tokens.js';
 
@@ -48,7 +48,16 @@ function createEvaluator(cells, rows, cols, opts = {}) {
     if (target.cache.has(key)) return target.cache.get(key);
     const cell = target.cells[key];
     const raw = cell && cell.raw !== undefined && cell.raw !== null ? cell.raw : '';
-    if (raw === '') return null;
+    if (raw === '') {
+      // 没有被公式占用的格子：若是别的公式溢出到这里，取溢出值
+      const sm = opts.spillMaps && opts.spillMaps[String(target.name || '').toLowerCase()];
+      if (sm && sm.has(key)) {
+        const sv = sm.get(key);
+        target.cache.set(key, sv);
+        return sv;
+      }
+      return null;
+    }
 
     if (typeof raw === 'string' && raw[0] === '=') {
       if (target.stack.has(key)) return errVal(ERR.CIRC); // 循环引用（含跨表）
@@ -57,7 +66,6 @@ function createEvaluator(cells, rows, cols, opts = {}) {
       try {
         const ast = parseFormula(raw.slice(1));
         v = evalNode(ast, target, { r, c });
-        if (isRange(v)) v = errVal(ERR.VALUE);
         if (v === undefined) v = null;
       } catch (e) {
         v = errVal(e instanceof FormulaError ? e.code : ERR.VALUE);
@@ -94,6 +102,126 @@ function createEvaluator(cells, rows, cols, opts = {}) {
     return { __range: true, rows: out, r1, c1, r2, c2 };
   }
 
+  function mapMatrix(mat, fn) {
+    const rows = mat.rows.map((row) => row.map(fn));
+    return makeArray(rows);
+  }
+
+  // 标量二元运算（错误值以异常抛出）
+  function applyBin(op, a, b) {
+    if (op === '&') return toText(a) + toText(b);
+    if (op === '=' || op === '<>' || op === '<' || op === '>' || op === '<=' || op === '>=') {
+      const cmp = compare(a, b);
+      switch (op) {
+        case '=':
+          return cmp === 0;
+        case '<>':
+          return cmp !== 0;
+        case '<':
+          return cmp < 0;
+        case '>':
+          return cmp > 0;
+        case '<=':
+          return cmp <= 0;
+        default:
+          return cmp >= 0;
+      }
+    }
+    const x = toNum(a);
+    const y = toNum(b);
+    let r;
+    switch (op) {
+      case '+':
+        r = x + y;
+        break;
+      case '-':
+        r = x - y;
+        break;
+      case '*':
+        r = x * y;
+        break;
+      case '/':
+        if (y === 0) throw new FormulaError(ERR.DIV0);
+        r = x / y;
+        break;
+      case '^':
+        r = Math.pow(x, y);
+        break;
+      default:
+        throw new FormulaError(ERR.VALUE);
+    }
+    if (!Number.isFinite(r)) throw new FormulaError(ERR.NUM);
+    return r;
+  }
+
+  // 数组 / 区域参与运算时逐元素计算：1×1 或单行 / 单列会广播，尺寸不匹配 → #N/A
+  function binElementwise(op, a, b) {
+    const ra = isRange(a) ? a.rows : [[a]];
+    const rb = isRange(b) ? b.rows : [[b]];
+    const ha = ra.length;
+    const wa = ra[0].length;
+    const hb = rb.length;
+    const wb = rb[0].length;
+    const h = Math.max(ha, hb);
+    const w = Math.max(wa, wb);
+    if (!((ha === h || ha === 1) && (hb === h || hb === 1) && (wa === w || wa === 1) && (wb === w || wb === 1))) {
+      throw new FormulaError(ERR.NA);
+    }
+    const out = [];
+    for (let i = 0; i < h; i++) {
+      const line = [];
+      for (let j = 0; j < w; j++) {
+        const x = ra[ha === 1 ? 0 : i][wa === 1 ? 0 : j];
+        const y = rb[hb === 1 ? 0 : i][wb === 1 ? 0 : j];
+        if (isErrVal(x)) line.push(x);
+        else if (isErrVal(y)) line.push(y);
+        else {
+          try {
+            line.push(applyBin(op, x, y));
+          } catch (e) {
+            line.push(errVal(e instanceof FormulaError ? e.code : ERR.VALUE));
+          }
+        }
+      }
+      out.push(line);
+    }
+    return makeArray(out);
+  }
+
+  // 数组条件选择：条件与两个分支按 1×1 广播，尺寸不匹配 → #N/A
+  function pickElementwise(condMat, a, b) {
+    const m = (v) => (isRange(v) ? v.rows : [[v]]);
+    const rc = condMat.rows;
+    const ra = m(a);
+    const rb = m(b);
+    const h = Math.max(rc.length, ra.length, rb.length);
+    const w = Math.max(rc[0].length, ra[0].length, rb[0].length);
+    const fits = (x) => (x.length === h || x.length === 1) && (x[0].length === w || x[0].length === 1);
+    if (!fits(rc) || !fits(ra) || !fits(rb)) throw new FormulaError(ERR.NA);
+    const at = (x, i, j) => x[x.length === 1 ? 0 : i][x[0].length === 1 ? 0 : j];
+    const out = [];
+    for (let i = 0; i < h; i++) {
+      const line = [];
+      for (let j = 0; j < w; j++) {
+        const c = at(rc, i, j);
+        if (isErrVal(c)) {
+          line.push(c);
+          continue;
+        }
+        let bv;
+        try {
+          bv = toBool(c);
+        } catch (e) {
+          line.push(errVal(e instanceof FormulaError ? e.code : ERR.VALUE));
+          continue;
+        }
+        line.push(bv ? at(ra, i, j) : at(rb, i, j));
+      }
+      out.push(line);
+    }
+    return makeArray(out);
+  }
+
   function evalNode(node, st, pos) {
     switch (node.t) {
       case 'num':
@@ -102,8 +230,13 @@ function createEvaluator(cells, rows, cols, opts = {}) {
         return node.v;
       case 'err':
         throw new FormulaError(node.v);
-      case 'ref':
-        return getCell(st, node.sheet, node.r, node.c);
+      case 'ref': {
+        const v = getCell(st, node.sheet, node.r, node.c);
+        if (!node.spill) return v;
+        // A1#：引用锚点格的溢出区域（不是数组 / 溢出的 1×1 结果 → #REF!）
+        if (isRange(v)) return v;
+        throw new FormulaError(ERR.REF);
+      }
       case 'range':
         return evalRange(node, st);
       case 'name': {
@@ -134,65 +267,75 @@ function createEvaluator(cells, rows, cols, opts = {}) {
         }
         return evalNode(ast, st, pos);
       }
+      case 'intersect': {
+        // 隐式交集 @：单列区域取公式所在行的值，单行区域取公式所在列的值，数组取左上角
+        const v = evalNode(node.a, st, pos);
+        if (isErrVal(v) || !isRange(v)) return v;
+        if (v.__array) return v.rows[0][0];
+        const h = v.r2 - v.r1 + 1;
+        const w = v.c2 - v.c1 + 1;
+        if (h === 1 && w === 1) return v.rows[0][0];
+        if (!pos) throw new FormulaError(ERR.VALUE);
+        if (w === 1 && pos.r >= v.r1 && pos.r <= v.r2) return v.rows[pos.r - v.r1][0];
+        if (h === 1 && pos.c >= v.c1 && pos.c <= v.c2) return v.rows[0][pos.c - v.c1];
+        throw new FormulaError(ERR.VALUE);
+      }
       case 'pct':
         return toNum(scalarOf(evalNode(node.a, st, pos))) / 100;
       case 'un': {
-        const v = toNum(scalarOf(evalNode(node.a, st, pos)));
+        const raw = evalNode(node.a, st, pos);
+        if (isRange(raw)) {
+          // 数组 / 区域逐元素取负（遇到错误值保留在对应位置）
+          return mapMatrix(raw, (x) => {
+            try {
+              const v = toNum(x);
+              return node.op === '-' ? -v : v;
+            } catch (e) {
+              return errVal(e instanceof FormulaError ? e.code : ERR.VALUE);
+            }
+          });
+        }
+        const v = toNum(scalarOf(raw));
         return node.op === '-' ? -v : v;
       }
       case 'bin': {
         const a = evalNode(node.a, st, pos);
         const b = evalNode(node.b, st, pos);
-        if (node.op === '&') return toText(scalarOf(a)) + toText(scalarOf(b));
-        if (node.op === '=' || node.op === '<>' || node.op === '<' || node.op === '>' || node.op === '<=' || node.op === '>=') {
-          const cmp = compare(scalarOf(a), scalarOf(b));
-          switch (node.op) {
-            case '=':
-              return cmp === 0;
-            case '<>':
-              return cmp !== 0;
-            case '<':
-              return cmp < 0;
-            case '>':
-              return cmp > 0;
-            case '<=':
-              return cmp <= 0;
-            default:
-              return cmp >= 0;
+        if (isRange(a) || isRange(b)) return binElementwise(node.op, a, b);
+        return applyBin(node.op, a, b);
+      }
+      case 'array': {
+        const rows = [];
+        for (const r of node.rows) {
+          const line = [];
+          for (const a of r) {
+            const v = evalNode(a, st, pos);
+            if (isRange(v)) throw new FormulaError(ERR.VALUE);
+            line.push(v);
           }
+          rows.push(line);
         }
-        const x = toNum(scalarOf(a));
-        const y = toNum(scalarOf(b));
-        let r;
-        switch (node.op) {
-          case '+':
-            r = x + y;
-            break;
-          case '-':
-            r = x - y;
-            break;
-          case '*':
-            r = x * y;
-            break;
-          case '/':
-            if (y === 0) throw new FormulaError(ERR.DIV0);
-            r = x / y;
-            break;
-          case '^':
-            r = Math.pow(x, y);
-            break;
-          default:
-            throw new FormulaError(ERR.VALUE);
-        }
-        if (!Number.isFinite(r)) throw new FormulaError(ERR.NUM);
-        return r;
+        return makeArray(rows);
       }
       case 'fn': {
         const name = node.name;
         // 惰性求值：只计算用到的分支
         if (name === 'IF') {
           if (node.args.length < 2) throw new FormulaError(ERR.VALUE);
-          const cond = toBool(scalarOf(evalNode(node.args[0], st, pos)));
+          const c0 = evalNode(node.args[0], st, pos);
+          if (isRange(c0)) {
+            // 数组条件：两个分支都求值后逐元素选择（分支出错时把错误值放在对应位置）
+            const evalBranch = (n) => {
+              if (!n) return false;
+              try {
+                return evalNode(n, st, pos);
+              } catch (e) {
+                return errVal(e instanceof FormulaError ? e.code : ERR.VALUE);
+              }
+            };
+            return pickElementwise(c0, evalBranch(node.args[1]), node.args.length > 2 ? evalBranch(node.args[2]) : false);
+          }
+          const cond = toBool(scalarOf(c0));
           if (cond) return evalNode(node.args[1], st, pos);
           return node.args.length > 2 ? evalNode(node.args[2], st, pos) : false;
         }
@@ -330,7 +473,6 @@ function createEvaluator(cells, rows, cols, opts = {}) {
         const args = node.args.map((a) => evalNode(a, st, pos));
         const ctx = { pos, rows, cols, hiddenRows: opts.hiddenRows };
         const r = fn(args, ctx);
-        if (isRange(r)) throw new FormulaError(ERR.VALUE);
         if (typeof r === 'number' && !Number.isFinite(r)) throw new FormulaError(ERR.NUM);
         return r;
       }
@@ -345,23 +487,98 @@ function createEvaluator(cells, rows, cols, opts = {}) {
 // 计算一张工作表，返回 { A1: { value } | { error } }。
 // opts.sheet / opts.book 可选：带跨工作表引用的公式需要传入当前表名与全部工作表 [{ name, cells }]。
 export function evaluateWorkbook(cells, rows, cols, opts) {
-  const { getCell } = createEvaluator(cells, rows, cols, opts || {});
-  const results = {};
-  for (const key of Object.keys(cells)) {
-    const cell = cells[key];
-    if (!cell || cell.raw === undefined || cell.raw === null || cell.raw === '') continue;
-    const m = /^([A-Z]+)(\d+)$/.exec(key);
-    if (!m) continue;
-    const c = colIndex(m[1]);
-    const r = Number(m[2]) - 1;
-    try {
-      const v = getCell(r, c);
-      results[key] = isErrVal(v) ? { error: v.error } : { value: v === undefined ? null : v };
-    } catch (e) {
-      results[key] = { error: e instanceof FormulaError ? e.code : ERR.VALUE };
+  const baseOpts = opts || {};
+  const sheetKey = typeof baseOpts.sheet === 'string' ? baseOpts.sheet.toLowerCase() : '';
+  const wrap = (v) => (isErrVal(v) ? { error: v.error } : { value: v === undefined ? null : v });
+  const keys = Object.keys(cells)
+    .map((key) => {
+      const m = /^([A-Z]+)(\d+)$/.exec(key);
+      return m ? { key, r: Number(m[2]) - 1, c: colIndex(m[1]) } : null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.r - b.r || a.c - b.c);
+
+  const runPass = (spillMaps) => {
+    const { getCell } = createEvaluator(cells, rows, cols, spillMaps ? { ...baseOpts, spillMaps } : baseOpts);
+    const results = {};
+    const spilled = new Set();
+    const maps = {};
+    const map = (maps[sheetKey] = new Map());
+    // 按行优先算出有内容的格子（含公式）；数组结果溢出写到相邻格
+    for (const { key, r, c } of keys) {
+      const cell = cells[key];
+      if (!cell || cell.raw === undefined || cell.raw === null || cell.raw === '') continue;
+      let v;
+      try {
+        v = getCell(r, c);
+      } catch (e) {
+        results[key] = { error: e instanceof FormulaError ? e.code : ERR.VALUE };
+        continue;
+      }
+      if (!isRange(v)) {
+        results[key] = wrap(v);
+        continue;
+      }
+      // 区域 / 数组结果：1×1 直接取值；多格按动态数组溢出（被占用或越界 → #SPILL!）
+      const mat = v.rows;
+      const h = mat.length;
+      const w = mat[0] ? mat[0].length : 0;
+      if (h === 1 && w === 1) {
+        results[key] = wrap(mat[0][0]);
+        continue;
+      }
+      let blocked = r + h > rows || c + w > cols;
+      if (!blocked) {
+        for (let i = 0; i < h && !blocked; i++) {
+          for (let j = 0; j < w; j++) {
+            if (i === 0 && j === 0) continue;
+            const tk = keyOf(r + i, c + j);
+            const tc = cells[tk];
+            if ((tc && tc.raw !== undefined && tc.raw !== null && tc.raw !== '') || spilled.has(tk)) {
+              blocked = true;
+              break;
+            }
+          }
+        }
+      }
+      if (blocked) {
+        results[key] = { error: ERR.SPILL };
+        continue;
+      }
+      results[key] = wrap(mat[0][0]);
+      for (let i = 0; i < h; i++) {
+        for (let j = 0; j < w; j++) {
+          if (i === 0 && j === 0) continue;
+          const tk = keyOf(r + i, c + j);
+          spilled.add(tk);
+          const sv = mat[i][j];
+          results[tk] = wrap(sv);
+          map.set(tk, sv === undefined ? null : sv);
+        }
+      }
     }
+    return { results, maps };
+  };
+
+  // 最多跑 4 轮：上一轮得到的溢出格值供下一轮引用（如 =B2+1、=B2:B4+1 读到别的公式的溢出结果）
+  let out = runPass(null);
+  for (let pass = 0; pass < 3; pass++) {
+    const next = runPass(out.maps);
+    const same = JSON.stringify(sigOf(next.maps, sheetKey)) === JSON.stringify(sigOf(out.maps, sheetKey));
+    out = same ? out : next;
+    if (same) break;
   }
-  return results;
+  return out.results;
+}
+
+// 溢出地图签名（用于判断多轮求值是否稳定）
+function sigOf(maps, sheetKey) {
+  const m = maps[sheetKey];
+  if (!m) return [];
+  return [...m.keys()].sort().map((k) => {
+    const v = m.get(k);
+    return [k, isErrVal(v) ? 'e:' + v.error : typeof v === 'string' ? 's:' + v : v];
+  });
 }
 
 // ---------- 公式文本改写（工作表前缀感知） ----------
