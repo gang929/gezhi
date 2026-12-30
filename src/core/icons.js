@@ -49,7 +49,7 @@ export const iconPaths = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   freeze: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/><path d="M12 14h5M12 17.5h5"/>',
   cf: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M7 16.5l2.5-3 2 1.8 4-4.3"/>',
-  merge: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M12 6v12"/><path d="M5.5 12h5M8.5 9.5 11 12l-2.5 2.5M18.5 12h-5M15.5 9.5 13 12l2.5 2.5"/>',
+  merge: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M5.5 12h5M8 9.5 10.5 12 8 14.5M18.5 12h-5M16 9.5 13.5 12 16 14.5"/>',
   // 单元格布局面板：垂直对齐 / 自动换行 / 行高列宽 / 隐藏与取消隐藏（顶部图标行和菜单项共用）
   valignTop: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 8h8M8 11.5h5" stroke-width="2.2"/>',
   valignMiddle: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 10.2h8M8 13.4h5" stroke-width="2.2"/>',
@@ -94,4 +94,12 @@ export const iconPaths = {
   pasteFormats: '<rect x="3" y="4" width="12" height="5" rx="1.5"/><path d="M15 6.5h3a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-7"/><path d="M11 12.5V15"/><rect x="9" y="15" width="4" height="6" rx="1"/>',
   transpose: '<path d="M4 8h13M14 5l3 3-3 3"/><path d="M20 16H7M10 13l-3 3 3 3"/>',
   link: '<path d="M10.5 13.5a4.5 4.5 0 0 0 6.4 0l2.6-2.6a4.5 4.5 0 0 0-6.4-6.4l-1.3 1.3"/><path d="M13.5 10.5a4.5 4.5 0 0 0-6.4 0l-2.6 2.6a4.5 4.5 0 0 0 6.4 6.4l1.3-1.3"/>',
+  // 合并单元格下拉面板（合并单元格一项复用 merge）
+  mergeCenter: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M8 10h8M9.5 14h5"/>',
+  unmerge: '<rect x="3" y="7" width="7" height="10" rx="1.5"/><rect x="14" y="7" width="7" height="10" rx="1.5"/><path d="M10 12h4M11.8 10.2 10 12l1.8 1.8M12.2 10.2 14 12l-1.8 1.8"/>',
+  // 冻结窗格下拉面板（浅色填充带表示被冻结的行 / 列）
+  freezeRow: '<path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3H3z" fill="currentColor" stroke="none" opacity=".28"/><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M9 10v10"/>',
+  freezeCol: '<path d="M3 7a2 2 0 0 1 2-2h5v15H3z" fill="currentColor" stroke="none" opacity=".28"/><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M10 5v15M10 10.5h11"/>',
+  freezePane: '<path d="M3 7a2 2 0 0 1 2-2h5v5H3z" fill="currentColor" stroke="none" opacity=".28"/><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M10 5v15M10 10h11"/>',
+  unfreeze: '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M10 5v15" stroke-dasharray="3 2.6"/>',
 };

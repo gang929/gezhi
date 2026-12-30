@@ -379,7 +379,7 @@ describe('组件：工具栏', () => {
     expect(iconOf('button[title="填充颜色"]')).toBe('bucket');
     expect(iconOf('.tb-border-btn')).toBe('borders');
     // 图标定义缺失时 <Icon> 会渲染成空白：逐个校验图标库里有对应路径
-    for (const name of ['formatPainter', 'cut', 'copy', 'paste', 'pasteValues', 'pasteFormulas', 'pasteFormats', 'transpose', 'ruler', 'link', 'merge', 'bucket', 'borders', 'sliders', 'numberFmt', 'sortAsc', 'validation', 'dataClean', 'dedupe', 'textToCols', 'series']) {
+    for (const name of ['formatPainter', 'cut', 'copy', 'paste', 'pasteValues', 'pasteFormulas', 'pasteFormats', 'transpose', 'ruler', 'link', 'merge', 'mergeCenter', 'unmerge', 'freezeRow', 'freezeCol', 'freezePane', 'unfreeze', 'bucket', 'borders', 'sliders', 'numberFmt', 'sortAsc', 'validation', 'dataClean', 'dedupe', 'textToCols', 'series']) {
       expect(iconPaths[name], `icons.js 缺少 ${name}`).toBeTruthy();
     }
     // 格式刷图标缩到 16（32 视窗内容约 13px），与其它 18px 线性图标的可视高度一致
@@ -431,6 +431,37 @@ describe('组件：工具栏', () => {
     // 运算与跳过空单元格两行保持原样，不进入菜单项
     expect(panel.find('.tb-paste-op').exists()).toBe(true);
     expect(panel.find('.tb-paste-skip').exists()).toBe(true);
+  });
+
+  it('合并单元格与冻结窗格下拉面板：菜单项都带图标，冻结当前方式在右侧打勾', async () => {
+    const { wrapper } = mountComp(Toolbar);
+    await nextTick();
+    // 合并单元格面板：合并后居中 / 合并单元格 / 取消合并单元格
+    await wrapper.find('.merge-toggle').trigger('click');
+    await nextTick();
+    let panel = wrapper.find('.tb-panel[aria-label="合并单元格"]');
+    expect(panel.exists()).toBe(true);
+    expect(panel.findAll('.fmt-item')).toHaveLength(3);
+    for (const [sel, name] of [['.merge-center', 'mergeCenter'], ['.merge-cells', 'merge'], ['.merge-none', 'unmerge']]) {
+      expect(panel.find(`${sel} .tb-menu-ico`).findComponent(Icon).props('name'), sel).toBe(name);
+    }
+    await wrapper.find('.merge-toggle').trigger('click');
+    await nextTick();
+    // 冻结窗格面板：冻结首行 / 冻结首列 / 按活动格 / 取消冻结
+    S.freezeRows(1);
+    await nextTick();
+    await wrapper.find('.freeze-toggle').trigger('click');
+    await nextTick();
+    panel = wrapper.find('.tb-panel[aria-label="冻结窗格"]');
+    expect(panel.exists()).toBe(true);
+    const items = panel.findAll('.fmt-item');
+    expect(items).toHaveLength(4);
+    for (const [i, name] of [[0, 'freezeRow'], [1, 'freezeCol'], [2, 'freezePane'], [3, 'unfreeze']]) {
+      expect(items[i].find('.tb-menu-ico').findComponent(Icon).props('name'), `第 ${i} 项`).toBe(name);
+    }
+    // 当前生效的「冻结首行」在文字右侧有勾选图标，其余项没有
+    expect(items[0].find('.tb-item-check svg').exists()).toBe(true);
+    expect(panel.findAll('.tb-item-check')).toHaveLength(1);
   });
 
   it('剪贴板组：复制写入内部剪贴板且不改内容，剪切清空源内容，粘贴可用', async () => {

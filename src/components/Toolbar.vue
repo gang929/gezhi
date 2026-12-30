@@ -1119,13 +1119,16 @@ watch(activeKey, () => {
         </button>
         <div v-if="openPanel === 'merge'" class="tb-panel min-w-200px" role="group" aria-label="合并单元格">
           <button type="button" class="fmt-item merge-center" @mousedown.prevent @click="doMerge(true)">
+            <span class="tb-menu-ico"><Icon name="mergeCenter" :size="16" /></span>
             <span class="flex-1 text-left">合并后居中</span>
           </button>
           <button type="button" class="fmt-item merge-cells" @mousedown.prevent @click="doMerge(false)">
+            <span class="tb-menu-ico"><Icon name="merge" :size="16" /></span>
             <span class="flex-1 text-left">合并单元格</span>
           </button>
           <div class="tb-panel-rule" aria-hidden="true"></div>
           <button type="button" class="fmt-item merge-none" :disabled="!inMerged" @mousedown.prevent @click="doUnmerge()">
+            <span class="tb-menu-ico"><Icon name="unmerge" :size="16" /></span>
             <span class="flex-1 text-left">取消合并单元格</span>
           </button>
         </div>
@@ -1525,8 +1528,9 @@ watch(activeKey, () => {
             @mousedown.prevent
             @click="doFreeze('row')"
           >
-            <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="frozenRows === 1 && frozenCols === 0" name="check" :size="15" :stroke="2.2" /></span>
+            <span class="tb-menu-ico"><Icon name="freezeRow" :size="16" /></span>
             <span class="flex-1 text-left">冻结首行</span>
+            <span v-if="frozenRows === 1 && frozenCols === 0" class="tb-item-check"><Icon name="check" :size="15" :stroke="2.2" /></span>
           </button>
           <button
             type="button"
@@ -1535,8 +1539,9 @@ watch(activeKey, () => {
             @mousedown.prevent
             @click="doFreeze('col')"
           >
-            <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="frozenRows === 0 && frozenCols === 1" name="check" :size="15" :stroke="2.2" /></span>
+            <span class="tb-menu-ico"><Icon name="freezeCol" :size="16" /></span>
             <span class="flex-1 text-left">冻结首列</span>
+            <span v-if="frozenRows === 0 && frozenCols === 1" class="tb-item-check"><Icon name="check" :size="15" :stroke="2.2" /></span>
           </button>
           <button
             type="button"
@@ -1546,8 +1551,9 @@ watch(activeKey, () => {
             @mousedown.prevent
             @click="doFreeze('at')"
           >
-            <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="isFreezeAtAnchor" name="check" :size="15" :stroke="2.2" /></span>
+            <span class="tb-menu-ico"><Icon name="freezePane" :size="16" /></span>
             <span class="flex-1 text-left">{{ freezeAtLabel }}</span>
+            <span v-if="isFreezeAtAnchor" class="tb-item-check"><Icon name="check" :size="15" :stroke="2.2" /></span>
           </button>
           <div class="tb-panel-rule" aria-hidden="true"></div>
           <button
@@ -1557,7 +1563,7 @@ watch(activeKey, () => {
             @mousedown.prevent
             @click="doFreeze('none')"
           >
-            <span class="w-16px inline-flex justify-center"><Icon name="close" :size="15" :stroke="2" /></span>
+            <span class="tb-menu-ico"><Icon name="unfreeze" :size="16" /></span>
             <span class="flex-1 text-left">取消冻结窗格</span>
           </button>
         </div>

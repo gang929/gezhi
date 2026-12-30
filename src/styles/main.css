@@ -1217,6 +1217,17 @@ body.is-resizing-row * {
   padding: 0 10px 0 6px;
 }
 
+/* 菜单项右侧的勾选位（冻结窗格面板用来标记当前生效的冻结方式） */
+.tb-item-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+
 .fmt-item:hover .tb-menu-ico {
   color: var(--ink);
 }
