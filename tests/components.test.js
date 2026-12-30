@@ -260,6 +260,11 @@ describe('组件：工具栏', () => {
     const textPanel = wrapper.find('.tb-panel.swatch-panel');
     expect(textPanel.exists()).toBe(true);
     expect(textPanel.findAll('.swatch')).toHaveLength(10); // 9 色 + 默认颜色
+    // 调色板布局：色块放在 .swatch-grid 网格里，默认颜色 / 无填充是底部整行按钮（不在网格里）
+    expect(textPanel.findAll('.swatch-grid .swatch')).toHaveLength(9);
+    expect(textPanel.find('.swatch-grid .swatch-none').exists()).toBe(false);
+    expect(textPanel.find('.swatch-grid + .tb-panel-rule').exists()).toBe(true);
+    expect(textPanel.find('.swatch-none').text()).toContain('默认颜色');
     await textPanel.find('button[aria-label="文字颜色 #b42318"]').trigger('click');
     await nextTick();
     expect(S.state.cells.B1.style.color).toBe('#b42318');
@@ -270,6 +275,8 @@ describe('组件：工具栏', () => {
     const fillPanel = wrapper.find('.tb-panel.swatch-panel');
     expect(fillPanel.exists()).toBe(true);
     expect(fillPanel.findAll('.swatch')).toHaveLength(12); // 11 色 + 无填充
+    expect(fillPanel.findAll('.swatch-grid .swatch')).toHaveLength(11);
+    expect(fillPanel.find('.swatch-none').text()).toContain('无填充');
     await fillPanel.find('button[aria-label="填充颜色 #f2b84b"]').trigger('click');
     await nextTick();
     expect(S.state.cells.B1.style.fill).toBe('#f2b84b');

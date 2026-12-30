@@ -378,10 +378,33 @@ button {
   box-shadow: inset 0 0 0 1px rgba(20, 40, 30, 0.2);
 }
 
-/* 调色板：固定 5 列、每列 26px。不要用 UnoCSS 的 grid-cols-5（repeat(5, minmax(0, 1fr))）：
- * 面板是绝对定位、宽度自适应，fr 列在固有尺寸计算里会折叠成 0 宽，色块全叠在一起 */
-.swatch-panel {
-  grid-template-columns: repeat(5, 26px);
+/* 调色板面板（填充颜色 / 文字颜色）：色块网格 + 分隔线 + 「无填充 / 默认颜色」整行按钮。
+ * 需要 .tb-panel.swatch-panel 双类名压过 UnoCSS 的 .tb-panel（grid / w-max / gap-0 / p-4px）；
+ * 色块列用固定像素，不用 fr（绝对定位面板的固有尺寸计算里 fr 会折叠成 0 宽） */
+.tb-panel.swatch-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: auto;
+  padding: 6px;
+}
+
+.swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 22px);
+  gap: 3px;
+}
+
+.swatch-panel .swatch-grid .swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 3px;
+  transition: none;
+}
+
+.swatch-panel .swatch-grid .swatch:hover {
+  transform: none;
+  box-shadow: 0 0 0 1px var(--ink-3);
 }
 
 .fmt-btn {
@@ -434,8 +457,16 @@ button {
   font-weight: 600;
 }
 
-.toolbar .swatch-panel .swatch {
-  border-radius: 3px;
+/* 面板里的菜单项不要写死 width:100%：绝对定位的 w-max 面板在计算固有宽度时，
+ * 百分比宽度会让列宽塌成文字宽度、内边距被裁掉；交给 grid / flex 的 stretch 拉伸即可 */
+.tb-panel .fmt-item {
+  width: auto;
+}
+
+/* 面板贴近窗口右缘时由 Toolbar 加 is-flip，改为与按钮右缘对齐 */
+.tb-panel.is-flip {
+  left: auto;
+  right: 0;
 }
 
 .fmt-item-danger {
@@ -452,12 +483,37 @@ button {
   background: var(--line);
 }
 
-.swatch-none {
-  background: var(--paper-2);
-  color: var(--ink-3);
+.tb-panel .swatch-none {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+  transition: none;
 }
 
-.swatch-none:hover {
+.tb-panel .swatch-none:hover {
+  background: var(--paper-3);
+  transform: none;
+  box-shadow: none;
+}
+
+.swatch-none-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: #fff;
   color: var(--danger);
 }
 
@@ -954,10 +1010,18 @@ body.is-resizing-row * {
   cursor: copy !important;
 }
 
-/* 粘贴 / 自动求和面板 */
-.tb-paste-panel,
-.tb-autosum-panel {
-  width: 220px;
+/* 粘贴 / 自动求和面板（双类名压过 .tb-panel 的 grid / w-max） */
+.tb-panel.tb-paste-panel {
+  width: 236px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.tb-panel.tb-autosum-panel {
+  min-width: 112px;
+  width: auto;
   padding: 4px;
   display: flex;
   flex-direction: column;
@@ -1205,16 +1269,18 @@ body.is-resizing-row * {
   cursor: crosshair;
 }
 
-.tb-font-panel {
+.tb-panel.tb-font-panel {
   display: flex;
+  align-items: flex-start;
   gap: 0;
+  width: auto;
   padding: 4px;
 }
 
 .tb-font-col {
   display: flex;
   flex-direction: column;
-  min-width: 112px;
+  min-width: 150px;
   max-height: 264px;
   overflow-y: auto;
 }

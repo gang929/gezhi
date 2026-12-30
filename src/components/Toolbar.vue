@@ -1,6 +1,6 @@
 <script setup>
 // 工具栏：撤销重做、插入删除行列、数字格式、字形、文字颜色、填充色、对齐、清除格式
-import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue';
+import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import {
   state,
   ui,
@@ -421,6 +421,17 @@ watch(openPanel, (p) => {
     customFmt.value = FORMATS.some((f) => f.id === cur) ? '' : cur;
     customFmtError.value = '';
   }
+});
+
+// 下拉面板默认在按钮左缘下方展开；若右侧超出窗口（右侧分组的按钮），改为与按钮右缘对齐，避免被裁掉
+watch(openPanel, async (p) => {
+  if (!p) return;
+  await nextTick();
+  const el = rootEl.value && rootEl.value.querySelector('.tb-panel');
+  if (!el) return;
+  el.classList.remove('is-flip');
+  const r = el.getBoundingClientRect();
+  if (r.right > window.innerWidth - 8) el.classList.add('is-flip');
 });
 function applyCustomFmt() {
   const code = String(customFmt.value || '').trim();
@@ -851,21 +862,25 @@ watch(activeKey, () => {
           </span>
         </button>
         <div v-if="openPanel === 'fill'" class="tb-panel swatch-panel" role="group" aria-label="填充颜色">
-          <button
-            v-for="c in FILL_COLORS"
-            :key="c"
-            type="button"
-            class="swatch"
-            :style="{ background: c }"
-            :title="c"
-            :aria-label="'填充颜色 ' + c"
-            @mousedown.prevent
-            @click="pickColor('fill', c === '#ffffff' ? null : c)"
-          >
-            <Icon v-if="style.fill === c || (!style.fill && c === '#ffffff')" name="check" :size="15" :stroke="2.4" :style="{ color: c === '#ffffff' ? '#0e5c46' : '#1b2a23' }" />
-          </button>
+          <div class="swatch-grid">
+            <button
+              v-for="c in FILL_COLORS"
+              :key="c"
+              type="button"
+              class="swatch"
+              :style="{ background: c }"
+              :title="c"
+              :aria-label="'填充颜色 ' + c"
+              @mousedown.prevent
+              @click="pickColor('fill', c === '#ffffff' ? null : c)"
+            >
+              <Icon v-if="style.fill === c || (!style.fill && c === '#ffffff')" name="check" :size="13" :stroke="2.4" :style="{ color: c === '#ffffff' ? '#0e5c46' : '#1b2a23' }" />
+            </button>
+          </div>
+          <div class="tb-panel-rule" aria-hidden="true"></div>
           <button type="button" class="swatch swatch-none" title="无填充" aria-label="无填充" @mousedown.prevent @click="pickColor('fill', null)">
-            <Icon name="close" :size="15" :stroke="2.2" />
+            <span class="swatch-none-glyph"><Icon name="close" :size="11" :stroke="2.6" /></span>
+            <span>无填充</span>
           </button>
         </div>
       </div>
@@ -889,21 +904,25 @@ watch(activeKey, () => {
           </span>
         </button>
         <div v-if="openPanel === 'color'" class="tb-panel swatch-panel" role="group" aria-label="文字颜色">
-          <button
-            v-for="c in TEXT_COLORS"
-            :key="c"
-            type="button"
-            class="swatch"
-            :style="{ background: c }"
-            :title="c"
-            :aria-label="'文字颜色 ' + c"
-            @mousedown.prevent
-            @click="pickColor('color', c === '#1b2a23' ? null : c)"
-          >
-            <Icon v-if="style.color === c || (!style.color && c === '#1b2a23')" name="check" :size="15" :stroke="2.4" :style="{ color: c === '#ffffff' || c === '#f2b84b' ? '#1b2a23' : '#fff' }" />
-          </button>
+          <div class="swatch-grid">
+            <button
+              v-for="c in TEXT_COLORS"
+              :key="c"
+              type="button"
+              class="swatch"
+              :style="{ background: c }"
+              :title="c"
+              :aria-label="'文字颜色 ' + c"
+              @mousedown.prevent
+              @click="pickColor('color', c === '#1b2a23' ? null : c)"
+            >
+              <Icon v-if="style.color === c || (!style.color && c === '#1b2a23')" name="check" :size="13" :stroke="2.4" :style="{ color: c === '#ffffff' || c === '#f2b84b' ? '#1b2a23' : '#fff' }" />
+            </button>
+          </div>
+          <div class="tb-panel-rule" aria-hidden="true"></div>
           <button type="button" class="swatch swatch-none" title="默认颜色" aria-label="默认文字颜色" @mousedown.prevent @click="pickColor('color', null)">
-            <Icon name="close" :size="15" :stroke="2.2" />
+            <span class="swatch-none-glyph"><Icon name="close" :size="11" :stroke="2.6" /></span>
+            <span>默认颜色</span>
           </button>
         </div>
       </div>
