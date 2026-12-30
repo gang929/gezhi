@@ -1,7 +1,7 @@
 <script setup>
 // 状态栏：左侧选区地址与操作提示，右侧选区统计与表格尺寸
 import { computed } from 'vue';
-import { state, selStats, selBounds, filterHiddenRows, ROWS, COLS } from '../stores/workbook.js';
+import { state, selStats, selBounds, filterHiddenRows, circularInfo, ROWS, COLS } from '../stores/workbook.js';
 import { keyOf } from '../core/utils.js';
 
 const ADDR_ROWS = ROWS;
@@ -48,6 +48,8 @@ const filterInfo = computed(() => {
       </template>
       <span v-else-if="stats.count" class="stat"><i>计数</i><b>{{ stats.count }}</b></span>
       <span v-if="filterInfo" class="stat status-filter"><i>筛选</i><b>{{ filterInfo.shown }}/{{ filterInfo.total }}</b></span>
+      <span v-if="state.calc.mode === 'manual'" class="stat status-calc" title="手动计算：按 F9 或「开始计算」刷新结果"><i>计算</i><b>手动</b></span>
+      <span v-if="circularInfo" class="stat status-circ" title="当前工作表存在循环引用（可在「计算选项」中启用迭代计算）"><i>循环引用</i><b>{{ circularInfo }}</b></span>
       <span class="status-dims hidden md:inline">{{ ADDR_ROWS }} 行 × {{ ADDR_COLS }} 列</span>
     </div>
   </footer>

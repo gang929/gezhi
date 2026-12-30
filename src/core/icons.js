@@ -102,5 +102,7 @@ export const iconPaths = {
   freezeCol: '<path d="M3 7a2 2 0 0 1 2-2h5v15H3z" fill="currentColor" stroke="none" opacity=".28"/><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M10 5v15M10 10.5h11"/>',
   freezePane: '<path d="M3 7a2 2 0 0 1 2-2h5v5H3z" fill="currentColor" stroke="none" opacity=".28"/><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M10 5v15M10 10h11"/>',
   nameManager: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h4M7 13h4M7 17h4"/><path d="M15 9v8M13 12l2-3 2 3" />',
+  calc: '<rect x="5" y="3" width="14" height="18" rx="2"/><rect x="8" y="6" width="8" height="4" rx="1"/><path d="M8 14h2M14 14h2M8 17.5h2M14 17.5h2"/>',
+  recalc: '<path d="M20 11a8 8 0 1 0-2.3 6.1"/><path d="M20 5v6h-6"/>',
   unfreeze: '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M10 5v15" stroke-dasharray="3 2.6"/>',
 };

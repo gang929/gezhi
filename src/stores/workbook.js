@@ -99,6 +99,19 @@ function sanitizeNames(list) {
   return out;
 }
 
+// 存档 / 快照里的计算选项：只接受合法值，其余用默认
+function sanitizeCalc(input) {
+  const out = { mode: 'auto', iterate: false, maxIterations: 100, maxChange: 0.001 };
+  if (!input || typeof input !== 'object') return out;
+  if (input.mode === 'manual') out.mode = 'manual';
+  if (input.iterate === true) out.iterate = true;
+  const it = Number(input.maxIterations);
+  if (Number.isFinite(it)) out.maxIterations = clamp(Math.trunc(it), 1, 1000);
+  const mc = Number(input.maxChange);
+  if (Number.isFinite(mc) && mc >= 0) out.maxChange = mc;
+  return out;
+}
+
 export const DEFAULT_FONT = Object.freeze({ font: '', size: 13 });
 
 export const state = reactive({
@@ -108,6 +121,7 @@ export const state = reactive({
   defaultFont: { ...DEFAULT_FONT }, // 工作簿默认字体：单元格未显式指定字体 / 字号时使用
   customLists: [], // 用户自定义排序序列：数组的数组（内置序列见 core/sort.js CUSTOM_LISTS）
   names: [], // 定义名称：[{ name, refersTo }]（refersTo 为引用文本，如 工作表1!$A$1:$A$10 或 =0.1）
+  calc: { mode: 'auto', iterate: false, maxIterations: 100, maxChange: 0.001 }, // 计算选项：自动 / 手动计算、循环引用迭代计算
   updatedAt: 0,
   get cells() {
     return curSheet().cells;
@@ -209,15 +223,45 @@ export const clip = reactive({ data: null, sysText: null });
 function bookOf(override) {
   return state.sheets.map((s) => (override && override.id === s.id ? { name: s.name, cells: override.cells } : { name: s.name, cells: s.cells }));
 }
+function evalOpts(sheet) {
+  return {
+    sheet: sheet.name,
+    book: bookOf(),
+    hiddenRows: sheet.hiddenRows || {},
+    names: state.names,
+    iterate: state.calc.iterate,
+    maxIterations: state.calc.maxIterations,
+    maxChange: state.calc.maxChange,
+  };
+}
 function evalSheet(sheet) {
   if (!sheet) return {};
-  return evaluateWorkbook(sheet.cells, ROWS, COLS, { sheet: sheet.name, book: bookOf(), hiddenRows: sheet.hiddenRows || {}, names: state.names });
+  return evaluateWorkbook(sheet.cells, ROWS, COLS, evalOpts(sheet));
 }
+
+// 手动计算模式下的结果缓存：{ version, sheets: { [sheetId]: results } }。version 自增触发依赖刷新。
+// 切到手动计算时先存入当前结果，之后只有按 F9 / 「开始计算」才更新；切回自动计算时清空。
+const manualCalc = reactive({ version: 0, sheets: {} });
 
 export const results = computed(() => {
   const s = activeSheet();
   if (!s) return {};
-  return evaluateWorkbook(s.cells, ROWS, COLS, { sheet: s.name, book: bookOf(), hiddenRows: s.hiddenRows || {}, names: state.names });
+  if (state.calc.mode === 'manual') {
+    void manualCalc.version;
+    return manualCalc.sheets[s.id] || {};
+  }
+  return evalSheet(s);
+});
+
+// 当前表结果里的 #CIRC! 数量（状态栏提示循环引用）
+export const circularInfo = computed(() => {
+  const r = results.value;
+  let n = 0;
+  for (const k of Object.keys(r)) {
+    const c = r[k];
+    if (c && c.error === '#CIRC!') n++;
+  }
+  return n;
 });
 
 export const selBounds = computed(() => {
@@ -384,6 +428,7 @@ function snapshot() {
     activeSheetId: state.activeSheetId,
     defaultFont: state.defaultFont,
     customLists: state.customLists,
+    calc: state.calc,
   });
 }
 
@@ -395,6 +440,10 @@ function restore(json) {
   state.activeSheetId = snap.sheets.some((s) => s.id === snap.activeSheetId) ? snap.activeSheetId : (snap.sheets[0] && snap.sheets[0].id) || '';
   state.defaultFont = sanitizeDefaultFont(snap.defaultFont);
   state.customLists = sanitizeCustomLists(snap.customLists);
+  state.calc = sanitizeCalc(snap.calc);
+  manualCalc.sheets = {};
+  manualCalc.version++;
+  if (state.calc.mode === 'manual') recalcAll();
 }
 
 export function sanitizeDefaultFont(input) {
@@ -699,6 +748,7 @@ export function flushSave() {
         names: state.names,
         defaultFont: state.defaultFont,
         customLists: state.customLists,
+        calc: state.calc,
         updatedAt: state.updatedAt || Date.now(),
       })
     );
@@ -789,6 +839,9 @@ function bindLifecycle() {
 // 返回 'restored' | 'seeded' | 'reset'（存档损坏时回到示例）
 export function initWorkbook() {
   resetTransient();
+  state.calc = sanitizeCalc(null);
+  manualCalc.sheets = {};
+  manualCalc.version++;
   let broken = false;
   const ls = getStorage();
   const readJson = (key) => {
@@ -841,6 +894,8 @@ export function initWorkbook() {
       state.customLists = sanitizeCustomLists(saved.customLists);
       state.updatedAt = Number(saved.updatedAt) || Date.now();
       state.names = sanitizeNames(saved.names);
+      state.calc = sanitizeCalc(saved.calc);
+      if (state.calc.mode === 'manual') recalcAll(); // 手动模式：载入后先算出一次结果作为基准
       ui.savedAt = state.updatedAt;
       bindLifecycle();
       if (migrated) flushSave(); // 迁移结果立刻写成 v2
@@ -2114,6 +2169,80 @@ export function openTextToColumnsDialog() {
 export function closeTextToColumnsDialog() {
   if (!ui.t2cDialog) return false;
   ui.t2cDialog = false;
+  return true;
+}
+
+// 重算全部工作表并写入手动缓存；返回 { iterations, converged }（各表取最大迭代次数，全部收敛才算收敛）
+function recalcAll() {
+  const info = { iterations: 0, converged: true };
+  for (const s of state.sheets) {
+    const res = evalSheet(s);
+    const meta = res && res.__calc;
+    if (meta) {
+      info.iterations = Math.max(info.iterations, meta.iterations);
+      info.converged = info.converged && meta.converged;
+    }
+    manualCalc.sheets[s.id] = res;
+  }
+  manualCalc.version++;
+  return info;
+}
+
+// 切换自动 / 手动计算（可撤销）。切到手动时保留当前结果；切回自动时清空手动缓存。
+export function setCalcMode(mode) {
+  const next = mode === 'manual' ? 'manual' : 'auto';
+  if (state.calc.mode === next) return false;
+  if (next === 'manual') {
+    manualCalc.sheets = {};
+    for (const s of state.sheets) manualCalc.sheets[s.id] = evalSheet(s);
+    manualCalc.version++;
+  }
+  transact(() => {
+    state.calc.mode = next;
+  });
+  if (next === 'auto') {
+    manualCalc.sheets = {};
+    manualCalc.version++;
+  }
+  return true;
+}
+
+// F9 /「开始计算」：手动模式下重算所有工作表并刷新结果；自动模式下结果本来实时更新，仅提示。
+export function recalcNow() {
+  if (state.calc.mode !== 'manual') {
+    toast('已重新计算');
+    return { iterations: 0, converged: true };
+  }
+  const info = recalcAll();
+  if (info.iterations > 1) toast(info.converged ? `已重新计算（迭代 ${info.iterations} 次收敛）` : `已重新计算（已迭代 ${info.iterations} 次，尚未收敛）`);
+  else toast('已重新计算');
+  return info;
+}
+
+// 开启 / 关闭迭代计算（可撤销）：开启后循环引用用上一轮的值迭代，直到最大误差或最大迭代次数。
+export function setIterativeCalc(enabled) {
+  const next = enabled === true;
+  if (state.calc.iterate === next) return false;
+  transact(() => {
+    state.calc.iterate = next;
+  });
+  if (state.calc.mode === 'manual') recalcAll();
+  return true;
+}
+
+// 设置迭代次数 / 最大误差（可撤销）
+export function setCalcLimit(field, value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return false;
+  let v;
+  if (field === 'maxIterations') v = clamp(Math.trunc(n), 1, 1000);
+  else if (field === 'maxChange') v = Math.max(0, n);
+  else return false;
+  if (state.calc[field] === v) return false;
+  transact(() => {
+    state.calc[field] = v;
+  });
+  if (state.calc.mode === 'manual') recalcAll();
   return true;
 }
 

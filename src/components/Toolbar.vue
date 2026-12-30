@@ -62,6 +62,11 @@ import {
   openTextToColumnsDialog,
   openSeriesDialog,
   openNamesDialog,
+  toast,
+  setCalcMode,
+  recalcNow,
+  setIterativeCalc,
+  setCalcLimit,
   openCellsDialog,
   flashFill,
 } from '../stores/workbook.js';
@@ -283,6 +288,23 @@ function doOpenSeries() {
 function doOpenNames() {
   openPanel.value = null;
   openNamesDialog();
+}
+// 计算选项：自动 / 手动计算、开始计算（F9）、迭代计算
+function doSetCalcMode(mode) {
+  openPanel.value = null;
+  if (setCalcMode(mode)) toast(mode === 'manual' ? '已切换到手动计算（按 F9 重新计算）' : '已切换到自动计算');
+}
+function doRecalc() {
+  openPanel.value = null;
+  recalcNow();
+}
+function doToggleIterate() {
+  const on = !state.calc.iterate;
+  setIterativeCalc(on);
+  toast(on ? '已启用迭代计算' : '已关闭迭代计算');
+}
+function doSetCalcLimit(field, value) {
+  setCalcLimit(field, value);
 }
 function doFlashFill() {
   openPanel.value = null;
@@ -1467,6 +1489,74 @@ watch(activeKey, () => {
         @mousedown.prevent
         @click="doOpenNames"
       ><Icon name="nameManager" :size="16" /><span>名称管理器</span></button>
+
+      <!-- 计算选项：自动 / 手动计算、开始计算（F9）、循环引用迭代计算 -->
+      <div class="relative">
+        <button
+          type="button"
+          class="fmt-btn tb-calc-btn"
+          :class="{ 'is-open': openPanel === 'calc' }"
+          title="计算选项：自动 / 手动计算、开始计算（F9）、迭代计算"
+          aria-label="计算选项"
+          aria-haspopup="true"
+          :aria-expanded="openPanel === 'calc'"
+          @mousedown.prevent
+          @click="togglePanel('calc')"
+        >
+          <Icon name="calc" :size="16" />
+          <span>计算选项</span>
+          <Icon name="chevronDown" :size="14" :stroke="2" />
+        </button>
+        <div v-if="openPanel === 'calc'" class="tb-panel tb-calc-panel" role="group" aria-label="计算选项">
+          <button type="button" class="fmt-item tb-calc-auto" @mousedown.prevent @click="doSetCalcMode('auto')">
+            <span class="tb-menu-ico"><Icon v-if="state.calc.mode === 'auto'" name="check" :size="16" /></span>
+            <span class="flex-1 text-left">自动计算</span>
+          </button>
+          <button type="button" class="fmt-item tb-calc-manual" @mousedown.prevent @click="doSetCalcMode('manual')">
+            <span class="tb-menu-ico"><Icon v-if="state.calc.mode === 'manual'" name="check" :size="16" /></span>
+            <span class="flex-1 text-left">手动计算</span>
+          </button>
+          <div class="tb-panel-rule" aria-hidden="true"></div>
+          <button type="button" class="fmt-item tb-recalc-btn" @mousedown.prevent @click="doRecalc">
+            <span class="tb-menu-ico"><Icon name="recalc" :size="16" /></span>
+            <span class="flex-1 text-left">开始计算</span>
+            <span class="text-12px text-muted">F9</span>
+          </button>
+          <div class="tb-panel-rule" aria-hidden="true"></div>
+          <button type="button" class="fmt-item tb-calc-iter" @mousedown.prevent @click="doToggleIterate">
+            <span class="tb-menu-ico"><Icon v-if="state.calc.iterate" name="check" :size="16" /></span>
+            <span class="flex-1 text-left">启用迭代计算</span>
+          </button>
+          <div v-if="state.calc.iterate" class="tb-calc-iter-opts">
+            <label>
+              <span>最多迭代次数</span>
+              <input
+                type="number"
+                class="tb-calc-maxiter"
+                min="1"
+                max="1000"
+                step="1"
+                :value="state.calc.maxIterations"
+                aria-label="最多迭代次数"
+                @change="doSetCalcLimit('maxIterations', $event.target.value)"
+              />
+            </label>
+            <label>
+              <span>最大误差</span>
+              <input
+                type="number"
+                class="tb-calc-maxchange"
+                min="0"
+                step="0.001"
+                :value="state.calc.maxChange"
+                aria-label="最大误差"
+                @change="doSetCalcLimit('maxChange', $event.target.value)"
+              />
+            </label>
+          </div>
+          <div class="tb-calc-hint">手动计算：修改后按 F9 或「开始计算」刷新结果。迭代计算：循环引用处用上一轮的值继续计算，直到变化不超过最大误差或达到最多迭代次数。</div>
+        </div>
+      </div>
 
       <!-- 数据整理：删除重复项 / 分列 / 快速填充 / 序列 / 插入删除单元格 -->
       <div class="relative">

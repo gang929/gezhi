@@ -17,7 +17,7 @@ import TextToColumnsDialog from './components/TextToColumnsDialog.vue';
 import SeriesDialog from './components/SeriesDialog.vue';
 import NameManagerDialog from './components/NameManagerDialog.vue';
 import CellsShiftDialog from './components/CellsShiftDialog.vue';
-import { ui, find, openFind, closeFind, openFormatDialog, toggleAutoFilter, flashFill } from './stores/workbook.js';
+import { ui, find, openFind, closeFind, openFormatDialog, toggleAutoFilter, flashFill, recalcNow } from './stores/workbook.js';
 import { focusGrid, dismissPanels, focusNameBox } from './core/bridge.js';
 
 // 是否是可输入文本的控件：文本类 INPUT、TEXTAREA、contenteditable。
@@ -47,6 +47,13 @@ function onWindowKeydown(e) {
 
   const rawKey = typeof e.key === 'string' ? e.key : '';
   const key = rawKey.length === 1 ? rawKey.toLowerCase() : rawKey;
+
+  // F9：重新计算（手动计算模式下刷新结果；正在单元格 / 公式栏编辑文本时不触发）
+  if (key === 'F9' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !editingText) {
+    e.preventDefault();
+    recalcNow();
+    return;
+  }
 
   // Ctrl+1：打开「设置单元格格式」对话框；焦点在行内编辑器 / 公式栏 / 名称框里时同样生效
   if (key === '1' && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {

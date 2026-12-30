@@ -15,16 +15,16 @@ function createEvaluator(cells, rows, cols, opts = {}) {
   const selfName = typeof opts.sheet === 'string' ? opts.sheet.toLowerCase() : '';
   const states = new Map(); // cells 对象 -> { cells, cache, stack }
 
-  function stateOf(cellsObj) {
+  function stateOf(cellsObj, name) {
     let st = states.get(cellsObj);
     if (!st) {
-      st = { cells: cellsObj, cache: new Map(), stack: new Set() };
+      st = { cells: cellsObj, cache: new Map(), stack: new Set(), name: name || '' };
       states.set(cellsObj, st);
     }
     return st;
   }
 
-  const baseState = stateOf(cells);
+  const baseState = stateOf(cells, opts.sheet || '');
 
   // 解析引用前面的工作表名：空 -> 公式所在表（cur）；否则按名称（不区分大小写）在当前工作簿里找；找不到返回 null（→ #REF!）
   function resolveSheet(sheetName, cur) {
@@ -33,7 +33,7 @@ function createEvaluator(cells, rows, cols, opts = {}) {
     if (selfName && n === selfName) return baseState;
     if (book) {
       const hit = book.find((s) => s && typeof s.name === 'string' && s.name.toLowerCase() === n);
-      if (hit) return stateOf(hit.cells || {});
+      if (hit) return stateOf(hit.cells || {}, hit.name);
     } else if (!selfName && n === '') {
       return baseState;
     }
@@ -60,7 +60,12 @@ function createEvaluator(cells, rows, cols, opts = {}) {
     }
 
     if (typeof raw === 'string' && raw[0] === '=') {
-      if (target.stack.has(key)) return errVal(ERR.CIRC); // 循环引用（含跨表）
+      if (target.stack.has(key)) {
+        if (!opts.iterate) return errVal(ERR.CIRC); // 循环引用（含跨表）
+        const seedSheet = opts.seed && opts.seed[String(target.name || '').toLowerCase()];
+        const sv = seedSheet && typeof seedSheet.get === 'function' ? seedSheet.get(key) : undefined;
+        return typeof sv === 'number' && Number.isFinite(sv) ? sv : 0;
+      }
       target.stack.add(key);
       let v;
       try {
@@ -498,8 +503,11 @@ export function evaluateWorkbook(cells, rows, cols, opts) {
     .filter(Boolean)
     .sort((a, b) => a.r - b.r || a.c - b.c);
 
-  const runPass = (spillMaps) => {
-    const { getCell } = createEvaluator(cells, rows, cols, spillMaps ? { ...baseOpts, spillMaps } : baseOpts);
+  const runPass = (spillMaps, seed) => {
+    const eopts = { ...baseOpts };
+    if (spillMaps) eopts.spillMaps = spillMaps;
+    if (seed) eopts.seed = seed;
+    const { getCell } = createEvaluator(cells, rows, cols, eopts);
     const results = {};
     const spilled = new Set();
     const maps = {};
@@ -560,15 +568,49 @@ export function evaluateWorkbook(cells, rows, cols, opts) {
     return { results, maps };
   };
 
-  // 最多跑 4 轮：上一轮得到的溢出格值供下一轮引用（如 =B2+1、=B2:B4+1 读到别的公式的溢出结果）
-  let out = runPass(null);
-  for (let pass = 0; pass < 3; pass++) {
-    const next = runPass(out.maps);
-    const same = JSON.stringify(sigOf(next.maps, sheetKey)) === JSON.stringify(sigOf(out.maps, sheetKey));
-    out = same ? out : next;
-    if (same) break;
+  const calcOnce = (seed) => {
+    // 最多跑 4 轮：上一轮得到的溢出格值供下一轮引用（如 =B2+1、=B2:B4+1 读到别的公式的溢出结果）
+    let out = runPass(null, seed);
+    for (let pass = 0; pass < 3; pass++) {
+      const next = runPass(out.maps, seed);
+      const same = JSON.stringify(sigOf(next.maps, sheetKey)) === JSON.stringify(sigOf(out.maps, sheetKey));
+      out = same ? out : next;
+      if (same) break;
+    }
+    return out.results;
+  };
+
+  if (!baseOpts.iterate) return calcOnce(null);
+
+  // 迭代计算：循环引用处用上一轮的值（首轮 0）代替 #CIRC!，直到相邻两轮的最大变化不超过 maxChange 或达到最大次数。
+  // 返回值的不可枚举属性 __calc = { iterations, converged } 供界面提示迭代情况。
+  const maxIter = Math.min(1000, Math.max(1, Math.trunc(Number(baseOpts.maxIterations)) || 100));
+  const maxChange = Number.isFinite(Number(baseOpts.maxChange)) ? Math.abs(Number(baseOpts.maxChange)) : 0.001;
+  let seed = null;
+  let results = null;
+  let iterations = 0;
+  let converged = false;
+  for (let it = 0; it < maxIter; it++) {
+    results = calcOnce(seed);
+    iterations = it + 1;
+    const next = new Map();
+    for (const k of Object.keys(results)) {
+      const r = results[k];
+      next.set(k, r && !r.error && typeof r.value === 'number' && Number.isFinite(r.value) ? r.value : 0);
+    }
+    if (seed) {
+      const prev = seed[sheetKey];
+      let diff = 0;
+      for (const [k, v] of next) diff = Math.max(diff, Math.abs(v - (prev.get(k) || 0)));
+      if (diff <= maxChange) {
+        converged = true;
+        break;
+      }
+    }
+    seed = { [sheetKey]: next };
   }
-  return out.results;
+  Object.defineProperty(results, '__calc', { value: { iterations, converged }, enumerable: false });
+  return results;
 }
 
 // 溢出地图签名（用于判断多轮求值是否稳定）
