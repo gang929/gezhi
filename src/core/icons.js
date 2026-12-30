@@ -101,5 +101,6 @@ export const iconPaths = {
   freezeRow: '<path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3H3z" fill="currentColor" stroke="none" opacity=".28"/><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M9 10v10"/>',
   freezeCol: '<path d="M3 7a2 2 0 0 1 2-2h5v15H3z" fill="currentColor" stroke="none" opacity=".28"/><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M10 5v15M10 10.5h11"/>',
   freezePane: '<path d="M3 7a2 2 0 0 1 2-2h5v5H3z" fill="currentColor" stroke="none" opacity=".28"/><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M10 5v15M10 10h11"/>',
+  nameManager: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h4M7 13h4M7 17h4"/><path d="M15 9v8M13 12l2-3 2 3" />',
   unfreeze: '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M10 5v15" stroke-dasharray="3 2.6"/>',
 };

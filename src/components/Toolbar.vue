@@ -1466,7 +1466,7 @@ watch(activeKey, () => {
         aria-label="名称管理器"
         @mousedown.prevent
         @click="doOpenNames"
-      ><Icon name="function" :size="16" /><span>名称管理器</span></button>
+      ><Icon name="nameManager" :size="16" /><span>名称管理器</span></button>
 
       <!-- 数据整理：删除重复项 / 分列 / 快速填充 / 序列 / 插入删除单元格 -->
       <div class="relative">

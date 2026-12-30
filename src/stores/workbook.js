@@ -81,6 +81,24 @@ function curSheet() {
   return activeSheet() || { cells: EMPTY_MAP, colWidths: EMPTY_MAP };
 }
 
+// 存档里的定义名称：只保留名称合法、引用非空、同名的第一条
+function sanitizeNames(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const n of list) {
+    if (!n || typeof n !== 'object') continue;
+    const name = String(n.name ?? '').trim();
+    const refersTo = String(n.refersTo ?? '').trim();
+    if (!name || !refersTo) continue;
+    const k = name.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({ name, refersTo });
+  }
+  return out;
+}
+
 export const DEFAULT_FONT = Object.freeze({ font: '', size: 13 });
 
 export const state = reactive({
@@ -822,6 +840,7 @@ export function initWorkbook() {
       state.defaultFont = sanitizeDefaultFont(saved.defaultFont);
       state.customLists = sanitizeCustomLists(saved.customLists);
       state.updatedAt = Number(saved.updatedAt) || Date.now();
+      state.names = sanitizeNames(saved.names);
       ui.savedAt = state.updatedAt;
       bindLifecycle();
       if (migrated) flushSave(); // 迁移结果立刻写成 v2
