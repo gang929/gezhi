@@ -624,8 +624,8 @@ const moveHandleStyle = computed(() => {
   const frow = b.r1 < fr.value;
   const fcol = b.c1 < fc.value;
   return {
-    left: offsets.value[b.c1] + (fcol ? view.left : 0) - 7 + 'px',
-    top: rowOffsets.value[b.r1] + (frow ? view.top : 0) - 7 + 'px',
+    left: offsets.value[b.c1] + (fcol ? view.left : 0) - 9 + 'px',
+    top: rowOffsets.value[b.r1] + (frow ? view.top : 0) - 9 + 'px',
   };
 });
 const movePreviewBoxes = computed(() => {
