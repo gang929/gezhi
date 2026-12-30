@@ -685,6 +685,7 @@ const activeBoxes = computed(() => {
 const antsBoxes = computed(() => {
   const d = clip.data;
   if (!d) return [];
+  if (d.sheetId && d.sheetId !== state.activeSheetId) return []; // 切到其他工作表时不显示来源表的复制虚框
   const vr = visibleRows.value;
   const vc = visibleCols.value;
   const rowHit = d.r1 <= vr.frozenLast || (d.r1 <= vr.last + 2 && d.r2 >= vr.first - 2);

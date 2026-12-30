@@ -3839,7 +3839,8 @@ export function copySelection(cut = false) {
     matrix.push(row);
     text.push(line);
   }
-  const data = { r1, c1, r2, c2, cells: matrix };
+  // sheetId：复制来源工作表，流动虚线只在来源表上显示（切到别的表不画，切回来还在）
+  const data = { sheetId: state.activeSheetId, r1, c1, r2, c2, cells: matrix };
   clip.data = data;
   clip.sysText = null;
   ui.clipboardActive = true;
