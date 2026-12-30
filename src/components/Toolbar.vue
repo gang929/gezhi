@@ -559,6 +559,7 @@ watch(activeKey, () => {
 
 <template>
   <div ref="rootEl" class="toolbar" role="toolbar" aria-label="格式工具栏">
+    <!-- ===== 撤销 / 重做 ===== -->
     <!-- 撤销 / 重做 -->
     <button type="button" class="icon-btn" title="撤销 (Ctrl+Z)" aria-label="撤销" :disabled="!history.canUndo" @mousedown.prevent @click="doUndo">
       <Icon name="undo" />
@@ -569,168 +570,371 @@ watch(activeKey, () => {
 
     <span class="tb-sep" aria-hidden="true"></span>
 
-    <!-- 查找与替换：打开 / 关闭公式栏与网格之间的查找栏 -->
+    <!-- ===== 剪贴板：粘贴、格式刷 ===== -->
+    <!-- 粘贴：选择性粘贴 -->
+    <div class="relative">
+      <button
+        type="button"
+        class="icon-btn tb-paste-btn"
+        :class="{ 'is-open': openPanel === 'paste' }"
+        title="粘贴 / 选择性粘贴"
+        aria-label="粘贴"
+        aria-haspopup="true"
+        :aria-expanded="openPanel === 'paste'"
+        @mousedown.prevent
+        @click="togglePanel('paste')"
+      >
+        <span class="text-13px font-600 leading-none">粘贴</span>
+        <Icon name="chevronDown" :size="12" :stroke="2" />
+      </button>
+      <div v-if="openPanel === 'paste'" class="tb-panel tb-paste-panel" role="group" aria-label="选择性粘贴">
+        <button type="button" class="fmt-item tb-paste-all" @mousedown.prevent @click="doPasteSpecial('all')">全部粘贴</button>
+        <button type="button" class="fmt-item tb-paste-values" @mousedown.prevent @click="doPasteSpecial('values')">只粘贴值</button>
+        <button type="button" class="fmt-item tb-paste-formulas" @mousedown.prevent @click="doPasteSpecial('formulas')">只粘贴公式</button>
+        <button type="button" class="fmt-item tb-paste-formats" @mousedown.prevent @click="doPasteSpecial('formats')">只粘贴格式</button>
+        <button type="button" class="fmt-item tb-paste-transpose" @mousedown.prevent @click="doPasteSpecial('all', { transpose: true })">转置粘贴</button>
+        <button type="button" class="fmt-item tb-paste-colw" @mousedown.prevent @click="doPasteSpecial('colWidths')">粘贴列宽</button>
+        <button type="button" class="fmt-item tb-paste-link" @mousedown.prevent @click="doPasteSpecial('link')">粘贴链接</button>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
+        <label class="tb-paste-row">
+          <span>运算</span>
+          <select v-model="pasteOp" class="tb-paste-op" aria-label="粘贴运算">
+            <option value="none">无</option>
+            <option value="add">加</option>
+            <option value="subtract">减</option>
+            <option value="multiply">乘</option>
+            <option value="divide">除</option>
+          </select>
+        </label>
+        <label class="tb-paste-row">
+          <input v-model="pasteSkip" class="tb-paste-skip" type="checkbox" />
+          <span>跳过空单元格</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- 格式刷：单击用一次，双击锁定 -->
     <button
       type="button"
-      class="icon-btn find-toggle"
-      :class="{ 'icon-btn-on': find.open }"
-      title="查找与替换（Ctrl+F / Ctrl+H）"
-      aria-label="查找与替换"
-      :aria-pressed="find.open"
+      class="icon-btn tb-format-painter"
+      :class="{ 'icon-btn-on': !!ui.formatPainter }"
+      :title="ui.formatPainter ? '取消格式刷 (Esc)' : '格式刷（双击锁定连续使用）'"
+      aria-label="格式刷"
+      :aria-pressed="!!ui.formatPainter"
       @mousedown.prevent
-      @click="onFindClick"
+      @click="doFormatPainter($event)"
     >
-      <Icon name="search" />
+      <Icon name="paint" :size="16" />
     </button>
 
     <span class="tb-sep" aria-hidden="true"></span>
 
-    <!-- 排序与筛选 -->
+    <!-- ===== 字体：字体字号、字形、边框、填充色、文字颜色 ===== -->
+    <!-- 字体与字号 -->
     <div class="relative">
       <button
         type="button"
-        class="fmt-btn tb-sort-btn"
-        :class="{ 'is-open': openPanel === 'sort', 'icon-btn-on': hasFilter }"
-        title="排序与筛选"
-        aria-label="排序与筛选"
+        class="fmt-btn tb-font-btn"
+        :class="{ 'is-open': openPanel === 'font' }"
+        title="字体与字号"
+        aria-label="字体与字号"
         aria-haspopup="true"
-        :aria-expanded="openPanel === 'sort'"
+        :aria-expanded="openPanel === 'font'"
         @mousedown.prevent
-        @click="togglePanel('sort')"
+        @click="togglePanel('font')"
       >
-        <span>排序筛选</span>
+        <span class="tb-font-label">
+          <span class="truncate max-w-90px">{{ fontLabel }}</span>
+          <span class="text-12px text-muted tabular-nums">{{ currentSize }}</span>
+        </span>
         <Icon name="chevronDown" :size="14" :stroke="2" />
       </button>
-      <div v-if="openPanel === 'sort'" class="tb-panel tb-sort-panel min-w-240px" role="group" aria-label="排序与筛选">
-        <button type="button" class="fmt-item tb-sort-asc" @mousedown.prevent @click="doSort('asc')">
-          <span class="flex-1 text-left">升序排序</span>
-        </button>
-        <button type="button" class="fmt-item tb-sort-desc" @mousedown.prevent @click="doSort('desc')">
-          <span class="flex-1 text-left">降序排序</span>
-        </button>
-        <button type="button" class="fmt-item tb-sort-custom" @mousedown.prevent @click="doOpenSortDialog">
-          <span class="flex-1 text-left">自定义排序…</span>
-        </button>
-        <div class="tb-panel-rule" aria-hidden="true"></div>
-        <button type="button" class="fmt-item tb-auto-filter" :class="{ 'is-on': hasFilter }" @mousedown.prevent @click="doToggleFilter">
-          <span class="flex-1 text-left">{{ hasFilter ? '清除筛选' : '开启自动筛选' }}</span>
-          <span class="text-12px text-muted">Ctrl+Shift+L</span>
-        </button>
-        <button type="button" class="fmt-item tb-adv-filter" @mousedown.prevent @click="doOpenAdvFilter">
-          <span class="flex-1 text-left">高级筛选…</span>
+      <div v-if="openPanel === 'font'" class="tb-panel tb-font-panel" role="group" aria-label="字体与字号">
+        <div class="tb-font-col" role="listbox" aria-label="字体">
+          <button
+            type="button"
+            class="fmt-item tb-font-item"
+            :class="{ 'is-on': currentFont === '' }"
+            role="option"
+            :aria-selected="currentFont === ''"
+            @mousedown.prevent
+            @click="pickFont('')"
+          >
+            <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="currentFont === ''" name="check" :size="15" :stroke="2.2" /></span>
+            <span class="flex-1 text-left">默认</span>
+          </button>
+          <button
+            v-for="f in FONT_FAMILIES"
+            :key="f"
+            type="button"
+            class="fmt-item tb-font-item"
+            :class="{ 'is-on': currentFont === f }"
+            role="option"
+            :aria-selected="currentFont === f"
+            :style="{ fontFamily: f }"
+            @mousedown.prevent
+            @click="pickFont(f)"
+          >
+            <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="currentFont === f" name="check" :size="15" :stroke="2.2" /></span>
+            <span class="flex-1 text-left">{{ f }}</span>
+          </button>
+          <div class="tb-panel-rule" aria-hidden="true"></div>
+          <button type="button" class="fmt-item tb-font-item tb-font-default" @mousedown.prevent @click="useAsDefaultFont">
+            <span class="flex-1 text-left">设为默认字体</span>
+          </button>
+          <button type="button" class="fmt-item tb-font-item tb-font-reset" @mousedown.prevent @click="resetDefaultFont">
+            <span class="flex-1 text-left">恢复默认字体</span>
+          </button>
+        </div>
+        <div class="tb-font-col tb-font-size-col" role="listbox" aria-label="字号">
+          <button
+            v-for="n in FONT_SIZES"
+            :key="n"
+            type="button"
+            class="fmt-item tb-font-item tb-font-size"
+            :class="{ 'is-on': currentSize === n }"
+            role="option"
+            :aria-selected="currentSize === n"
+            @mousedown.prevent
+            @click="pickSize(n)"
+          >
+            <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="currentSize === n" name="check" :size="15" :stroke="2.2" /></span>
+            <span class="flex-1 text-left tabular-nums">{{ n }}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 字形 -->
+    <button type="button" class="icon-btn" :class="{ 'icon-btn-on': style.bold }" title="加粗 (Ctrl+B)" aria-label="加粗" :aria-pressed="!!style.bold" @mousedown.prevent @click="toggleBold">
+      <Icon name="bold" :stroke="2.2" />
+    </button>
+    <button type="button" class="icon-btn" :class="{ 'icon-btn-on': style.italic }" title="斜体 (Ctrl+I)" aria-label="斜体" :aria-pressed="!!style.italic" @mousedown.prevent @click="toggleItalic">
+      <Icon name="italic" />
+    </button>
+    <button type="button" class="icon-btn" :class="{ 'icon-btn-on': style.underline }" title="下划线 (Ctrl+U)" aria-label="下划线" :aria-pressed="!!style.underline" @mousedown.prevent @click="toggleUnderline">
+      <Icon name="underline" />
+    </button>
+    <button type="button" class="icon-btn tb-strike" :class="{ 'icon-btn-on': style.strike }" title="删除线" aria-label="删除线" :aria-pressed="!!style.strike" @mousedown.prevent @click="toggleStrike">
+      <span class="glyph-strike text-15px font-600 leading-none">S</span>
+    </button>
+    <button type="button" class="icon-btn tb-super" :class="{ 'icon-btn-on': style.script === 'super' }" title="上标" aria-label="上标" :aria-pressed="style.script === 'super'" @mousedown.prevent @click="toggleScript('super')">
+      <span class="text-15px font-600 leading-none">x<sup class="text-10px">2</sup></span>
+    </button>
+    <button type="button" class="icon-btn tb-sub" :class="{ 'icon-btn-on': style.script === 'sub' }" title="下标" aria-label="下标" :aria-pressed="style.script === 'sub'" @mousedown.prevent @click="toggleScript('sub')">
+      <span class="text-15px font-600 leading-none">x<sub class="text-10px">2</sub></span>
+    </button>
+    <button type="button" class="icon-btn tb-size-up" title="增大字号" aria-label="增大字号" @mousedown.prevent @click="bumpSize(1)">
+      <span class="text-14px font-600 leading-none">A+</span>
+    </button>
+    <button type="button" class="icon-btn tb-size-down" title="减小字号" aria-label="减小字号" @mousedown.prevent @click="bumpSize(-1)">
+      <span class="text-14px font-600 leading-none">A−</span>
+    </button>
+
+    <!-- 单元格边框 -->
+    <div class="relative">
+      <button
+        type="button"
+        class="fmt-btn tb-border-btn"
+        :class="{ 'is-open': openPanel === 'border', 'icon-btn-on': borderPainting }"
+        title="单元格边框"
+        aria-label="单元格边框"
+        aria-haspopup="true"
+        :aria-expanded="openPanel === 'border'"
+        @mousedown.prevent
+        @click="togglePanel('border')"
+      >
+        <span class="inline-flex items-center gap-5px">
+          <span class="tb-border-glyph inline-block w-13px h-13px border-2 border-solid border-current rounded-2px"></span>
+          <span>边框</span>
+        </span>
+        <Icon name="chevronDown" :size="14" :stroke="2" />
+      </button>
+      <div v-if="openPanel === 'border'" class="tb-panel tb-border-panel" role="group" aria-label="单元格边框">
+        <div class="tb-border-row">
+          <label class="text-12px text-muted w-34px" for="tb-border-line">线型</label>
+          <select id="tb-border-line" v-model="borderLine" class="tb-border-select flex-1">
+            <option v-for="l in BORDER_LINES" :key="l.id" :value="l.id">{{ l.label }}</option>
+          </select>
+        </div>
+        <div class="tb-border-row">
+          <span class="text-12px text-muted w-34px">颜色</span>
+          <button
+            v-for="c in BORDER_COLORS"
+            :key="c"
+            type="button"
+            class="tb-border-color w-18px h-18px rounded-4px border border-solid border-black/10"
+            :class="{ 'is-on': borderColor === c }"
+            :style="{ background: c }"
+            :title="'边框颜色 ' + c"
+            :aria-label="'边框颜色 ' + c"
+            :aria-pressed="borderColor === c"
+            @mousedown.prevent
+            @click="borderColor = c"
+          ></button>
+        </div>
+        <div class="tb-border-presets">
+          <button type="button" class="fmt-item tb-border-all" @mousedown.prevent @click="applyBorder('all')">全部边框</button>
+          <button type="button" class="fmt-item tb-border-outer" @mousedown.prevent @click="applyBorder('outer')">外侧框线</button>
+          <button type="button" class="fmt-item tb-border-none" @mousedown.prevent @click="applyBorder('none')">无边框</button>
+          <button type="button" class="fmt-item tb-border-top" @mousedown.prevent @click="applyBorder('top')">上边框</button>
+          <button type="button" class="fmt-item tb-border-bottom" @mousedown.prevent @click="applyBorder('bottom')">下边框</button>
+          <button type="button" class="fmt-item tb-border-left" @mousedown.prevent @click="applyBorder('left')">左边框</button>
+          <button type="button" class="fmt-item tb-border-right" @mousedown.prevent @click="applyBorder('right')">右边框</button>
+          <button type="button" class="fmt-item tb-diag-up" @mousedown.prevent @click="applyBorder('diagUp')">斜线上</button>
+          <button type="button" class="fmt-item tb-diag-down" @mousedown.prevent @click="applyBorder('diagDown')">斜线下</button>
+          <button type="button" class="fmt-item tb-diag-none" @mousedown.prevent @click="applyBorder('diagNone')">清除斜线</button>
+        </div>
+        <button type="button" class="fmt-item tb-border-paint" :class="{ 'is-on': borderPainting }" :aria-pressed="borderPainting" @mousedown.prevent @click="toggleBorderPaint">
+          <span>{{ borderPainting ? '绘制边框（进行中，点击退出）' : '绘制边框' }}</span>
         </button>
       </div>
     </div>
 
-    <button
-      type="button"
-      class="fmt-btn tb-dv-btn"
-      title="数据验证"
-      aria-label="数据验证"
-      @mousedown.prevent
-      @click="doOpenDataValidation"
-    ><span>数据验证</span></button>
-
-    <!-- 数据整理：删除重复项 / 分列 / 快速填充 / 序列 / 插入删除单元格 -->
+    <!-- 填充颜色 -->
     <div class="relative">
       <button
         type="button"
-        class="fmt-btn tb-clean-btn"
-        :class="{ 'is-open': openPanel === 'clean' }"
-        title="数据整理"
-        aria-label="数据整理"
+        class="icon-btn"
+        :class="{ 'is-open': openPanel === 'fill' }"
+        title="填充颜色"
+        aria-label="填充颜色"
         aria-haspopup="true"
-        :aria-expanded="openPanel === 'clean'"
+        :aria-expanded="openPanel === 'fill'"
         @mousedown.prevent
-        @click="togglePanel('clean')"
+        @click="togglePanel('fill')"
       >
-        <span>数据整理</span>
-        <Icon name="chevronDown" :size="14" :stroke="2" />
+        <span class="glyph" aria-hidden="true">
+          <span class="glyph-icon"><Icon name="paint" :size="16" /></span>
+          <i class="glyph-bar glyph-bar-outline" :style="{ background: fillColor }"></i>
+        </span>
       </button>
-      <div v-if="openPanel === 'clean'" class="tb-panel tb-clean-panel min-w-240px" role="group" aria-label="数据整理">
-        <button type="button" class="fmt-item tb-dup-btn" @mousedown.prevent @click="doOpenDup">
-          <span class="flex-1 text-left">删除重复项…</span>
+      <div v-if="openPanel === 'fill'" class="tb-panel swatch-panel" role="group" aria-label="填充颜色">
+        <button
+          v-for="c in FILL_COLORS"
+          :key="c"
+          type="button"
+          class="swatch"
+          :style="{ background: c }"
+          :title="c"
+          :aria-label="'填充颜色 ' + c"
+          @mousedown.prevent
+          @click="pickColor('fill', c === '#ffffff' ? null : c)"
+        >
+          <Icon v-if="style.fill === c || (!style.fill && c === '#ffffff')" name="check" :size="15" :stroke="2.4" :style="{ color: c === '#ffffff' ? '#0e5c46' : '#1b2a23' }" />
         </button>
-        <button type="button" class="fmt-item tb-t2c-btn" @mousedown.prevent @click="doOpenT2C">
-          <span class="flex-1 text-left">分列…</span>
+        <button type="button" class="swatch swatch-none" title="无填充" aria-label="无填充" @mousedown.prevent @click="pickColor('fill', null)">
+          <Icon name="close" :size="15" :stroke="2.2" />
         </button>
-        <button type="button" class="fmt-item tb-flash-btn" @mousedown.prevent @click="doFlashFill">
-          <span class="flex-1 text-left">快速填充</span>
-          <span class="text-12px text-muted">Ctrl+E</span>
+      </div>
+    </div>
+
+    <!-- 文字颜色 -->
+    <div class="relative">
+      <button
+        type="button"
+        class="icon-btn"
+        :class="{ 'is-open': openPanel === 'color' }"
+        title="文字颜色"
+        aria-label="文字颜色"
+        aria-haspopup="true"
+        :aria-expanded="openPanel === 'color'"
+        @mousedown.prevent
+        @click="togglePanel('color')"
+      >
+        <span class="glyph" aria-hidden="true">
+          <span class="glyph-a">A</span>
+          <i class="glyph-bar" :style="{ background: textColor }"></i>
+        </span>
+      </button>
+      <div v-if="openPanel === 'color'" class="tb-panel swatch-panel" role="group" aria-label="文字颜色">
+        <button
+          v-for="c in TEXT_COLORS"
+          :key="c"
+          type="button"
+          class="swatch"
+          :style="{ background: c }"
+          :title="c"
+          :aria-label="'文字颜色 ' + c"
+          @mousedown.prevent
+          @click="pickColor('color', c === '#1b2a23' ? null : c)"
+        >
+          <Icon v-if="style.color === c || (!style.color && c === '#1b2a23')" name="check" :size="15" :stroke="2.4" :style="{ color: c === '#ffffff' || c === '#f2b84b' ? '#1b2a23' : '#fff' }" />
         </button>
-        <button type="button" class="fmt-item tb-series-btn" @mousedown.prevent @click="doOpenSeries">
-          <span class="flex-1 text-left">序列…</span>
-        </button>
-        <div class="tb-panel-rule" aria-hidden="true"></div>
-        <button type="button" class="fmt-item tb-ins-cells-btn" @mousedown.prevent @click="doOpenCellsDialog('insert')">
-          <span class="flex-1 text-left">插入单元格…</span>
-        </button>
-        <button type="button" class="fmt-item tb-del-cells-btn" @mousedown.prevent @click="doOpenCellsDialog('delete')">
-          <span class="flex-1 text-left">删除单元格…</span>
+        <button type="button" class="swatch swatch-none" title="默认颜色" aria-label="默认文字颜色" @mousedown.prevent @click="pickColor('color', null)">
+          <Icon name="close" :size="15" :stroke="2.2" />
         </button>
       </div>
     </div>
 
     <span class="tb-sep" aria-hidden="true"></span>
 
-    <!-- 冻结窗格：冻结首行 / 首列 / 按活动格 / 取消 -->
+    <!-- ===== 对齐：水平对齐、布局、合并单元格 ===== -->
+    <!-- 对齐 -->
+    <button type="button" class="icon-btn" :class="{ 'icon-btn-on': align === 'left' }" title="左对齐" aria-label="左对齐" :aria-pressed="align === 'left'" @mousedown.prevent @click="setAlign('left')">
+      <Icon name="alignLeft" />
+    </button>
+    <button type="button" class="icon-btn" :class="{ 'icon-btn-on': align === 'center' }" title="居中" aria-label="居中" :aria-pressed="align === 'center'" @mousedown.prevent @click="setAlign('center')">
+      <Icon name="alignCenter" />
+    </button>
+    <button type="button" class="icon-btn" :class="{ 'icon-btn-on': align === 'right' }" title="右对齐" aria-label="右对齐" :aria-pressed="align === 'right'" @mousedown.prevent @click="setAlign('right')">
+      <Icon name="alignRight" />
+    </button>
+
+    <!-- 布局：垂直对齐、自动换行、行高 / 列宽、隐藏与取消隐藏 -->
     <div class="relative">
       <button
         type="button"
-        class="icon-btn freeze-toggle"
-        :class="{ 'is-open': openPanel === 'freeze', 'icon-btn-on': hasFreeze }"
-        title="冻结窗格"
-        aria-label="冻结窗格"
+        class="fmt-btn tb-layout-btn"
+        :class="{ 'is-open': openPanel === 'layout' }"
+        title="单元格布局"
+        aria-label="单元格布局"
         aria-haspopup="true"
-        :aria-expanded="openPanel === 'freeze'"
+        :aria-expanded="openPanel === 'layout'"
         @mousedown.prevent
-        @click="togglePanel('freeze')"
+        @click="togglePanel('layout')"
       >
-        <Icon name="freeze" />
+        <span>布局</span>
+        <Icon name="chevronDown" :size="14" :stroke="2" />
       </button>
-      <div v-if="openPanel === 'freeze'" class="tb-panel min-w-250px" role="group" aria-label="冻结窗格">
-        <button
-          type="button"
-          class="fmt-item"
-          :class="{ 'is-on': frozenRows === 1 && frozenCols === 0 }"
-          @mousedown.prevent
-          @click="doFreeze('row')"
-        >
-          <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="frozenRows === 1 && frozenCols === 0" name="check" :size="15" :stroke="2.2" /></span>
-          <span class="flex-1 text-left">冻结首行</span>
-        </button>
-        <button
-          type="button"
-          class="fmt-item"
-          :class="{ 'is-on': frozenRows === 0 && frozenCols === 1 }"
-          @mousedown.prevent
-          @click="doFreeze('col')"
-        >
-          <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="frozenRows === 0 && frozenCols === 1" name="check" :size="15" :stroke="2.2" /></span>
-          <span class="flex-1 text-left">冻结首列</span>
-        </button>
-        <button
-          type="button"
-          class="fmt-item"
-          :class="{ 'is-on': isFreezeAtAnchor }"
-          :disabled="!canFreezeAtAnchor"
-          @mousedown.prevent
-          @click="doFreeze('at')"
-        >
-          <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="isFreezeAtAnchor" name="check" :size="15" :stroke="2.2" /></span>
-          <span class="flex-1 text-left">{{ freezeAtLabel }}</span>
+      <div v-if="openPanel === 'layout'" class="tb-panel tb-layout-panel" role="group" aria-label="单元格布局">
+        <div class="tb-layout-row">
+          <span class="text-12px text-muted w-46px">垂直</span>
+          <button type="button" class="fmt-item tb-valign-top" :class="{ 'is-on': valign === 'top' }" :aria-pressed="valign === 'top'" @mousedown.prevent @click="setVAlign('top')">靠上</button>
+          <button type="button" class="fmt-item tb-valign-middle" :class="{ 'is-on': valign === 'middle' }" :aria-pressed="valign === 'middle'" @mousedown.prevent @click="setVAlign('middle')">居中</button>
+          <button type="button" class="fmt-item tb-valign-bottom" :class="{ 'is-on': valign === 'bottom' }" :aria-pressed="valign === 'bottom'" @mousedown.prevent @click="setVAlign('bottom')">靠下</button>
+        </div>
+        <button type="button" class="fmt-item tb-wrap" :class="{ 'is-on': isWrap }" :aria-pressed="isWrap" @mousedown.prevent @click="toggleWrap">
+          <span class="flex-1 text-left">自动换行</span>
         </button>
         <div class="tb-panel-rule" aria-hidden="true"></div>
-        <button
-          type="button"
-          class="fmt-item"
-          :disabled="!hasFreeze"
-          @mousedown.prevent
-          @click="doFreeze('none')"
-        >
-          <span class="w-16px inline-flex justify-center"><Icon name="close" :size="15" :stroke="2" /></span>
-          <span class="flex-1 text-left">取消冻结窗格</span>
-        </button>
+        <div class="tb-layout-row">
+          <label class="text-12px text-muted w-46px" for="tb-row-h">行高</label>
+          <input id="tb-row-h" v-model="layoutRowH" class="tb-row-h flex-1" type="number" min="16" max="400" placeholder="像素" @keydown.enter.prevent="applyRowH" />
+          <button type="button" class="fmt-item tb-row-h-apply" @mousedown.prevent @click="applyRowH">应用</button>
+        </div>
+        <div class="tb-layout-row">
+          <span class="text-12px text-muted w-46px"></span>
+          <button type="button" class="fmt-item tb-row-autofit flex-1" @mousedown.prevent @click="doAutoFitRows">自动行高</button>
+          <button type="button" class="fmt-item tb-row-hide flex-1" @mousedown.prevent @click="doHideRows">隐藏行</button>
+          <button type="button" class="fmt-item tb-row-unhide flex-1" @mousedown.prevent @click="doUnhideRows">取消隐藏行</button>
+        </div>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
+        <div class="tb-layout-row">
+          <label class="text-12px text-muted w-46px" for="tb-col-w">列宽</label>
+          <input id="tb-col-w" v-model="layoutColW" class="tb-col-w flex-1" type="number" min="40" max="480" placeholder="像素" @keydown.enter.prevent="applyColW" />
+          <button type="button" class="fmt-item tb-col-w-apply" @mousedown.prevent @click="applyColW">应用</button>
+        </div>
+        <div class="tb-layout-row">
+          <span class="text-12px text-muted w-46px"></span>
+          <button type="button" class="fmt-item tb-col-autofit flex-1" @mousedown.prevent @click="doAutoFitCols">自动列宽</button>
+          <button type="button" class="fmt-item tb-col-reset flex-1" @mousedown.prevent @click="doResetColW">标准列宽</button>
+        </div>
+        <div class="tb-layout-row">
+          <span class="text-12px text-muted w-46px"></span>
+          <button type="button" class="fmt-item tb-col-hide flex-1" @mousedown.prevent @click="doHideCols">隐藏列</button>
+          <button type="button" class="fmt-item tb-col-unhide flex-1" @mousedown.prevent @click="doUnhideCols">取消隐藏列</button>
+        </div>
       </div>
     </div>
 
@@ -763,6 +967,57 @@ watch(activeKey, () => {
       </div>
     </div>
 
+    <span class="tb-sep" aria-hidden="true"></span>
+
+    <!-- ===== 数字格式 ===== -->
+    <!-- 数字格式 -->
+    <div class="relative">
+      <button
+        type="button"
+        class="fmt-btn"
+        :class="{ 'is-open': openPanel === 'fmt' }"
+        title="数字格式"
+        aria-haspopup="listbox"
+        :aria-expanded="openPanel === 'fmt'"
+        @mousedown.prevent
+        @click="togglePanel('fmt')"
+      >
+        <span>{{ fmtLabel(fmt) }}</span>
+        <Icon name="chevronDown" :size="14" :stroke="2" />
+      </button>
+      <div v-if="openPanel === 'fmt'" class="tb-panel min-w-240px" role="listbox" aria-label="数字格式">
+        <div class="tb-fmt-row">
+          <button type="button" class="fmt-item tb-dec-dec" title="减少小数位" @mousedown.prevent @click="doStepDecimals(-1)">.0 → .</button>
+          <button type="button" class="fmt-item tb-dec-inc" title="增加小数位" @mousedown.prevent @click="doStepDecimals(1)">. → .0</button>
+        </div>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
+        <button
+          v-for="f in FORMATS"
+          :key="f.id"
+          type="button"
+          class="fmt-item"
+          :class="{ 'is-on': fmt === f.id }"
+          role="option"
+          :aria-selected="fmt === f.id"
+          @mousedown.prevent
+          @click="pickFormat(f.id)"
+        >
+          <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="fmt === f.id" name="check" :size="15" :stroke="2.2" /></span>
+          <span class="flex-1 text-left">{{ f.label }}</span>
+          <span v-if="f.sample" class="font-mono text-12px text-ink-3 tabular-nums">{{ f.sample }}</span>
+        </button>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
+        <div class="tb-fmt-row">
+          <input v-model="customFmt" class="tb-custom-fmt flex-1" type="text" placeholder="自定义格式，如 #,##0.00" aria-label="自定义格式代码" @keydown.enter.prevent="applyCustomFmt" />
+          <button type="button" class="fmt-item tb-custom-fmt-apply" @mousedown.prevent @click="applyCustomFmt">应用</button>
+        </div>
+        <div v-if="customFmtError" class="tb-fmt-error">{{ customFmtError }}</div>
+      </div>
+    </div>
+
+    <span class="tb-sep" aria-hidden="true"></span>
+
+    <!-- ===== 样式：条件格式 ===== -->
     <!-- 条件格式 -->
     <div class="relative">
       <button
@@ -878,6 +1133,7 @@ watch(activeKey, () => {
 
     <span class="tb-sep" aria-hidden="true"></span>
 
+    <!-- ===== 单元格：插入 / 删除行列 ===== -->
     <!-- 插入 / 删除行列（以当前选区为基准） -->
     <div class="relative">
       <button
@@ -931,203 +1187,7 @@ watch(activeKey, () => {
 
     <span class="tb-sep" aria-hidden="true"></span>
 
-    <!-- 字体与字号 -->
-    <div class="relative">
-      <button
-        type="button"
-        class="fmt-btn tb-font-btn"
-        :class="{ 'is-open': openPanel === 'font' }"
-        title="字体与字号"
-        aria-label="字体与字号"
-        aria-haspopup="true"
-        :aria-expanded="openPanel === 'font'"
-        @mousedown.prevent
-        @click="togglePanel('font')"
-      >
-        <span class="tb-font-label">
-          <span class="truncate max-w-90px">{{ fontLabel }}</span>
-          <span class="text-12px text-muted tabular-nums">{{ currentSize }}</span>
-        </span>
-        <Icon name="chevronDown" :size="14" :stroke="2" />
-      </button>
-      <div v-if="openPanel === 'font'" class="tb-panel tb-font-panel" role="group" aria-label="字体与字号">
-        <div class="tb-font-col" role="listbox" aria-label="字体">
-          <button
-            type="button"
-            class="fmt-item tb-font-item"
-            :class="{ 'is-on': currentFont === '' }"
-            role="option"
-            :aria-selected="currentFont === ''"
-            @mousedown.prevent
-            @click="pickFont('')"
-          >
-            <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="currentFont === ''" name="check" :size="15" :stroke="2.2" /></span>
-            <span class="flex-1 text-left">默认</span>
-          </button>
-          <button
-            v-for="f in FONT_FAMILIES"
-            :key="f"
-            type="button"
-            class="fmt-item tb-font-item"
-            :class="{ 'is-on': currentFont === f }"
-            role="option"
-            :aria-selected="currentFont === f"
-            :style="{ fontFamily: f }"
-            @mousedown.prevent
-            @click="pickFont(f)"
-          >
-            <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="currentFont === f" name="check" :size="15" :stroke="2.2" /></span>
-            <span class="flex-1 text-left">{{ f }}</span>
-          </button>
-          <div class="tb-panel-rule" aria-hidden="true"></div>
-          <button type="button" class="fmt-item tb-font-item tb-font-default" @mousedown.prevent @click="useAsDefaultFont">
-            <span class="flex-1 text-left">设为默认字体</span>
-          </button>
-          <button type="button" class="fmt-item tb-font-item tb-font-reset" @mousedown.prevent @click="resetDefaultFont">
-            <span class="flex-1 text-left">恢复默认字体</span>
-          </button>
-        </div>
-        <div class="tb-font-col tb-font-size-col" role="listbox" aria-label="字号">
-          <button
-            v-for="n in FONT_SIZES"
-            :key="n"
-            type="button"
-            class="fmt-item tb-font-item tb-font-size"
-            :class="{ 'is-on': currentSize === n }"
-            role="option"
-            :aria-selected="currentSize === n"
-            @mousedown.prevent
-            @click="pickSize(n)"
-          >
-            <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="currentSize === n" name="check" :size="15" :stroke="2.2" /></span>
-            <span class="flex-1 text-left tabular-nums">{{ n }}</span>
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <span class="tb-sep" aria-hidden="true"></span>
-
-    <!-- 单元格边框 -->
-    <div class="relative">
-      <button
-        type="button"
-        class="fmt-btn tb-border-btn"
-        :class="{ 'is-open': openPanel === 'border', 'icon-btn-on': borderPainting }"
-        title="单元格边框"
-        aria-label="单元格边框"
-        aria-haspopup="true"
-        :aria-expanded="openPanel === 'border'"
-        @mousedown.prevent
-        @click="togglePanel('border')"
-      >
-        <span class="inline-flex items-center gap-5px">
-          <span class="tb-border-glyph inline-block w-13px h-13px border-2 border-solid border-current rounded-2px"></span>
-          <span>边框</span>
-        </span>
-        <Icon name="chevronDown" :size="14" :stroke="2" />
-      </button>
-      <div v-if="openPanel === 'border'" class="tb-panel tb-border-panel" role="group" aria-label="单元格边框">
-        <div class="tb-border-row">
-          <label class="text-12px text-muted w-34px" for="tb-border-line">线型</label>
-          <select id="tb-border-line" v-model="borderLine" class="tb-border-select flex-1">
-            <option v-for="l in BORDER_LINES" :key="l.id" :value="l.id">{{ l.label }}</option>
-          </select>
-        </div>
-        <div class="tb-border-row">
-          <span class="text-12px text-muted w-34px">颜色</span>
-          <button
-            v-for="c in BORDER_COLORS"
-            :key="c"
-            type="button"
-            class="tb-border-color w-18px h-18px rounded-4px border border-solid border-black/10"
-            :class="{ 'is-on': borderColor === c }"
-            :style="{ background: c }"
-            :title="'边框颜色 ' + c"
-            :aria-label="'边框颜色 ' + c"
-            :aria-pressed="borderColor === c"
-            @mousedown.prevent
-            @click="borderColor = c"
-          ></button>
-        </div>
-        <div class="tb-border-presets">
-          <button type="button" class="fmt-item tb-border-all" @mousedown.prevent @click="applyBorder('all')">全部边框</button>
-          <button type="button" class="fmt-item tb-border-outer" @mousedown.prevent @click="applyBorder('outer')">外侧框线</button>
-          <button type="button" class="fmt-item tb-border-none" @mousedown.prevent @click="applyBorder('none')">无边框</button>
-          <button type="button" class="fmt-item tb-border-top" @mousedown.prevent @click="applyBorder('top')">上边框</button>
-          <button type="button" class="fmt-item tb-border-bottom" @mousedown.prevent @click="applyBorder('bottom')">下边框</button>
-          <button type="button" class="fmt-item tb-border-left" @mousedown.prevent @click="applyBorder('left')">左边框</button>
-          <button type="button" class="fmt-item tb-border-right" @mousedown.prevent @click="applyBorder('right')">右边框</button>
-          <button type="button" class="fmt-item tb-diag-up" @mousedown.prevent @click="applyBorder('diagUp')">斜线上</button>
-          <button type="button" class="fmt-item tb-diag-down" @mousedown.prevent @click="applyBorder('diagDown')">斜线下</button>
-          <button type="button" class="fmt-item tb-diag-none" @mousedown.prevent @click="applyBorder('diagNone')">清除斜线</button>
-        </div>
-        <button type="button" class="fmt-item tb-border-paint" :class="{ 'is-on': borderPainting }" :aria-pressed="borderPainting" @mousedown.prevent @click="toggleBorderPaint">
-          <span>{{ borderPainting ? '绘制边框（进行中，点击退出）' : '绘制边框' }}</span>
-        </button>
-      </div>
-    </div>
-
-    <span class="tb-sep" aria-hidden="true"></span>
-
-    <span class="tb-sep" aria-hidden="true"></span>
-
-    <!-- 格式刷：单击用一次，双击锁定 -->
-    <button
-      type="button"
-      class="icon-btn tb-format-painter"
-      :class="{ 'icon-btn-on': !!ui.formatPainter }"
-      :title="ui.formatPainter ? '取消格式刷 (Esc)' : '格式刷（双击锁定连续使用）'"
-      aria-label="格式刷"
-      :aria-pressed="!!ui.formatPainter"
-      @mousedown.prevent
-      @click="doFormatPainter($event)"
-    >
-      <Icon name="paint" :size="16" />
-    </button>
-
-    <!-- 粘贴：选择性粘贴 -->
-    <div class="relative">
-      <button
-        type="button"
-        class="icon-btn tb-paste-btn"
-        :class="{ 'is-open': openPanel === 'paste' }"
-        title="粘贴 / 选择性粘贴"
-        aria-label="粘贴"
-        aria-haspopup="true"
-        :aria-expanded="openPanel === 'paste'"
-        @mousedown.prevent
-        @click="togglePanel('paste')"
-      >
-        <span class="text-13px font-600 leading-none">粘贴</span>
-        <Icon name="chevronDown" :size="12" :stroke="2" />
-      </button>
-      <div v-if="openPanel === 'paste'" class="tb-panel tb-paste-panel" role="group" aria-label="选择性粘贴">
-        <button type="button" class="fmt-item tb-paste-all" @mousedown.prevent @click="doPasteSpecial('all')">全部粘贴</button>
-        <button type="button" class="fmt-item tb-paste-values" @mousedown.prevent @click="doPasteSpecial('values')">只粘贴值</button>
-        <button type="button" class="fmt-item tb-paste-formulas" @mousedown.prevent @click="doPasteSpecial('formulas')">只粘贴公式</button>
-        <button type="button" class="fmt-item tb-paste-formats" @mousedown.prevent @click="doPasteSpecial('formats')">只粘贴格式</button>
-        <button type="button" class="fmt-item tb-paste-transpose" @mousedown.prevent @click="doPasteSpecial('all', { transpose: true })">转置粘贴</button>
-        <button type="button" class="fmt-item tb-paste-colw" @mousedown.prevent @click="doPasteSpecial('colWidths')">粘贴列宽</button>
-        <button type="button" class="fmt-item tb-paste-link" @mousedown.prevent @click="doPasteSpecial('link')">粘贴链接</button>
-        <div class="tb-panel-rule" aria-hidden="true"></div>
-        <label class="tb-paste-row">
-          <span>运算</span>
-          <select v-model="pasteOp" class="tb-paste-op" aria-label="粘贴运算">
-            <option value="none">无</option>
-            <option value="add">加</option>
-            <option value="subtract">减</option>
-            <option value="multiply">乘</option>
-            <option value="divide">除</option>
-          </select>
-        </label>
-        <label class="tb-paste-row">
-          <input v-model="pasteSkip" class="tb-paste-skip" type="checkbox" />
-          <span>跳过空单元格</span>
-        </label>
-      </div>
-    </div>
-
+    <!-- ===== 编辑：自动求和、清除格式、排序筛选、查找 ===== -->
     <!-- 自动求和：SUM / 平均值 / 计数 / 最大值 / 最小值（Alt+= 直接求和） -->
     <div class="relative">
       <button
@@ -1152,234 +1212,174 @@ watch(activeKey, () => {
       </div>
     </div>
 
-    <span class="tb-sep" aria-hidden="true"></span>
-
-    <!-- 数字格式 -->
-    <div class="relative">
-      <button
-        type="button"
-        class="fmt-btn"
-        :class="{ 'is-open': openPanel === 'fmt' }"
-        title="数字格式"
-        aria-haspopup="listbox"
-        :aria-expanded="openPanel === 'fmt'"
-        @mousedown.prevent
-        @click="togglePanel('fmt')"
-      >
-        <span>{{ fmtLabel(fmt) }}</span>
-        <Icon name="chevronDown" :size="14" :stroke="2" />
-      </button>
-      <div v-if="openPanel === 'fmt'" class="tb-panel min-w-240px" role="listbox" aria-label="数字格式">
-        <div class="tb-fmt-row">
-          <button type="button" class="fmt-item tb-dec-dec" title="减少小数位" @mousedown.prevent @click="doStepDecimals(-1)">.0 → .</button>
-          <button type="button" class="fmt-item tb-dec-inc" title="增加小数位" @mousedown.prevent @click="doStepDecimals(1)">. → .0</button>
-        </div>
-        <div class="tb-panel-rule" aria-hidden="true"></div>
-        <button
-          v-for="f in FORMATS"
-          :key="f.id"
-          type="button"
-          class="fmt-item"
-          :class="{ 'is-on': fmt === f.id }"
-          role="option"
-          :aria-selected="fmt === f.id"
-          @mousedown.prevent
-          @click="pickFormat(f.id)"
-        >
-          <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="fmt === f.id" name="check" :size="15" :stroke="2.2" /></span>
-          <span class="flex-1 text-left">{{ f.label }}</span>
-          <span v-if="f.sample" class="font-mono text-12px text-ink-3 tabular-nums">{{ f.sample }}</span>
-        </button>
-        <div class="tb-panel-rule" aria-hidden="true"></div>
-        <div class="tb-fmt-row">
-          <input v-model="customFmt" class="tb-custom-fmt flex-1" type="text" placeholder="自定义格式，如 #,##0.00" aria-label="自定义格式代码" @keydown.enter.prevent="applyCustomFmt" />
-          <button type="button" class="fmt-item tb-custom-fmt-apply" @mousedown.prevent @click="applyCustomFmt">应用</button>
-        </div>
-        <div v-if="customFmtError" class="tb-fmt-error">{{ customFmtError }}</div>
-      </div>
-    </div>
-
-    <span class="tb-sep" aria-hidden="true"></span>
-
-    <!-- 字形 -->
-    <button type="button" class="icon-btn" :class="{ 'icon-btn-on': style.bold }" title="加粗 (Ctrl+B)" aria-label="加粗" :aria-pressed="!!style.bold" @mousedown.prevent @click="toggleBold">
-      <Icon name="bold" :stroke="2.2" />
-    </button>
-    <button type="button" class="icon-btn" :class="{ 'icon-btn-on': style.italic }" title="斜体 (Ctrl+I)" aria-label="斜体" :aria-pressed="!!style.italic" @mousedown.prevent @click="toggleItalic">
-      <Icon name="italic" />
-    </button>
-    <button type="button" class="icon-btn" :class="{ 'icon-btn-on': style.underline }" title="下划线 (Ctrl+U)" aria-label="下划线" :aria-pressed="!!style.underline" @mousedown.prevent @click="toggleUnderline">
-      <Icon name="underline" />
-    </button>
-    <button type="button" class="icon-btn tb-strike" :class="{ 'icon-btn-on': style.strike }" title="删除线" aria-label="删除线" :aria-pressed="!!style.strike" @mousedown.prevent @click="toggleStrike">
-      <span class="glyph-strike text-15px font-600 leading-none">S</span>
-    </button>
-    <button type="button" class="icon-btn tb-super" :class="{ 'icon-btn-on': style.script === 'super' }" title="上标" aria-label="上标" :aria-pressed="style.script === 'super'" @mousedown.prevent @click="toggleScript('super')">
-      <span class="text-15px font-600 leading-none">x<sup class="text-10px">2</sup></span>
-    </button>
-    <button type="button" class="icon-btn tb-sub" :class="{ 'icon-btn-on': style.script === 'sub' }" title="下标" aria-label="下标" :aria-pressed="style.script === 'sub'" @mousedown.prevent @click="toggleScript('sub')">
-      <span class="text-15px font-600 leading-none">x<sub class="text-10px">2</sub></span>
-    </button>
-    <button type="button" class="icon-btn tb-size-up" title="增大字号" aria-label="增大字号" @mousedown.prevent @click="bumpSize(1)">
-      <span class="text-14px font-600 leading-none">A+</span>
-    </button>
-    <button type="button" class="icon-btn tb-size-down" title="减小字号" aria-label="减小字号" @mousedown.prevent @click="bumpSize(-1)">
-      <span class="text-14px font-600 leading-none">A−</span>
-    </button>
-
-    <span class="tb-sep" aria-hidden="true"></span>
-
-    <!-- 文字颜色 -->
-    <div class="relative">
-      <button
-        type="button"
-        class="icon-btn"
-        :class="{ 'is-open': openPanel === 'color' }"
-        title="文字颜色"
-        aria-label="文字颜色"
-        aria-haspopup="true"
-        :aria-expanded="openPanel === 'color'"
-        @mousedown.prevent
-        @click="togglePanel('color')"
-      >
-        <span class="glyph" aria-hidden="true">
-          <span class="glyph-a">A</span>
-          <i class="glyph-bar" :style="{ background: textColor }"></i>
-        </span>
-      </button>
-      <div v-if="openPanel === 'color'" class="tb-panel swatch-panel" role="group" aria-label="文字颜色">
-        <button
-          v-for="c in TEXT_COLORS"
-          :key="c"
-          type="button"
-          class="swatch"
-          :style="{ background: c }"
-          :title="c"
-          :aria-label="'文字颜色 ' + c"
-          @mousedown.prevent
-          @click="pickColor('color', c === '#1b2a23' ? null : c)"
-        >
-          <Icon v-if="style.color === c || (!style.color && c === '#1b2a23')" name="check" :size="15" :stroke="2.4" :style="{ color: c === '#ffffff' || c === '#f2b84b' ? '#1b2a23' : '#fff' }" />
-        </button>
-        <button type="button" class="swatch swatch-none" title="默认颜色" aria-label="默认文字颜色" @mousedown.prevent @click="pickColor('color', null)">
-          <Icon name="close" :size="15" :stroke="2.2" />
-        </button>
-      </div>
-    </div>
-
-    <!-- 填充颜色 -->
-    <div class="relative">
-      <button
-        type="button"
-        class="icon-btn"
-        :class="{ 'is-open': openPanel === 'fill' }"
-        title="填充颜色"
-        aria-label="填充颜色"
-        aria-haspopup="true"
-        :aria-expanded="openPanel === 'fill'"
-        @mousedown.prevent
-        @click="togglePanel('fill')"
-      >
-        <span class="glyph" aria-hidden="true">
-          <span class="glyph-icon"><Icon name="paint" :size="16" /></span>
-          <i class="glyph-bar glyph-bar-outline" :style="{ background: fillColor }"></i>
-        </span>
-      </button>
-      <div v-if="openPanel === 'fill'" class="tb-panel swatch-panel" role="group" aria-label="填充颜色">
-        <button
-          v-for="c in FILL_COLORS"
-          :key="c"
-          type="button"
-          class="swatch"
-          :style="{ background: c }"
-          :title="c"
-          :aria-label="'填充颜色 ' + c"
-          @mousedown.prevent
-          @click="pickColor('fill', c === '#ffffff' ? null : c)"
-        >
-          <Icon v-if="style.fill === c || (!style.fill && c === '#ffffff')" name="check" :size="15" :stroke="2.4" :style="{ color: c === '#ffffff' ? '#0e5c46' : '#1b2a23' }" />
-        </button>
-        <button type="button" class="swatch swatch-none" title="无填充" aria-label="无填充" @mousedown.prevent @click="pickColor('fill', null)">
-          <Icon name="close" :size="15" :stroke="2.2" />
-        </button>
-      </div>
-    </div>
-
-    <span class="tb-sep" aria-hidden="true"></span>
-
-    <!-- 对齐 -->
-    <button type="button" class="icon-btn" :class="{ 'icon-btn-on': align === 'left' }" title="左对齐" aria-label="左对齐" :aria-pressed="align === 'left'" @mousedown.prevent @click="setAlign('left')">
-      <Icon name="alignLeft" />
-    </button>
-    <button type="button" class="icon-btn" :class="{ 'icon-btn-on': align === 'center' }" title="居中" aria-label="居中" :aria-pressed="align === 'center'" @mousedown.prevent @click="setAlign('center')">
-      <Icon name="alignCenter" />
-    </button>
-    <button type="button" class="icon-btn" :class="{ 'icon-btn-on': align === 'right' }" title="右对齐" aria-label="右对齐" :aria-pressed="align === 'right'" @mousedown.prevent @click="setAlign('right')">
-      <Icon name="alignRight" />
-    </button>
-
-    <!-- 布局：垂直对齐、自动换行、行高 / 列宽、隐藏与取消隐藏 -->
-    <div class="relative">
-      <button
-        type="button"
-        class="fmt-btn tb-layout-btn"
-        :class="{ 'is-open': openPanel === 'layout' }"
-        title="单元格布局"
-        aria-label="单元格布局"
-        aria-haspopup="true"
-        :aria-expanded="openPanel === 'layout'"
-        @mousedown.prevent
-        @click="togglePanel('layout')"
-      >
-        <span>布局</span>
-        <Icon name="chevronDown" :size="14" :stroke="2" />
-      </button>
-      <div v-if="openPanel === 'layout'" class="tb-panel tb-layout-panel" role="group" aria-label="单元格布局">
-        <div class="tb-layout-row">
-          <span class="text-12px text-muted w-46px">垂直</span>
-          <button type="button" class="fmt-item tb-valign-top" :class="{ 'is-on': valign === 'top' }" :aria-pressed="valign === 'top'" @mousedown.prevent @click="setVAlign('top')">靠上</button>
-          <button type="button" class="fmt-item tb-valign-middle" :class="{ 'is-on': valign === 'middle' }" :aria-pressed="valign === 'middle'" @mousedown.prevent @click="setVAlign('middle')">居中</button>
-          <button type="button" class="fmt-item tb-valign-bottom" :class="{ 'is-on': valign === 'bottom' }" :aria-pressed="valign === 'bottom'" @mousedown.prevent @click="setVAlign('bottom')">靠下</button>
-        </div>
-        <button type="button" class="fmt-item tb-wrap" :class="{ 'is-on': isWrap }" :aria-pressed="isWrap" @mousedown.prevent @click="toggleWrap">
-          <span class="flex-1 text-left">自动换行</span>
-        </button>
-        <div class="tb-panel-rule" aria-hidden="true"></div>
-        <div class="tb-layout-row">
-          <label class="text-12px text-muted w-46px" for="tb-row-h">行高</label>
-          <input id="tb-row-h" v-model="layoutRowH" class="tb-row-h flex-1" type="number" min="16" max="400" placeholder="像素" @keydown.enter.prevent="applyRowH" />
-          <button type="button" class="fmt-item tb-row-h-apply" @mousedown.prevent @click="applyRowH">应用</button>
-        </div>
-        <div class="tb-layout-row">
-          <span class="text-12px text-muted w-46px"></span>
-          <button type="button" class="fmt-item tb-row-autofit flex-1" @mousedown.prevent @click="doAutoFitRows">自动行高</button>
-          <button type="button" class="fmt-item tb-row-hide flex-1" @mousedown.prevent @click="doHideRows">隐藏行</button>
-          <button type="button" class="fmt-item tb-row-unhide flex-1" @mousedown.prevent @click="doUnhideRows">取消隐藏行</button>
-        </div>
-        <div class="tb-panel-rule" aria-hidden="true"></div>
-        <div class="tb-layout-row">
-          <label class="text-12px text-muted w-46px" for="tb-col-w">列宽</label>
-          <input id="tb-col-w" v-model="layoutColW" class="tb-col-w flex-1" type="number" min="40" max="480" placeholder="像素" @keydown.enter.prevent="applyColW" />
-          <button type="button" class="fmt-item tb-col-w-apply" @mousedown.prevent @click="applyColW">应用</button>
-        </div>
-        <div class="tb-layout-row">
-          <span class="text-12px text-muted w-46px"></span>
-          <button type="button" class="fmt-item tb-col-autofit flex-1" @mousedown.prevent @click="doAutoFitCols">自动列宽</button>
-          <button type="button" class="fmt-item tb-col-reset flex-1" @mousedown.prevent @click="doResetColW">标准列宽</button>
-        </div>
-        <div class="tb-layout-row">
-          <span class="text-12px text-muted w-46px"></span>
-          <button type="button" class="fmt-item tb-col-hide flex-1" @mousedown.prevent @click="doHideCols">隐藏列</button>
-          <button type="button" class="fmt-item tb-col-unhide flex-1" @mousedown.prevent @click="doUnhideCols">取消隐藏列</button>
-        </div>
-      </div>
-    </div>
-
-    <span class="tb-sep" aria-hidden="true"></span>
-
     <!-- 清除格式 -->
     <button type="button" class="icon-btn" title="清除格式" aria-label="清除格式" @mousedown.prevent @click="doClearFormat">
       <Icon name="eraser" />
     </button>
+
+    <!-- 排序与筛选 -->
+    <div class="relative">
+      <button
+        type="button"
+        class="fmt-btn tb-sort-btn"
+        :class="{ 'is-open': openPanel === 'sort', 'icon-btn-on': hasFilter }"
+        title="排序与筛选"
+        aria-label="排序与筛选"
+        aria-haspopup="true"
+        :aria-expanded="openPanel === 'sort'"
+        @mousedown.prevent
+        @click="togglePanel('sort')"
+      >
+        <span>排序筛选</span>
+        <Icon name="chevronDown" :size="14" :stroke="2" />
+      </button>
+      <div v-if="openPanel === 'sort'" class="tb-panel tb-sort-panel min-w-240px" role="group" aria-label="排序与筛选">
+        <button type="button" class="fmt-item tb-sort-asc" @mousedown.prevent @click="doSort('asc')">
+          <span class="flex-1 text-left">升序排序</span>
+        </button>
+        <button type="button" class="fmt-item tb-sort-desc" @mousedown.prevent @click="doSort('desc')">
+          <span class="flex-1 text-left">降序排序</span>
+        </button>
+        <button type="button" class="fmt-item tb-sort-custom" @mousedown.prevent @click="doOpenSortDialog">
+          <span class="flex-1 text-left">自定义排序…</span>
+        </button>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
+        <button type="button" class="fmt-item tb-auto-filter" :class="{ 'is-on': hasFilter }" @mousedown.prevent @click="doToggleFilter">
+          <span class="flex-1 text-left">{{ hasFilter ? '清除筛选' : '开启自动筛选' }}</span>
+          <span class="text-12px text-muted">Ctrl+Shift+L</span>
+        </button>
+        <button type="button" class="fmt-item tb-adv-filter" @mousedown.prevent @click="doOpenAdvFilter">
+          <span class="flex-1 text-left">高级筛选…</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 查找与替换：打开 / 关闭公式栏与网格之间的查找栏 -->
+    <button
+      type="button"
+      class="icon-btn find-toggle"
+      :class="{ 'icon-btn-on': find.open }"
+      title="查找与替换（Ctrl+F / Ctrl+H）"
+      aria-label="查找与替换"
+      :aria-pressed="find.open"
+      @mousedown.prevent
+      @click="onFindClick"
+    >
+      <Icon name="search" />
+    </button>
+
+    <span class="tb-sep" aria-hidden="true"></span>
+
+    <!-- ===== 视图与数据：冻结窗格、数据验证、数据整理 ===== -->
+    <!-- 冻结窗格：冻结首行 / 首列 / 按活动格 / 取消 -->
+    <div class="relative">
+      <button
+        type="button"
+        class="icon-btn freeze-toggle"
+        :class="{ 'is-open': openPanel === 'freeze', 'icon-btn-on': hasFreeze }"
+        title="冻结窗格"
+        aria-label="冻结窗格"
+        aria-haspopup="true"
+        :aria-expanded="openPanel === 'freeze'"
+        @mousedown.prevent
+        @click="togglePanel('freeze')"
+      >
+        <Icon name="freeze" />
+      </button>
+      <div v-if="openPanel === 'freeze'" class="tb-panel min-w-250px" role="group" aria-label="冻结窗格">
+        <button
+          type="button"
+          class="fmt-item"
+          :class="{ 'is-on': frozenRows === 1 && frozenCols === 0 }"
+          @mousedown.prevent
+          @click="doFreeze('row')"
+        >
+          <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="frozenRows === 1 && frozenCols === 0" name="check" :size="15" :stroke="2.2" /></span>
+          <span class="flex-1 text-left">冻结首行</span>
+        </button>
+        <button
+          type="button"
+          class="fmt-item"
+          :class="{ 'is-on': frozenRows === 0 && frozenCols === 1 }"
+          @mousedown.prevent
+          @click="doFreeze('col')"
+        >
+          <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="frozenRows === 0 && frozenCols === 1" name="check" :size="15" :stroke="2.2" /></span>
+          <span class="flex-1 text-left">冻结首列</span>
+        </button>
+        <button
+          type="button"
+          class="fmt-item"
+          :class="{ 'is-on': isFreezeAtAnchor }"
+          :disabled="!canFreezeAtAnchor"
+          @mousedown.prevent
+          @click="doFreeze('at')"
+        >
+          <span class="w-16px inline-flex justify-center text-accent"><Icon v-if="isFreezeAtAnchor" name="check" :size="15" :stroke="2.2" /></span>
+          <span class="flex-1 text-left">{{ freezeAtLabel }}</span>
+        </button>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
+        <button
+          type="button"
+          class="fmt-item"
+          :disabled="!hasFreeze"
+          @mousedown.prevent
+          @click="doFreeze('none')"
+        >
+          <span class="w-16px inline-flex justify-center"><Icon name="close" :size="15" :stroke="2" /></span>
+          <span class="flex-1 text-left">取消冻结窗格</span>
+        </button>
+      </div>
+    </div>
+
+    <button
+      type="button"
+      class="fmt-btn tb-dv-btn"
+      title="数据验证"
+      aria-label="数据验证"
+      @mousedown.prevent
+      @click="doOpenDataValidation"
+    ><span>数据验证</span></button>
+
+    <!-- 数据整理：删除重复项 / 分列 / 快速填充 / 序列 / 插入删除单元格 -->
+    <div class="relative">
+      <button
+        type="button"
+        class="fmt-btn tb-clean-btn"
+        :class="{ 'is-open': openPanel === 'clean' }"
+        title="数据整理"
+        aria-label="数据整理"
+        aria-haspopup="true"
+        :aria-expanded="openPanel === 'clean'"
+        @mousedown.prevent
+        @click="togglePanel('clean')"
+      >
+        <span>数据整理</span>
+        <Icon name="chevronDown" :size="14" :stroke="2" />
+      </button>
+      <div v-if="openPanel === 'clean'" class="tb-panel tb-clean-panel min-w-240px" role="group" aria-label="数据整理">
+        <button type="button" class="fmt-item tb-dup-btn" @mousedown.prevent @click="doOpenDup">
+          <span class="flex-1 text-left">删除重复项…</span>
+        </button>
+        <button type="button" class="fmt-item tb-t2c-btn" @mousedown.prevent @click="doOpenT2C">
+          <span class="flex-1 text-left">分列…</span>
+        </button>
+        <button type="button" class="fmt-item tb-flash-btn" @mousedown.prevent @click="doFlashFill">
+          <span class="flex-1 text-left">快速填充</span>
+          <span class="text-12px text-muted">Ctrl+E</span>
+        </button>
+        <button type="button" class="fmt-item tb-series-btn" @mousedown.prevent @click="doOpenSeries">
+          <span class="flex-1 text-left">序列…</span>
+        </button>
+        <div class="tb-panel-rule" aria-hidden="true"></div>
+        <button type="button" class="fmt-item tb-ins-cells-btn" @mousedown.prevent @click="doOpenCellsDialog('insert')">
+          <span class="flex-1 text-left">插入单元格…</span>
+        </button>
+        <button type="button" class="fmt-item tb-del-cells-btn" @mousedown.prevent @click="doOpenCellsDialog('delete')">
+          <span class="flex-1 text-left">删除单元格…</span>
+        </button>
+      </div>
+    </div>
+
   </div>
 </template>
