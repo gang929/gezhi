@@ -231,8 +231,8 @@ button {
   flex-wrap: wrap;
   align-items: stretch;
   gap: 0;
-  min-height: 42px;
-  padding: 4px 10px;
+  min-height: 36px;
+  padding: 3px 10px;
   background: var(--paper-2);
   border-bottom: 1px solid var(--line);
 }
@@ -259,7 +259,7 @@ button {
   flex-wrap: nowrap;
   align-items: center;
   gap: 1px;
-  height: 48px;
+  height: 34px;
 }
 
 /* .icon-btn 是 UnoCSS 快捷类（后加载，固定 32px）；带上 .toolbar 提高优先级压成 28px */
