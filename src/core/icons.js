@@ -106,7 +106,10 @@ export const iconPaths = {
   recalc: '<path d="M20 11a8 8 0 1 0-2.3 6.1"/><path d="M20 5v6h-6"/>',
   unfreeze: '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M10 5v15" stroke-dasharray="3 2.6"/>',
   // 公式编辑辅助与审核
-  insertFn: '<path d="M4 10.5c0-2 1-3.5 3-3.5h1.2"/><path d="M6.8 8v8.5"/><path d="M4 12.8h5.4"/><path d="m14 9.5 6 6M20 9.5l-6 6"/>',
+  // 插入函数：标准的「fx」图标（花体 f + 乘号 x，参考 Tabler math-function 的形状，MIT）
+  insertFn: '<path d="M3 19a2 2 0 0 0 2 2c2 0 2-4 3-9s1-5 3-5a2 2 0 0 1 2 2"/><path d="M5 12h6"/><path d="m15 12 6 6"/><path d="m21 12-6 6"/>',
+  // 删除线：带横线的 S（参考 Lucide strikethrough 的形状，ISC）
+  strike: '<path d="M16 4H9a3 3 0 0 0-2.83 4"/><path d="M14 12a4 4 0 0 1 0 8H6"/><path d="M4 12h16"/>',
   showFormulas: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h4M7 13h4M7 17h3"/><path d="m14 10.5 4 4M18 10.5l-4 4"/>',
   tracePrec: '<rect x="3" y="10" width="6" height="6" rx="1"/><path d="M21 13H10.5"/><path d="m13.5 10-3 3 3 3"/>',
   traceDep: '<rect x="15" y="10" width="6" height="6" rx="1"/><path d="M3 13h10.5"/><path d="m10.5 10 3 3-3 3"/>',

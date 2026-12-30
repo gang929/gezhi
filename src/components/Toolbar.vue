@@ -858,7 +858,7 @@ watch(activeKey, () => {
       </button>
 
       <button type="button" class="icon-btn tb-strike" :class="{ 'icon-btn-on': style.strike }" title="删除线" aria-label="删除线" :aria-pressed="!!style.strike" @mousedown.prevent @click="toggleStrike">
-        <span class="glyph-strike text-15px font-600 leading-none">S</span>
+        <Icon name="strike" />
       </button>
 
       <button type="button" class="icon-btn tb-super" :class="{ 'icon-btn-on': style.script === 'super' }" title="上标" aria-label="上标" :aria-pressed="style.script === 'super'" @mousedown.prevent @click="toggleScript('super')">
