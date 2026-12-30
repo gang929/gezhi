@@ -640,6 +640,9 @@ button {
   min-height: 0;
   overflow: hidden;
   background: var(--paper);
+  /* 独立层叠上下文：冻结格 / 叠加层的 z-index（101–119）只在网格内部比较，
+     不会越过工具栏下拉面板（z-60）、右键菜单（z-80）或对话框。 */
+  isolation: isolate;
 }
 
 /* 左上角：全选按钮 */
