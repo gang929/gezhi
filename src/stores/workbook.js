@@ -89,6 +89,7 @@ export const state = reactive({
   activeSheetId: '',
   defaultFont: { ...DEFAULT_FONT }, // 工作簿默认字体：单元格未显式指定字体 / 字号时使用
   customLists: [], // 用户自定义排序序列：数组的数组（内置序列见 core/sort.js CUSTOM_LISTS）
+  names: [], // 定义名称：[{ name, refersTo }]（refersTo 为引用文本，如 工作表1!$A$1:$A$10 或 =0.1）
   updatedAt: 0,
   get cells() {
     return curSheet().cells;
@@ -191,13 +192,13 @@ function bookOf(override) {
 }
 function evalSheet(sheet) {
   if (!sheet) return {};
-  return evaluateWorkbook(sheet.cells, ROWS, COLS, { sheet: sheet.name, book: bookOf(), hiddenRows: sheet.hiddenRows || {} });
+  return evaluateWorkbook(sheet.cells, ROWS, COLS, { sheet: sheet.name, book: bookOf(), hiddenRows: sheet.hiddenRows || {}, names: state.names });
 }
 
 export const results = computed(() => {
   const s = activeSheet();
   if (!s) return {};
-  return evaluateWorkbook(s.cells, ROWS, COLS, { sheet: s.name, book: bookOf(), hiddenRows: s.hiddenRows || {} });
+  return evaluateWorkbook(s.cells, ROWS, COLS, { sheet: s.name, book: bookOf(), hiddenRows: s.hiddenRows || {}, names: state.names });
 });
 
 export const selBounds = computed(() => {
@@ -236,7 +237,7 @@ export function checkCellInput(rule, r, c, raw) {
     const temp = { ...state.cells, [keyOf(r, c)]: { raw: text } };
     const cur = activeSheet();
     const book = cur ? bookOf({ id: cur.id, cells: temp }) : undefined;
-    const out = evaluateWorkbook(temp, ROWS, COLS, cur ? { sheet: cur.name, book } : undefined)[keyOf(r, c)];
+    const out = evaluateWorkbook(temp, ROWS, COLS, cur ? { sheet: cur.name, book, names: state.names } : undefined)[keyOf(r, c)];
     if (out && out.error) error = out.error;
     else value = out ? out.value : undefined;
   } else {
@@ -360,6 +361,7 @@ function snapshot() {
   return JSON.stringify({
     title: state.title,
     sheets: state.sheets,
+    names: state.names,
     activeSheetId: state.activeSheetId,
     defaultFont: state.defaultFont,
     customLists: state.customLists,
@@ -370,6 +372,7 @@ function restore(json) {
   const snap = JSON.parse(json);
   state.title = snap.title;
   state.sheets = snap.sheets;
+  state.names = Array.isArray(snap.names) ? snap.names : [];
   state.activeSheetId = snap.sheets.some((s) => s.id === snap.activeSheetId) ? snap.activeSheetId : (snap.sheets[0] && snap.sheets[0].id) || '';
   state.defaultFont = sanitizeDefaultFont(snap.defaultFont);
   state.customLists = sanitizeCustomLists(snap.customLists);
@@ -674,6 +677,7 @@ export function flushSave() {
         title: state.title,
         activeSheetId: state.activeSheetId,
         sheets: state.sheets,
+        names: state.names,
         defaultFont: state.defaultFont,
         customLists: state.customLists,
         updatedAt: state.updatedAt || Date.now(),
@@ -3874,7 +3878,7 @@ export function exportXLSX() {
     validations: s.validations || [],
     results: s.id === state.activeSheetId ? results.value : evalSheet(s),
   }));
-  const bytes = buildXLSX(sheets);
+  const bytes = buildXLSX(sheets, state.names);
   return { filename: `${safeFileName(state.title, '格纸工作簿')}.xlsx`, bytes };
 }
 
@@ -3981,6 +3985,9 @@ export function importXLSX(bytes, fileName = '导入.xlsx') {
   }));
   const added = appendImportedSheets(items);
   if (!added.length) return null;
+  // 导入定义名称（重名的跳过）
+  const newNames = (book.names || []).filter((n) => validName(n.name) && !state.names.some((x) => x.name.toLowerCase() === n.name.toLowerCase()));
+  if (newNames.length) transact(() => { state.names.push(...newNames); });
   const label = added.length === 1 ? `已导入工作表「${added[0].name}」` : `已导入 ${added.length} 张工作表（${added.map((s) => s.name).join('、')}）`;
   if (items.length <= added.length) toast(label, 2600);
   return added[0];
@@ -4515,3 +4522,109 @@ watch(
 
 // 模块加载即初始化：读取本地存档，没有就写入示例工作簿
 initWorkbook();
+
+// ---------- 定义名称 ----------
+const NAME_BAD = /^[A-Za-z]{1,3}\d+$|^[Rr]\d*[Cc]\d*$|^[Cc]\d*[Rr]\d*$|^(TRUE|FALSE)$/i;
+export function validName(name) {
+  const n = String(name ?? '').trim();
+  if (!n || n.length > 255) return false;
+  if (!/^[A-Za-z_\u0080-\uFFFF][A-Za-z0-9_.\u0080-\uFFFF]*$/.test(n)) return false;
+  return !NAME_BAD.test(n);
+}
+// 定义名称（已存在同名则替换引用）；引用文本以 = 开头或引用形式均可
+export function defineName(name, refersTo) {
+  const n = String(name ?? '').trim();
+  if (!validName(n)) {
+    toast('名称无效：需以字母、下划线或汉字开头，不含空格，且不能像单元格地址（如 A1）');
+    return false;
+  }
+  const ref = String(refersTo ?? '').trim();
+  if (!ref) {
+    toast('请输入名称引用的单元格区域或公式');
+    return false;
+  }
+  return transact(() => {
+    const i = state.names.findIndex((x) => x.name.toLowerCase() === n.toLowerCase());
+    if (i >= 0) state.names[i] = { name: n, refersTo: ref };
+    else state.names.push({ name: n, refersTo: ref });
+  });
+}
+export function deleteName(index) {
+  if (index < 0 || index >= state.names.length) return false;
+  return transact(() => {
+    state.names.splice(index, 1);
+  });
+}
+// 把一个区域写成定义名称的引用文本（带工作表前缀的绝对引用）
+export function sheetRangeRef(sheet, r1, c1, r2, c2) {
+  const q = /^(?:[A-Za-z_\u0080-\uFFFF][A-Za-z0-9_.\u0080-\uFFFF]*)$/.test(sheet) && !/^(?:[A-Za-z]{1,3}\d+|TRUE|FALSE)$/i.test(sheet) ? sheet : `'${sheet.replace(/'/g, "''")}'`;
+  const a = `$${colName(c1)}$${r1 + 1}`;
+  const b = `$${colName(c2)}$${r2 + 1}`;
+  return `${q}!${a}` + (r1 === r2 && c1 === c2 ? '' : `:${b}`);
+}
+// 从所选内容创建名称：side = 'top' 首行作名称 / 'bottom' 末行 / 'left' 左列 / 'right' 右列
+export function createNamesFromSelection(side = 'top') {
+  const sheet = activeSheet();
+  if (!sheet) return 0;
+  const { r1, r2, c1, c2 } = selBounds.value;
+  let rows1 = r1, c1b = c1;
+  if (side === 'top') rows1 = r1 + 1;
+  else if (side === 'left') c1b = c1 + 1;
+  let made = 0;
+  const added = [];
+  if (side === 'top' || side === 'bottom') {
+    const hr = side === 'top' ? r1 : r2;
+    const dr1 = side === 'top' ? r1 + 1 : r1;
+    const dr2 = side === 'top' ? r2 : r2 - 1;
+    if (dr1 > dr2) return 0;
+    for (let c = c1; c <= c2; c++) {
+      const cell = sheet.cells[keyOf(hr, c)];
+      const nm = String((cell && cell.raw) || '').trim();
+      if (!validName(nm)) continue;
+      if (state.names.some((x) => x.name.toLowerCase() === nm.toLowerCase())) continue;
+      added.push({ name: nm, refersTo: sheetRangeRef(sheet.name, dr1, c, dr2, c) });
+      made++;
+    }
+  } else {
+    const vc = side === 'left' ? c1 : c2;
+    const dc1 = side === 'left' ? c1 + 1 : c1;
+    const dc2 = side === 'left' ? c2 : c2 - 1;
+    if (dc1 > dc2) return 0;
+    for (let r = r1; r <= r2; r++) {
+      const cell = sheet.cells[keyOf(r, vc)];
+      const nm = String((cell && cell.raw) || '').trim();
+      if (!validName(nm)) continue;
+      if (state.names.some((x) => x.name.toLowerCase() === nm.toLowerCase())) continue;
+      added.push({ name: nm, refersTo: sheetRangeRef(sheet.name, r, dc1, r, dc2) });
+      made++;
+    }
+  }
+  if (!made) {
+    toast('所选区域没有可用作名称的标题（名称需以文字开头、不含空格且不能像 A1 地址）');
+    return 0;
+  }
+  transact(() => {
+    state.names.push(...added);
+  });
+  toast(`已创建 ${made} 个名称`);
+  return made;
+}
+// 名称框输入名称时定位：返回 { sheetId, r1, c1, r2, c2 } 或 null
+export function resolveName(text) {
+  const q = String(text ?? '').trim().toLowerCase();
+  if (!q) return null;
+  const hit = state.names.find((x) => x.name.toLowerCase() === q);
+  if (!hit) return null;
+  const ref = String(hit.refersTo).replace(/^=+/, '').trim();
+  const m = /^(?:'((?:[^']|'')+)'|([A-Za-z_\u0080-\uFFFF][A-Za-z0-9_.\u0080-\uFFFF]*))?!\$?([A-Za-z]{1,3})\$?(\d+)(?::\$?([A-Za-z]{1,3})\$?(\d+))?$/.exec(ref);
+  if (!m) return null;
+  const sheetName = (m[1] ? m[1].replace(/''/g, "'") : m[2]).toLowerCase();
+  const sheet = state.sheets.find((x) => x.name.toLowerCase() === sheetName) || activeSheet();
+  if (!sheet) return null;
+  const c1 = colIndex(m[3]);
+  const r1 = Number(m[4]) - 1;
+  const c2 = m[5] ? colIndex(m[5]) : c1;
+  const r2 = m[6] ? Number(m[6]) - 1 : r1;
+  if (c1 < 0 || c2 < 0 || r1 < 0 || r2 < 0 || r1 >= ROWS || r2 >= ROWS || c1 >= COLS || c2 >= COLS) return null;
+  return { sheetId: sheet.id, r1: Math.min(r1, r2), c1: Math.min(c1, c2), r2: Math.max(r1, r2), c2: Math.max(c1, c2) };
+}

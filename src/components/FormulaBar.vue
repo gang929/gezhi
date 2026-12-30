@@ -15,6 +15,8 @@ import {
   moveSelection,
   fillSelectionFromActive,
   toast,
+  resolveName,
+  setActiveSheet,
 } from '../stores/workbook.js';
 import { keyOf, colIndex, cycleRefAt } from '../core/utils.js';
 import { focusGrid, revealCell, nameBoxBridge } from '../core/bridge.js';
@@ -43,6 +45,18 @@ function parseRef(text) {
 }
 
 function jumpFromNameBox() {
+  // 输入的是定义名称：跳到名称指向的区域（必要时切到它所在的工作表）
+  const named = resolveName(nameDraft.value);
+  if (named) {
+    if (ui.editing) cancelEditing();
+    setActiveSheet(named.sheetId);
+    ui.anchor.r = named.r1;
+    ui.anchor.c = named.c1;
+    ui.focus.r = named.r2;
+    ui.focus.c = named.c2;
+    revealCell(named.r1, named.c1);
+    return true;
+  }
   const text = nameDraft.value.trim().replace(/：/g, ':').replace(/\s+/g, '');
   const parts = text.split(':');
   const from = parts.length <= 2 ? parseRef(parts[0]) : null;

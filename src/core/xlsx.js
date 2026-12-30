@@ -600,7 +600,7 @@ function sheetXml(sheet, xfOf) {
 }
 
 // sheets: [{ name, cells, colWidths, results }]，results 是该表的求值结果（公式缓存值用）
-export function buildXLSX(sheets) {
+export function buildXLSX(sheets, names) {
   if (!Array.isArray(sheets) || !sheets.length) throw new Error('没有可导出的工作表');
   const xfOf = buildXfOf(sheets);
   const sheetFiles = sheets.map((sheet, i) => ({ path: `xl/worksheets/sheet${i + 1}.xml`, sheet, i }));
@@ -624,12 +624,18 @@ export function buildXLSX(sheets) {
   const rootRels =
     `${XML_HEAD}<Relationships xmlns="${NS_REL_PKG}">` +
     `<Relationship Id="rId1" Type="${NS_REL_DOC}/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
+  const definedTags = Array.isArray(names) && names.length
+    ? `<definedNames>${names
+        .filter((n) => n && n.name && n.refersTo)
+        .map((n) => `<definedName name="${escXml(String(n.name))}">${escXml(String(n.refersTo))}</definedName>`)
+        .join('')}</definedNames>`
+    : '';
   const sheetsTags = sheets
     .map((s, i) => `<sheet name="${escXml(String(s.name || `工作表${i + 1}`).slice(0, 31))}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`)
     .join('');
   const workbookXml =
     `${XML_HEAD}<workbook xmlns="${NS_MAIN}" xmlns:r="${NS_REL_DOC}">` +
-    `<sheets>${sheetsTags}</sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`;
+    `${definedTags}<sheets>${sheetsTags}</sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`;
   const wbRels =
     `${XML_HEAD}<Relationships xmlns="${NS_REL_PKG}">` +
     sheetFiles
@@ -1257,5 +1263,16 @@ export function readXLSX(bytes) {
     if (parsed.validations && parsed.validations.length) sheet.validations = parsed.validations;
     sheets.push(sheet);
   }
-  return { sheets };
+  // 定义名称（跳过 _xlnm 内置名称，如打印区域）
+  const names = [];
+  const dnRe = /<definedName\b([^>]*)>([\s\S]*?)<\/definedName>/g;
+  let dm;
+  while ((dm = dnRe.exec(wbXml))) {
+    const at = attrs('<definedName ' + (dm[1] || '') + '/>');
+    const nm = at.name || '';
+    if (!nm || nm.startsWith('_xlnm.')) continue;
+    const ref = unescXml(dm[2] || '').trim();
+    if (ref) names.push({ name: nm, refersTo: ref });
+  }
+  return { sheets, names };
 }

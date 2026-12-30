@@ -11,6 +11,7 @@ export { ERR } from './tokens.js';
 // 每张工作表各自维护缓存与循环引用栈，所以跨表循环引用（Sheet1!A1 ↔ Sheet2!A1）也能被检测出来。
 function createEvaluator(cells, rows, cols, opts = {}) {
   const book = Array.isArray(opts.book) ? opts.book : null;
+  const names = opts.names || null; // 定义名称：[{ name, refersTo }] 或 { 小写名: 引用文本 }
   const selfName = typeof opts.sheet === 'string' ? opts.sheet.toLowerCase() : '';
   const states = new Map(); // cells 对象 -> { cells, cache, stack }
 
@@ -105,8 +106,34 @@ function createEvaluator(cells, rows, cols, opts = {}) {
         return getCell(st, node.sheet, node.r, node.c);
       case 'range':
         return evalRange(node, st);
-      case 'name':
-        throw new FormulaError(ERR.NAME);
+      case 'name': {
+        // 定义名称：按名称（不区分大小写）找到引用文本，再当作公式求值（相对公式所在表解析）
+        let text = null;
+        if (names) {
+          const key = node.v.toLowerCase();
+          if (Array.isArray(names)) {
+            const hit = names.find((n) => n && typeof n.name === 'string' && n.name.toLowerCase() === key);
+            if (hit) text = hit.refersTo;
+          } else {
+            for (const k of Object.keys(names)) {
+              if (k.toLowerCase() === key) {
+                text = names[k];
+                break;
+              }
+            }
+          }
+        }
+        if (text === null || text === undefined) throw new FormulaError(ERR.NAME);
+        const body = String(text).replace(/^=+/, '').trim();
+        if (!body) throw new FormulaError(ERR.NAME);
+        let ast;
+        try {
+          ast = parseFormula(body);
+        } catch {
+          throw new FormulaError(ERR.NAME);
+        }
+        return evalNode(ast, st, pos);
+      }
       case 'pct':
         return toNum(scalarOf(evalNode(node.a, st, pos))) / 100;
       case 'un': {
