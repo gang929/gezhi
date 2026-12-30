@@ -28,8 +28,38 @@ export const isRange = (v) => v !== null && typeof v === 'object' && v.__range =
 
 // ---------------- 分词 ----------------
 
+// 工作表名：简单标识符（字母、下划线、CJK 等开头，后接字母数字下划线点）或单引号包裹（内部 '' 表示一个单引号）。
+// 只有紧跟 ! 时才算工作表前缀；返回 { name, end }（end 在 ! 之后），不是则返回 null。
+export function readSheetPrefix(src, i) {
+  const rest = src.slice(i);
+  if (rest[0] === "'") {
+    let j = 1;
+    let name = '';
+    while (j < rest.length) {
+      if (rest[j] === "'") {
+        if (rest[j + 1] === "'") {
+          name += "'";
+          j += 2;
+          continue;
+        }
+        if (rest[j + 1] === '!') return name === '' ? null : { name, end: i + j + 2 };
+        return null;
+      }
+      name += rest[j++];
+    }
+    return null;
+  }
+  const m = /^[A-Za-z_\u0080-\uFFFF][A-Za-z0-9_.\u0080-\uFFFF]*/.exec(rest);
+  if (!m || rest[m[0].length] !== '!') return null;
+  const name = m[0];
+  // 长得像单元格引用或 TRUE/FALSE 的词不当作未加引号的工作表名（与 Excel 一致，这类名称需要加引号）
+  if (/^(?:[A-Za-z]{1,3}\d+|TRUE|FALSE)$/i.test(name)) return null;
+  return { name, end: i + m[0].length + 1 };
+}
+
 export function tokenize(src) {
   const tokens = [];
+  let pendingSheet = null; // 刚读到的工作表前缀，附在紧随其后的单元格引用上
   let i = 0;
   const n = src.length;
   while (i < n) {
@@ -37,6 +67,16 @@ export function tokenize(src) {
     if (/\s/.test(ch)) {
       i++;
       continue;
+    }
+    // 工作表前缀：'带空格 的表'!A1 或 Sheet1!A1 / 工作表1!A1
+    if (ch === "'" || /[A-Za-z_\u0080-\uFFFF]/.test(ch)) {
+      const pfx = readSheetPrefix(src, i);
+      if (pfx) {
+        pendingSheet = { t: 'sheet', v: pfx.name, s: i, e: pfx.end };
+        tokens.push(pendingSheet);
+        i = pfx.end;
+        continue;
+      }
     }
     // 字符串
     if (ch === '"') {
@@ -81,15 +121,24 @@ export function tokenize(src) {
           const row = Number(ref[4]) - 1;
           const col = colIndex(ref[2]);
           if (row >= 0 && col >= 0) {
-            tokens.push({ t: 'ref', r: row, c: col, absR: ref[3] === '$', absC: ref[1] === '$', s: start, e: i });
+            const tok = { t: 'ref', r: row, c: col, absR: ref[3] === '$', absC: ref[1] === '$', s: start, e: i };
+            if (pendingSheet) {
+              tok.sheet = pendingSheet.v;
+              tok.pfxS = pendingSheet.s;
+              tok.pfxE = pendingSheet.e;
+            }
+            pendingSheet = null;
+            tokens.push(tok);
             continue;
           }
         }
         if (/^(TRUE|FALSE)$/i.test(word)) {
+          pendingSheet = null;
           tokens.push({ t: 'bool', v: /^TRUE$/i.test(word) });
           continue;
         }
       }
+      pendingSheet = null;
       tokens.push({ t: 'ident', v: word });
       continue;
     }
@@ -234,6 +283,20 @@ export function parseTokens(tokens) {
     if (t.t === 'err') {
       next();
       return { t: 'err', v: t.v };
+    }
+    if (t.t === 'sheet') {
+      next();
+      const from = peek();
+      if (from.t !== 'ref') throw new FormulaError(ERR.VALUE);
+      next();
+      if (peek().t === 'colon') {
+        next();
+        const to = peek();
+        if (to.t !== 'ref') throw new FormulaError(ERR.VALUE);
+        next();
+        return { t: 'range', r1: from.r, c1: from.c, r2: to.r, c2: to.c, sheet: t.v };
+      }
+      return { t: 'ref', r: from.r, c: from.c, absR: from.absR, absC: from.absC, sheet: t.v };
     }
     if (t.t === 'ref') {
       next();

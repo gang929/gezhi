@@ -6,33 +6,64 @@ import { FUNCTIONS } from './functions.js';
 
 export { ERR } from './tokens.js';
 
-function createEvaluator(cells, rows, cols) {
-  const cache = new Map();
-  const stack = new Set();
+// 求值器：支持跨工作表引用（Sheet2!A1、'带空格 的表'!A1:B2）。
+// opts.sheet 是 cells 所属工作表名；opts.book 是全部工作表 [{ name, cells }]，用于解析带工作表前缀的引用。
+// 每张工作表各自维护缓存与循环引用栈，所以跨表循环引用（Sheet1!A1 ↔ Sheet2!A1）也能被检测出来。
+function createEvaluator(cells, rows, cols, opts = {}) {
+  const book = Array.isArray(opts.book) ? opts.book : null;
+  const selfName = typeof opts.sheet === 'string' ? opts.sheet.toLowerCase() : '';
+  const states = new Map(); // cells 对象 -> { cells, cache, stack }
 
-  function getCell(r, c) {
+  function stateOf(cellsObj) {
+    let st = states.get(cellsObj);
+    if (!st) {
+      st = { cells: cellsObj, cache: new Map(), stack: new Set() };
+      states.set(cellsObj, st);
+    }
+    return st;
+  }
+
+  const baseState = stateOf(cells);
+
+  // 解析引用前面的工作表名：空 -> 公式所在表（cur）；否则按名称（不区分大小写）在当前工作簿里找；找不到返回 null（→ #REF!）
+  function resolveSheet(sheetName, cur) {
+    if (sheetName === undefined || sheetName === null || sheetName === '') return cur || baseState;
+    const n = String(sheetName).toLowerCase();
+    if (selfName && n === selfName) return baseState;
+    if (book) {
+      const hit = book.find((s) => s && typeof s.name === 'string' && s.name.toLowerCase() === n);
+      if (hit) return stateOf(hit.cells || {});
+    } else if (!selfName && n === '') {
+      return baseState;
+    }
+    return null;
+  }
+
+  function getCell(st, sheet, r, c) {
     if (r < 0 || c < 0 || r >= rows || c >= cols) throw new FormulaError(ERR.REF);
+    const target = resolveSheet(sheet, st);
+    if (!target) throw new FormulaError(ERR.REF);
     const key = keyOf(r, c);
-    if (cache.has(key)) return cache.get(key);
-    const cell = cells[key];
+    if (target.cache.has(key)) return target.cache.get(key);
+    const cell = target.cells[key];
     const raw = cell && cell.raw !== undefined && cell.raw !== null ? cell.raw : '';
     if (raw === '') return null;
 
     if (typeof raw === 'string' && raw[0] === '=') {
-      if (stack.has(key)) return errVal(ERR.CIRC); // 循环引用
-      stack.add(key);
+      if (target.stack.has(key)) return errVal(ERR.CIRC); // 循环引用（含跨表）
+      target.stack.add(key);
       let v;
       try {
         const ast = parseFormula(raw.slice(1));
-        v = evalNode(ast);
+        v = evalNode(ast, target);
         if (isRange(v)) v = errVal(ERR.VALUE);
         if (v === undefined) v = null;
       } catch (e) {
         v = errVal(e instanceof FormulaError ? e.code : ERR.VALUE);
       }
-      stack.delete(key);
-      if (!cache.has(key)) cache.set(key, v);
-      return cache.get(key);
+      target.stack.delete(key);
+      if (!target.cache.has(key)) target.cache.set(key, v);
+      return target.cache.get(key);
     }
 
     // 普通字面量：数字、布尔、其余按文本
@@ -41,26 +72,28 @@ function createEvaluator(cells, rows, cols) {
     if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(t)) v = Number(t);
     else if (/^(TRUE|FALSE)$/i.test(t)) v = /^TRUE$/i.test(t);
     else v = raw;
-    cache.set(key, v);
+    target.cache.set(key, v);
     return v;
   }
 
-  function evalRange(node) {
+  function evalRange(node, st) {
     const r1 = Math.min(node.r1, node.r2);
     const r2 = Math.max(node.r1, node.r2);
     const c1 = Math.min(node.c1, node.c2);
     const c2 = Math.max(node.c1, node.c2);
     if (r1 < 0 || c1 < 0 || r2 >= rows || c2 >= cols) throw new FormulaError(ERR.REF);
+    const target = resolveSheet(node.sheet, st);
+    if (!target) throw new FormulaError(ERR.REF);
     const out = [];
     for (let r = r1; r <= r2; r++) {
       const line = [];
-      for (let c = c1; c <= c2; c++) line.push(getCell(r, c));
+      for (let c = c1; c <= c2; c++) line.push(getCell(target, null, r, c));
       out.push(line);
     }
     return { __range: true, rows: out, r1, c1, r2, c2 };
   }
 
-  function evalNode(node) {
+  function evalNode(node, st) {
     switch (node.t) {
       case 'num':
       case 'str':
@@ -69,20 +102,20 @@ function createEvaluator(cells, rows, cols) {
       case 'err':
         throw new FormulaError(node.v);
       case 'ref':
-        return getCell(node.r, node.c);
+        return getCell(st, node.sheet, node.r, node.c);
       case 'range':
-        return evalRange(node);
+        return evalRange(node, st);
       case 'name':
         throw new FormulaError(ERR.NAME);
       case 'pct':
-        return toNum(scalarOf(evalNode(node.a))) / 100;
+        return toNum(scalarOf(evalNode(node.a, st))) / 100;
       case 'un': {
-        const v = toNum(scalarOf(evalNode(node.a)));
+        const v = toNum(scalarOf(evalNode(node.a, st)));
         return node.op === '-' ? -v : v;
       }
       case 'bin': {
-        const a = evalNode(node.a);
-        const b = evalNode(node.b);
+        const a = evalNode(node.a, st);
+        const b = evalNode(node.b, st);
         if (node.op === '&') return toText(scalarOf(a)) + toText(scalarOf(b));
         if (node.op === '=' || node.op === '<>' || node.op === '<' || node.op === '>' || node.op === '<=' || node.op === '>=') {
           const cmp = compare(scalarOf(a), scalarOf(b));
@@ -132,24 +165,24 @@ function createEvaluator(cells, rows, cols) {
         // 惰性求值：只计算用到的分支
         if (name === 'IF') {
           if (node.args.length < 2) throw new FormulaError(ERR.VALUE);
-          const cond = toBool(scalarOf(evalNode(node.args[0])));
-          if (cond) return evalNode(node.args[1]);
-          return node.args.length > 2 ? evalNode(node.args[2]) : false;
+          const cond = toBool(scalarOf(evalNode(node.args[0], st)));
+          if (cond) return evalNode(node.args[1], st);
+          return node.args.length > 2 ? evalNode(node.args[2], st) : false;
         }
         if (name === 'IFERROR') {
           if (node.args.length < 2) throw new FormulaError(ERR.VALUE);
           try {
-            const v = evalNode(node.args[0]);
+            const v = evalNode(node.args[0], st);
             if (isErrVal(v)) throw new FormulaError(v.error);
             return v;
           } catch (e) {
-            if (e instanceof FormulaError) return evalNode(node.args[1]);
+            if (e instanceof FormulaError) return evalNode(node.args[1], st);
             throw e;
           }
         }
         const fn = FUNCTIONS[name];
         if (!fn) throw new FormulaError(ERR.NAME);
-        const args = node.args.map((a) => evalNode(a));
+        const args = node.args.map((a) => evalNode(a, st));
         const r = fn(args);
         if (isRange(r)) throw new FormulaError(ERR.VALUE);
         if (typeof r === 'number' && !Number.isFinite(r)) throw new FormulaError(ERR.NUM);
@@ -160,12 +193,13 @@ function createEvaluator(cells, rows, cols) {
     }
   }
 
-  return { getCell };
+  return { getCell: (r, c) => getCell(baseState, null, r, c) };
 }
 
-// 计算整个工作簿，返回 { A1: { value } | { error } }
-export function evaluateWorkbook(cells, rows, cols) {
-  const { getCell } = createEvaluator(cells, rows, cols);
+// 计算一张工作表，返回 { A1: { value } | { error } }。
+// opts.sheet / opts.book 可选：带跨工作表引用的公式需要传入当前表名与全部工作表 [{ name, cells }]。
+export function evaluateWorkbook(cells, rows, cols, opts) {
+  const { getCell } = createEvaluator(cells, rows, cols, opts || {});
   const results = {};
   for (const key of Object.keys(cells)) {
     const cell = cells[key];
@@ -184,12 +218,42 @@ export function evaluateWorkbook(cells, rows, cols) {
   return results;
 }
 
+// ---------- 公式文本改写（工作表前缀感知） ----------
+
+// 工作表名写成公式里的前缀：简单名称直接写（工作表1、Sheet2），含空格 / 特殊字符 / 像单元格引用的加单引号
+export function quoteSheetName(name) {
+  const raw = String(name ?? '');
+  const simple = /^[A-Za-z_\u0080-\uFFFF][A-Za-z0-9_.\u0080-\uFFFF]*$/.test(raw) && !/^(?:[A-Za-z]{1,3}\d+|TRUE|FALSE)$/i.test(raw);
+  return simple ? raw : `'${raw.replace(/'/g, "''")}'`;
+}
+
+// 引用是否指向别的工作表（带前缀且名称不等于自身表名；selfName 缺省时视为所有带前缀的引用都是外部表）
+function isForeignRef(tok, selfName) {
+  if (!tok || !tok.sheet) return false;
+  return !(selfName && tok.sheet.toLowerCase() === String(selfName).toLowerCase());
+}
+
+// 把一组 { s, e, text } 替换应用到公式正文
+function applyEdits(body, edits) {
+  if (!edits.length) return null;
+  edits.sort((a, b) => a.s - b.s);
+  let out = '';
+  let pos = 0;
+  for (const ed of edits) {
+    if (ed.s < pos) continue; // 防御：重叠的替换跳过
+    out += body.slice(pos, ed.s) + ed.text;
+    pos = ed.e;
+  }
+  return '=' + out + body.slice(pos);
+}
+
 // 插入 / 删除行列后调整公式里的引用。op = { axis: 'row' | 'col', mode: 'insert' | 'delete', at, count }
 // - 插入：插入点及之后的引用整体后移 count 位；区间包含插入点时随之扩大；
 // - 删除：落在被删范围内的单格引用变成 #REF!；区间收缩，整个被删掉时变成 #REF!；
 // - 绝对引用（$）同样跟着移动（与 Excel 一致），$ 标记保留；字符串字面量不受影响；
+// - 只调整本表（不带前缀或前缀等于 selfName）的引用，指向别的工作表的引用保持不变；
 // - 公式本身解析失败时原样返回，不做改动。
-export function shiftFormulaRefs(formula, op) {
+export function shiftFormulaRefs(formula, op, selfName) {
   if (typeof formula !== 'string' || formula[0] !== '=') return formula;
   const body = formula.slice(1);
   let tokens;
@@ -228,7 +292,12 @@ export function shiftFormulaRefs(formula, op) {
     if (t.t !== 'ref') continue;
     const mid = tokens[i + 1];
     const to = tokens[i + 2];
-    if (mid && mid.t === 'colon' && to && to.t === 'ref') {
+    const isPair = mid && mid.t === 'colon' && to && to.t === 'ref';
+    if (isForeignRef(t, selfName)) {
+      if (isPair) i += 2; // 跨表区域整体跳过（第二个 ref 也带同一个前缀）
+      continue;
+    }
+    if (isPair) {
       // 相邻的 ref : ref 组成一个区域；跨轴的区间不受影响
       let r1 = Math.min(t.r, to.r);
       let r2 = Math.max(t.r, to.r);
@@ -258,20 +327,40 @@ export function shiftFormulaRefs(formula, op) {
       edits.push({ s: t.s, e: t.e, text: fmtRef(p.r, p.c, t.absC, t.absR) });
     }
   }
-  if (!edits.length) return formula;
-  let out = '';
-  let pos = 0;
-  for (const ed of edits) {
-    out += body.slice(pos, ed.s) + ed.text;
-    pos = ed.e;
-  }
-  return '=' + out + body.slice(pos);
+  const out = applyEdits(body, edits);
+  return out === null ? formula : out;
 }
 
-// 复制粘贴时，按偏移量平移公式中的相对引用（字符串字面量里的内容不动）
+// 复制粘贴时，按偏移量平移公式中的相对引用（字符串字面量、工作表名里的内容都不动；
+// 跨表引用同样平移目标地址，例如 =Sheet2!A1 向下复制变成 =Sheet2!A2）
 export function translateFormula(formula, dr, dc) {
   if (typeof formula !== 'string' || formula[0] !== '=') return formula;
   if (dr === 0 && dc === 0) return formula;
+  const body = formula.slice(1);
+  let tokens = null;
+  try {
+    tokens = tokenize(body);
+  } catch {
+    tokens = null;
+  }
+  if (tokens) {
+    const edits = [];
+    for (const t of tokens) {
+      if (t.t !== 'ref') continue;
+      let c = t.c + (t.absC ? 0 : dc);
+      let r = t.r + (t.absR ? 0 : dr);
+      if (c < 0 || r < 0 || c > 16383 || r > 1048575) {
+        if (c !== t.c || r !== t.r) edits.push({ s: t.s, e: t.e, text: ERR.REF });
+        continue;
+      }
+      if (c === t.c && r === t.r) continue;
+      const text = (t.absC ? '$' : '') + colName(c) + (t.absR ? '$' : '') + (r + 1);
+      if (text !== body.slice(t.s, t.e)) edits.push({ s: t.s, e: t.e, text });
+    }
+    const out = applyEdits(body, edits);
+    return out === null ? formula : out;
+  }
+  // 分词失败（含引擎不支持的写法）时退回正则版本，尽量保持旧行为
   const parts = formula.split(/("(?:[^"]|"")*")/g);
   for (let i = 0; i < parts.length; i += 2) {
     parts[i] = parts[i].replace(/(^|[^A-Za-z0-9_$.])(\$?)([A-Za-z]{1,3})(\$?)(\d+)(?![\w(!])/g, (m, pre, absC, colStr, absR, rowStr) => {
@@ -287,7 +376,8 @@ export function translateFormula(formula, dr, dc) {
 }
 
 // 移动单元格区域后，其他公式里指向源区域内的引用跟着移动（绝对引用同样跟随，字符串字面量不动）。
-export function moveFormulaRefs(formula, src, dr, dc) {
+// 只调整指向本表的引用：不带前缀，或前缀等于 selfName；指向别的表的引用不动。
+export function moveFormulaRefs(formula, src, dr, dc, selfName) {
   if (typeof formula !== 'string' || formula[0] !== '=') return formula;
   if (!src || (!dr && !dc)) return formula;
   const body = formula.slice(1);
@@ -305,7 +395,12 @@ export function moveFormulaRefs(formula, src, dr, dc) {
     if (t.t !== 'ref') continue;
     const mid = tokens[i + 1];
     const to = tokens[i + 2];
-    if (mid && mid.t === 'colon' && to && to.t === 'ref') {
+    const isPair = mid && mid.t === 'colon' && to && to.t === 'ref';
+    if (isForeignRef(t, selfName)) {
+      if (isPair) i += 2;
+      continue;
+    }
+    if (isPair) {
       // 整个区域都在源区域里才随移动平移；只覆盖一部分的区域保持不变
       if (inSrc(t.r, t.c) && inSrc(to.r, to.c)) {
         const text = fmtRef(t.r + dr, t.c + dc, t.absC, t.absR) + ':' + fmtRef(to.r + dr, to.c + dc, to.absC, to.absR);
@@ -319,12 +414,76 @@ export function moveFormulaRefs(formula, src, dr, dc) {
       if (text !== body.slice(t.s, t.e)) edits.push({ s: t.s, e: t.e, text });
     }
   }
-  if (!edits.length) return formula;
-  let out = '';
-  let pos = 0;
-  for (const ed of edits) {
-    out += body.slice(pos, ed.s) + ed.text;
-    pos = ed.e;
+  const out = applyEdits(body, edits);
+  return out === null ? formula : out;
+}
+
+// 工作表重命名后改写公式里的前缀（保留原来的绝对 / 相对标记与区域写法；字符串字面量不动）
+export function renameSheetRefs(formula, oldName, newName) {
+  if (typeof formula !== 'string' || formula[0] !== '=') return formula;
+  if (!oldName || !newName || oldName.toLowerCase() === String(newName).toLowerCase()) return formula;
+  const body = formula.slice(1);
+  let tokens;
+  try {
+    tokens = tokenize(body);
+  } catch {
+    return formula;
   }
-  return '=' + out + body.slice(pos);
+  const prefix = quoteSheetName(newName) + '!';
+  const edits = [];
+  for (const t of tokens) {
+    if (t.t !== 'ref' || !t.sheet) continue;
+    if (t.sheet.toLowerCase() !== String(oldName).toLowerCase()) continue;
+    if (body.slice(t.pfxS, t.pfxE) !== prefix) edits.push({ s: t.pfxS, e: t.pfxE, text: prefix });
+  }
+  const out = applyEdits(body, edits);
+  return out === null ? formula : out;
+}
+
+// 工作表删除后，指向它的引用整体变成 #REF!（Sheet2!A1 / Sheet2!A1:B2 都算一个整体）
+export function breakSheetRefs(formula, sheetName) {
+  if (typeof formula !== 'string' || formula[0] !== '=') return formula;
+  if (!sheetName) return formula;
+  const body = formula.slice(1);
+  let tokens;
+  try {
+    tokens = tokenize(body);
+  } catch {
+    return formula;
+  }
+  const edits = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.t !== 'ref' || !t.sheet) continue;
+    if (t.sheet.toLowerCase() !== String(sheetName).toLowerCase()) continue;
+    let e = t.e;
+    if (tokens[i + 1] && tokens[i + 1].t === 'colon' && tokens[i + 2] && tokens[i + 2].t === 'ref') {
+      e = tokens[i + 2].e;
+      i += 2;
+    }
+    edits.push({ s: t.pfxS, e, text: ERR.REF });
+  }
+  const out = applyEdits(body, edits);
+  return out === null ? formula : out;
+}
+
+// 公式里引用到的工作表名列表（去重，保持书写顺序；不含不带前缀的引用与解析失败的公式）
+export function listSheetRefs(formula) {
+  if (typeof formula !== 'string' || formula[0] !== '=') return [];
+  let tokens;
+  try {
+    tokens = tokenize(formula.slice(1));
+  } catch {
+    return [];
+  }
+  const seen = new Set();
+  const out = [];
+  for (const t of tokens) {
+    if (t.t !== 'ref' || !t.sheet) continue;
+    const k = t.sheet.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(t.sheet);
+  }
+  return out;
 }

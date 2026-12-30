@@ -2,7 +2,7 @@
 // 纯逻辑（不依赖 DOM），可以在 Node 里配合 localStorage 垫片做单元测试。
 import { reactive, computed, watch, nextTick } from 'vue';
 import { keyOf, parseKey, clamp, displayOf, parseDelimited, toTSV, colName, isValidFmtCode, stepFormatDecimals, numberToText } from '../core/utils.js';
-import { evaluateWorkbook, translateFormula, shiftFormulaRefs, moveFormulaRefs } from '../core/engine/index.js';
+import { evaluateWorkbook, translateFormula, shiftFormulaRefs, moveFormulaRefs, renameSheetRefs, breakSheetRefs } from '../core/engine/index.js';
 import { parseCSV, toCSV, withBOM, safeFileName, sheetNameFromFile } from '../core/csv.js';
 import { buildXLSX, readXLSX } from '../core/xlsx.js';
 import { scanCells, stepIndex, replaceOccurrences } from '../core/find.js';
@@ -185,7 +185,20 @@ export const ui = reactive({
 export const clip = reactive({ data: null, sysText: null });
 
 // ---------- 计算结果（派生状态） ----------
-export const results = computed(() => evaluateWorkbook(state.cells, ROWS, COLS));
+// 跨工作表求值需要传当前表名与全部工作表；book 里的 cells 直接引用各表的 cells 对象
+function bookOf(override) {
+  return state.sheets.map((s) => (override && override.id === s.id ? { name: s.name, cells: override.cells } : { name: s.name, cells: s.cells }));
+}
+function evalSheet(sheet) {
+  if (!sheet) return {};
+  return evaluateWorkbook(sheet.cells, ROWS, COLS, { sheet: sheet.name, book: bookOf() });
+}
+
+export const results = computed(() => {
+  const s = activeSheet();
+  if (!s) return {};
+  return evaluateWorkbook(s.cells, ROWS, COLS, { sheet: s.name, book: bookOf() });
+});
 
 export const selBounds = computed(() => {
   const a = ui.anchor;
@@ -221,7 +234,9 @@ export function checkCellInput(rule, r, c, raw) {
   if (text.startsWith('=')) {
     if (text === '=') return { ok: true, rule }; // 只有 '=' 视为空公式
     const temp = { ...state.cells, [keyOf(r, c)]: { raw: text } };
-    const out = evaluateWorkbook(temp, ROWS, COLS)[keyOf(r, c)];
+    const cur = activeSheet();
+    const book = cur ? bookOf({ id: cur.id, cells: temp }) : undefined;
+    const out = evaluateWorkbook(temp, ROWS, COLS, cur ? { sheet: cur.name, book } : undefined)[keyOf(r, c)];
     if (out && out.error) error = out.error;
     else value = out ? out.value : undefined;
   } else {
@@ -1027,11 +1042,11 @@ export function clearSelectionFormatting() {
 
 // ---------- 插入 / 删除行列 ----------
 // 整张表的公式引用随行列变动重写；op = { axis, mode, at, count }
-function shiftAllFormulas(cells, op) {
+function shiftAllFormulas(cells, op, selfName) {
   for (const key of Object.keys(cells)) {
     const cell = cells[key];
     if (!cell || typeof cell.raw !== 'string' || cell.raw[0] !== '=') continue;
-    const next = shiftFormulaRefs(cell.raw, op);
+    const next = shiftFormulaRefs(cell.raw, op, selfName);
     if (next !== cell.raw) cells[key] = { ...cell, raw: next };
   }
   return cells;
@@ -1119,7 +1134,7 @@ function structuralEdit(axis, mode, at, count) {
   const ok = transact(() => {
     const sheet = activeSheet();
     if (!sheet) return;
-    sheet.cells = shiftAllFormulas(shiftCells(sheet.cells, op), op);
+    sheet.cells = shiftAllFormulas(shiftCells(sheet.cells, op), op, sheet.name);
     if (axis === 'col') {
       sheet.colWidths = shiftWidths(sheet.colWidths || {}, op);
       const hc = shiftIndexed(sheet.hiddenCols || {}, op, COLS);
@@ -1257,7 +1272,7 @@ export function moveRange(r1, c1, r2, c2, dr, dc) {
       if (!pos || (pos.r >= r1 && pos.r <= r2 && pos.c >= c1 && pos.c <= c2)) continue;
       const cell = sheet.cells[key];
       if (!cell || typeof cell.raw !== 'string' || cell.raw[0] !== '=') continue;
-      const next = moveFormulaRefs(cell.raw, src, dr, dc);
+      const next = moveFormulaRefs(cell.raw, src, dr, dc, sheet.name);
       if (next !== cell.raw) cell.raw = next;
     }
   });
@@ -3066,9 +3081,31 @@ export function renameSheet(id, name) {
   if (!next || next === sheet.name) return false;
   const used = new Set(state.sheets.filter((s) => s.id !== id).map((s) => s.name.toLowerCase()));
   if (used.has(next.toLowerCase())) return false;
+  const oldName = sheet.name;
   return transact(() => {
+    // 所有工作表里指向旧表名的引用改成新表名（含本表自引用）
+    for (const s of state.sheets) s.cells = renameAllSheetRefs(s.cells, oldName, next);
     sheet.name = next;
   });
+}
+
+// 对一张表的全部公式应用改写函数（fn(公式原文) -> 新原文）
+function mapSheetFormulas(cells, fn) {
+  let changed = false;
+  const out = { ...cells };
+  for (const key of Object.keys(out)) {
+    const cell = out[key];
+    if (!cell || typeof cell.raw !== 'string' || cell.raw[0] !== '=') continue;
+    const next = fn(cell.raw);
+    if (next !== cell.raw) {
+      out[key] = { ...cell, raw: next };
+      changed = true;
+    }
+  }
+  return changed ? out : cells;
+}
+function renameAllSheetRefs(cells, oldName, newName) {
+  return mapSheetFormulas(cells, (f) => renameSheetRefs(f, oldName, newName));
 }
 
 // 删除工作表：至少保留一张；删除的是当前表时切换到相邻的一侧。可撤销。
@@ -3081,8 +3118,11 @@ export function deleteSheet(id) {
   if (idx < 0) return false;
   const wasActive = state.activeSheetId === id;
   if (wasActive && ui.editing) ui.editing = null;
+  const goneName = state.sheets[idx].name;
   const ok = transact(() => {
     state.sheets.splice(idx, 1);
+    // 其他工作表里指向被删表的引用变成 #REF!
+    for (const s of state.sheets) s.cells = mapSheetFormulas(s.cells, (f) => breakSheetRefs(f, goneName));
     if (wasActive) state.activeSheetId = state.sheets[Math.min(idx, state.sheets.length - 1)].id;
   });
   if (wasActive) selectCell(0, 0);
@@ -3784,7 +3824,7 @@ export function autoFillTo(r, c) {
 // 一张工作表从左上角到「最右下有内容的格子」之间的显示值矩阵（CSV 导出用显示文本，如 ¥5,828.00、98.8%）。
 function sheetDisplayMatrix(sheet) {
   const cells = sheet.cells || {};
-  const res = sheet.id === state.activeSheetId ? results.value : evaluateWorkbook(cells, ROWS, COLS);
+  const res = sheet.id === state.activeSheetId ? results.value : evalSheet(sheet);
   let maxR = -1;
   let maxC = -1;
   for (const key of Object.keys(cells)) {
@@ -3832,7 +3872,7 @@ export function exportXLSX() {
     merges: s.merges || [],
     cf: s.cf || [],
     validations: s.validations || [],
-    results: s.id === state.activeSheetId ? results.value : evaluateWorkbook(s.cells, ROWS, COLS),
+    results: s.id === state.activeSheetId ? results.value : evalSheet(s),
   }));
   const bytes = buildXLSX(sheets);
   return { filename: `${safeFileName(state.title, '格纸工作簿')}.xlsx`, bytes };
@@ -4032,7 +4072,7 @@ export const findHits = computed(() => {
         find.content === 'results'
           ? isActive
             ? results.value
-            : evaluateWorkbook(sheet.cells, ROWS, COLS)
+            : evalSheet(sheet)
           : null;
       const hits = scanCells(sheet.cells, find.query, res ? { ...o, results: res } : o);
       for (const h of hits) out.push({ ...h, sheetId: sheet.id, sheetName: sheet.name });
@@ -4071,7 +4111,7 @@ export const findResults = computed(() => {
     if (find.content === 'results') {
       let res = resBySheet.get(sheet.id);
       if (!res) {
-        res = sheet.id === state.activeSheetId ? results.value : evaluateWorkbook(sheet.cells, ROWS, COLS);
+        res = sheet.id === state.activeSheetId ? results.value : evalSheet(sheet);
         resBySheet.set(sheet.id, res);
       }
       text = displayOf(res[h.key], cell && cell.style && cell.style.fmt).text;
