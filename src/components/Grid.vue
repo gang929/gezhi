@@ -83,6 +83,7 @@ import {
   invalidMap,
 } from '../stores/workbook.js';
 import { colName, keyOf, clamp, displayOf, cycleRefAt } from '../core/utils.js';
+import { attachEditor, updateAssist, assistKey, closeAssist } from '../core/assist.js';
 import { gridBridge, dismissPanels } from '../core/bridge.js';
 import ContextMenu from './ContextMenu.vue';
 import FilterMenu from './FilterMenu.vue';
@@ -247,6 +248,8 @@ const cells = computed(() => {
   const cfMap = cfResults.value;
   const hiddenRows = hiddenRowMap.value;
   const hiddenCols = state.hiddenCols;
+  const showFormulas = ui.showFormulas;
+  const errRule = !!(ui.errorRules && ui.errorRules.errors);
   const rows = [];
   for (let r = 0; r <= vr.frozenLast; r++) {
     if (hiddenRows[r]) continue;
@@ -294,7 +297,13 @@ const cells = computed(() => {
     const key = keyOf(r, c);
     const cell = state.cells[key];
     const style = (cell && cell.style) || null;
-    const out = displayOf(res[key], style && style.fmt);
+    const rawText = cell && typeof cell.raw === 'string' ? cell.raw : '';
+    const isFormula = /^\s*=/.test(rawText);
+    // 显示公式时：公式格显示原文；没有原文的溢出格留空（不显示计算结果）
+    let out;
+    if (showFormulas && isFormula) out = { text: rawText, kind: 'text' };
+    else if (showFormulas && !rawText && res[key]) out = { text: '', kind: 'empty' };
+    else out = displayOf(res[key], style && style.fmt);
     const hasFill = !!(style && style.fill);
     const cf = cfMap[key] || null;
     const ink = (cf && cf.color) || (style && style.color);
@@ -310,6 +319,7 @@ const cells = computed(() => {
       frozen: rowFrozen || colFrozen,
       merged,
       cfBold: !!(cf && cf.bold),
+      errCheck: errRule && isFormula && !!(res[key] && res[key].error),
       editing: !!(ed && ed.r === r && ed.c === c),
       css: {
         left: left + 'px',
@@ -530,9 +540,48 @@ function cellClass(cell) {
       'is-merged': cell.merged,
       'is-find-hit': findHitKeys.value.has(cell.key),
       'is-find-current': findCurrentKey.value === cell.key,
+      'is-err-check': !!cell.errCheck,
     },
   ];
 }
+
+// 公式追踪高亮框：把当前表里被追踪到的单元格（引用 / 从属 / 错误来源）画成半透明矩形
+const traceRects = computed(() => {
+  const t = ui.trace;
+  if (!t || !t.cells || !t.cells.length) return [];
+  if (t.sheetId !== state.activeSheetId) return [];
+  const offs = offsets.value;
+  const ro = rowOffsets.value;
+  const vr = visibleRows.value;
+  const vc = visibleCols.value;
+  const hiddenRows = hiddenRowMap.value;
+  const hiddenCols = state.hiddenCols || {};
+  const out = [];
+  const seen = new Set();
+  for (const cell of t.cells) {
+    if (!cell || cell.sheetId !== state.activeSheetId) continue;
+    const { r, c } = cell;
+    if (r < 0 || c < 0 || r >= ROWS || c >= COLS) continue;
+    if (hiddenRows[r] || hiddenCols[c]) continue;
+    const rowVis = r <= vr.frozenLast || (r >= vr.first && r <= vr.last);
+    const colVis = c <= vc.frozenLast || (c >= vc.first && c <= vc.last);
+    if (!rowVis || !colVis) continue;
+    const k = r + ',' + c;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const frozenRow = r <= vr.frozenLast;
+    const frozenCol = c <= vc.frozenLast;
+    const left = offs[c] + (frozenCol ? view.left : 0);
+    const top = ro[r] + (frozenRow ? view.top : 0);
+    const width = offs[c + 1] - offs[c];
+    const height = ro[r + 1] - ro[r];
+    out.push({
+      key: k + '-' + t.kind,
+      css: { left: left + 'px', top: top + 'px', width: width + 'px', height: height + 'px' },
+    });
+  }
+  return out;
+});
 
 // ---------- 选区与叠加层 ----------
 // 把矩形区域按冻结边界切成最多 4 块：冻结行带（补偿 view.top）× 冻结列带（补偿 view.left）。
@@ -837,10 +886,29 @@ function startEdit(r, c, draft) {
 
 function onEditorInput(e) {
   setDraft(e.target.value);
+  syncEditorAssist(e.target);
+}
+
+// 行内编辑器的公式编辑辅助（补全 / 参数提示 / 括号配对）
+function syncEditorAssist(el) {
+  if (!el) return;
+  const pos = typeof el.selectionStart === 'number' ? el.selectionStart : String(el.value).length;
+  attachEditor('grid', el);
+  updateAssist(String(el.value), pos, 'grid', el);
+}
+function onEditorKeyup(e) {
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === 'Escape') return;
+  syncEditorAssist(e.target);
 }
 
 function onEditorKey(e) {
   if (e.isComposing || e.keyCode === 229) return; // 输入法组词中，按键交给输入法
+  if (assistKey(e)) {
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
   if (e.key === 'Enter' && e.altKey) {
     // Alt+Enter：在编辑框内换行（单元格内手动换行）
     e.preventDefault();
@@ -906,8 +974,17 @@ function onEditorKey(e) {
 
 // 点别处（工具栏、顶栏、公式栏）让编辑器失焦时，提交内容；只有找不到新焦点时才把焦点还给网格
 function onEditorBlur() {
+  closeAssist();
   if (ui.editing) commitEditing(0);
 }
+
+// 退出编辑（不论从哪条路径）时收起公式编辑辅助面板
+watch(
+  () => !!ui.editing,
+  (on) => {
+    if (!on) closeAssist();
+  }
+);
 
 function focusGridSoon() {
   nextTick(() => {
@@ -1976,6 +2053,14 @@ function onPaste(e) {
         <div v-for="b in fillPreviewBoxes" :key="'fp-' + b.key" class="fill-preview" :style="b.css" aria-hidden="true"></div>
         <div v-for="b in movePreviewBoxes" :key="'mv-' + b.key" class="move-preview" :style="b.css" aria-hidden="true"></div>
         <div
+          v-for="b in traceRects"
+          :key="'tr-' + b.key"
+          class="trace-rect"
+          :class="ui.trace ? 'trace-' + ui.trace.kind : ''"
+          :style="b.css"
+          aria-hidden="true"
+        ></div>
+        <div
           v-if="frozenH > 0 && frozenH < view.height"
           class="freeze-line freeze-line-h"
           :style="{ top: view.top + frozenH - 1 + 'px', width: totalW + 'px' }"
@@ -2023,6 +2108,8 @@ function onPaste(e) {
           wrap="off"
           @input="onEditorInput"
           @keydown="onEditorKey"
+          @keyup="onEditorKeyup"
+          @click="syncEditorAssist($event.target)"
           @blur="onEditorBlur"
         ></textarea>
       </div>

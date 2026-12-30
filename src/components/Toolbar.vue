@@ -69,6 +69,15 @@ import {
   setCalcLimit,
   openCellsDialog,
   flashFill,
+  openFnDialog,
+  toggleShowFormulas,
+  tracePrecedents,
+  traceDependents,
+  traceError,
+  clearTrace,
+  openEvalDialog,
+  openWatchWindow,
+  openErrCheckDialog,
 } from '../stores/workbook.js';
 import { displayOf, isValidFmtCode } from '../core/utils.js';
 import { describeCF, cfRangeLabel } from '../core/cf.js';
@@ -288,6 +297,36 @@ function doOpenSeries() {
 function doOpenNames() {
   openPanel.value = null;
   openNamesDialog();
+}
+// 公式：插入函数 / 显示公式 / 追踪引用与从属 / 追踪错误 / 移去箭头 / 逐步求值 / 监视窗口 / 错误检查
+function doInsertFn() {
+  openPanel.value = null;
+  openFnDialog();
+}
+function doToggleShowFormulas() {
+  openPanel.value = null;
+  toggleShowFormulas();
+  focusGrid();
+}
+function doTrace(kind) {
+  openPanel.value = null;
+  if (kind === 'prec') tracePrecedents();
+  else if (kind === 'dep') traceDependents();
+  else if (kind === 'err') traceError();
+  else clearTrace();
+  focusGrid();
+}
+function doOpenEval() {
+  openPanel.value = null;
+  openEvalDialog();
+}
+function doOpenWatch() {
+  openPanel.value = null;
+  openWatchWindow();
+}
+function doOpenErrCheck() {
+  openPanel.value = null;
+  openErrCheckDialog();
 }
 // 计算选项：自动 / 手动计算、开始计算（F9）、迭代计算
 function doSetCalcMode(mode) {
@@ -1604,6 +1643,106 @@ watch(activeKey, () => {
           </button>
         </div>
       </div>
+      </div>
+    </div>
+
+    <!-- 公式：插入函数、显示公式、追踪引用 / 从属 / 错误、移去箭头、逐步求值、监视窗口、错误检查 -->
+    <div class="ribbon-group" role="group" aria-label="公式">
+      <div class="ribbon-group-body">
+        <button
+          type="button"
+          class="fmt-btn tb-fn-btn"
+          title="插入函数：按分类或搜索选择函数并填写参数"
+          @mousedown.prevent
+          @click="doInsertFn"
+        >
+          <Icon name="insertFn" :size="16" />
+          <span>插入函数</span>
+        </button>
+        <button
+          type="button"
+          class="fmt-btn tb-showformula-btn"
+          :class="{ 'is-on': ui.showFormulas }"
+          :aria-pressed="ui.showFormulas"
+          title="显示公式（Ctrl+`）：公式格直接显示公式原文"
+          @mousedown.prevent
+          @click="doToggleShowFormulas"
+        >
+          <Icon name="showFormulas" :size="16" />
+          <span>显示公式</span>
+        </button>
+        <span class="tb-gap" aria-hidden="true"></span>
+        <button
+          type="button"
+          class="icon-btn tb-trace-prec"
+          title="追踪引用单元格：高亮当前公式引用的单元格"
+          aria-label="追踪引用单元格"
+          @mousedown.prevent
+          @click="doTrace('prec')"
+        >
+          <Icon name="tracePrec" />
+        </button>
+        <button
+          type="button"
+          class="icon-btn tb-trace-dep"
+          title="追踪从属单元格：高亮引用当前单元格的公式"
+          aria-label="追踪从属单元格"
+          @mousedown.prevent
+          @click="doTrace('dep')"
+        >
+          <Icon name="traceDep" />
+        </button>
+        <button
+          type="button"
+          class="icon-btn tb-trace-err"
+          title="追踪错误：高亮导致当前错误值的来源单元格"
+          aria-label="追踪错误"
+          @mousedown.prevent
+          @click="doTrace('err')"
+        >
+          <Icon name="traceErr" />
+        </button>
+        <button
+          type="button"
+          class="icon-btn tb-trace-clear"
+          title="移去箭头（清除追踪高亮）"
+          aria-label="移去箭头"
+          @mousedown.prevent
+          @click="doTrace('clear')"
+        >
+          <Icon name="traceClear" />
+        </button>
+        <span class="tb-gap" aria-hidden="true"></span>
+        <button
+          type="button"
+          class="fmt-btn tb-eval-btn"
+          title="逐步求值：查看公式每一步的计算结果"
+          @mousedown.prevent
+          @click="doOpenEval"
+        >
+          <Icon name="evalStep" :size="16" />
+          <span>逐步求值</span>
+        </button>
+        <button
+          type="button"
+          class="fmt-btn tb-watch-btn"
+          title="监视窗口：跟踪多个单元格的值和公式"
+          @mousedown.prevent
+          @click="doOpenWatch"
+        >
+          <Icon name="watchWin" :size="16" />
+          <span>监视窗口</span>
+        </button>
+        <button
+          type="button"
+          class="fmt-btn tb-errcheck-btn"
+          title="错误检查：列出公式结果为错误值的单元格"
+          @mousedown.prevent
+          @click="doOpenErrCheck"
+        >
+          <Icon name="errCheck" :size="16" />
+          <span>错误检查</span>
+        </button>
       </div>
     </div>
 

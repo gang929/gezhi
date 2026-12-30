@@ -232,6 +232,7 @@ function createEvaluator(cells, rows, cols, opts = {}) {
       case 'num':
       case 'str':
       case 'bool':
+      case 'val': // 逐步求值：已算出并替换进来的中间结果
         return node.v;
       case 'err':
         throw new FormulaError(node.v);
@@ -486,7 +487,22 @@ function createEvaluator(cells, rows, cols, opts = {}) {
     }
   }
 
-  return { getCell: (r, c) => getCell(baseState, null, r, c) };
+  return {
+    getCell: (r, c) => getCell(baseState, null, r, c),
+    evalAt: (node, r, c) => evalNode(node, baseState, { r, c }),
+  };
+}
+
+// 逐步求值 / 审核用：在指定单元格位置按公式位置求值一个 AST 节点，错误转成错误值返回
+export function evaluateAst(cells, rows, cols, opts, ast, r, c) {
+  try {
+    const { evalAt } = createEvaluator(cells, rows, cols, opts || {});
+    const v = evalAt(ast, r, c);
+    return v === undefined ? null : v;
+  } catch (e) {
+    if (e instanceof FormulaError) return errVal(e.code);
+    return errVal(ERR.VALUE);
+  }
 }
 
 // 计算一张工作表，返回 { A1: { value } | { error } }。

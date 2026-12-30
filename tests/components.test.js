@@ -357,7 +357,7 @@ describe('组件：工具栏', () => {
     await nextTick();
     const groups = wrapper.findAll('.toolbar > .ribbon-group');
     expect(groups.map((g) => g.attributes('aria-label'))).toEqual([
-      '快速访问', '剪贴板', '字体', '对齐方式', '数字', '样式', '单元格', '编辑', '数据', '视图',
+      '快速访问', '剪贴板', '字体', '对齐方式', '数字', '样式', '单元格', '编辑', '数据', '公式', '视图',
     ]);
     expect(wrapper.findAll('.ribbon-group-label')).toHaveLength(0);
     const clipboard = groups.find((g) => g.attributes('aria-label') === '剪贴板');

@@ -17,7 +17,22 @@ import TextToColumnsDialog from './components/TextToColumnsDialog.vue';
 import SeriesDialog from './components/SeriesDialog.vue';
 import NameManagerDialog from './components/NameManagerDialog.vue';
 import CellsShiftDialog from './components/CellsShiftDialog.vue';
-import { ui, find, openFind, closeFind, openFormatDialog, toggleAutoFilter, flashFill, recalcNow } from './stores/workbook.js';
+import InsertFunctionDialog from './components/InsertFunctionDialog.vue';
+import EvaluateFormulaDialog from './components/EvaluateFormulaDialog.vue';
+import ErrorCheckDialog from './components/ErrorCheckDialog.vue';
+import WatchWindowDialog from './components/WatchWindowDialog.vue';
+import FormulaAssist from './components/FormulaAssist.vue';
+import {
+  ui,
+  find,
+  openFind,
+  closeFind,
+  openFormatDialog,
+  toggleAutoFilter,
+  flashFill,
+  recalcNow,
+  toggleShowFormulas,
+} from './stores/workbook.js';
 import { focusGrid, dismissPanels, focusNameBox } from './core/bridge.js';
 
 // 是否是可输入文本的控件：文本类 INPUT、TEXTAREA、contenteditable。
@@ -43,10 +58,32 @@ function onWindowKeydown(e) {
   // 输入法组词中的按键不触发快捷键
   if (e.isComposing || e.keyCode === 229) return;
   // 对话框打开时快捷键交给对话框自己处理（Esc 关闭、按钮操作）
-  if (ui.formatDialog || ui.sortDialog || ui.advFilterDialog || ui.dvDialog || ui.dupDialog || ui.t2cDialog || ui.seriesDialog || ui.namesDialog || ui.cellsDialog) return;
+  if (
+    ui.formatDialog ||
+    ui.sortDialog ||
+    ui.advFilterDialog ||
+    ui.dvDialog ||
+    ui.dupDialog ||
+    ui.t2cDialog ||
+    ui.seriesDialog ||
+    ui.namesDialog ||
+    ui.cellsDialog ||
+    ui.fnDialog ||
+    ui.evalDialog ||
+    ui.errCheckDialog
+  )
+    return;
 
   const rawKey = typeof e.key === 'string' ? e.key : '';
   const key = rawKey.length === 1 ? rawKey.toLowerCase() : rawKey;
+
+  // Ctrl+`：显示 / 隐藏公式（公式格直接显示公式原文；在 Excel 里也是这个键，Ctrl+Shift+~ 同效）
+  if ((rawKey === '`' || rawKey === '~') && e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    dismissPanels();
+    toggleShowFormulas();
+    return;
+  }
 
   // F9：重新计算（手动计算模式下刷新结果；正在单元格 / 公式栏编辑文本时不触发）
   if (key === 'F9' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !editingText) {
@@ -150,6 +187,11 @@ onUnmounted(() => {
     <SeriesDialog />
     <CellsShiftDialog />
     <NameManagerDialog />
+    <InsertFunctionDialog />
+    <EvaluateFormulaDialog />
+    <ErrorCheckDialog />
+    <WatchWindowDialog />
+    <FormulaAssist />
 
     <Transition name="toast">
       <div v-if="ui.toast" class="toast" role="status" aria-live="polite">{{ ui.toast }}</div>

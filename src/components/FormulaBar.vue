@@ -20,6 +20,7 @@ import {
 } from '../stores/workbook.js';
 import { keyOf, colIndex, cycleRefAt } from '../core/utils.js';
 import { focusGrid, revealCell, nameBoxBridge } from '../core/bridge.js';
+import { attachEditor, updateAssist, assistKey, closeAssist } from '../core/assist.js';
 
 // ---------- 名称框 ----------
 const nameInput = ref(null);
@@ -129,15 +130,43 @@ function onFormulaInput(e) {
   const v = e.target.value;
   if (editingHere.value) setDraft(v);
   else startEditing(ui.anchor.r, ui.anchor.c, v);
+  syncAssist(e.target);
+}
+
+// ---------- 公式编辑辅助（补全 / 参数提示 / 括号配对） ----------
+function syncAssist(el) {
+  if (!el) return;
+  const pos = typeof el.selectionStart === 'number' ? el.selectionStart : String(el.value).length;
+  attachEditor('bar', el);
+  updateAssist(String(el.value), pos, 'bar', el);
+}
+function onFormulaFocus(e) {
+  attachEditor('bar', e.target);
+}
+function onFormulaKeyup(e) {
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === 'Escape') return;
+  syncAssist(e.target);
+}
+function onFormulaClick(e) {
+  syncAssist(e.target);
 }
 
 function finish(moveR, moveC) {
+  closeAssist();
   if (editingHere.value) commitEditing(0);
   if (moveR || moveC) moveSelection(moveR, moveC);
   revealCell(ui.anchor.r, ui.anchor.c);
 }
 
 function onFormulaKey(e) {
+  if (e.isComposing || e.keyCode === 229) return;
+  // 补全列表打开时：上下键选择、Tab / Enter 接受、Esc 收起（由辅助模块处理）
+  if (assistKey(e)) {
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
   // F4：切换光标附近引用的绝对 / 相对形式（未在编辑时以原值为草稿进入编辑）
   if (e.key === 'F4' && !e.altKey && !e.ctrlKey && !e.metaKey) {
     const el = e.target;
@@ -171,6 +200,7 @@ function onFormulaKey(e) {
     focusGrid();
   } else if (e.key === 'Escape') {
     e.preventDefault();
+    closeAssist();
     cancelEditing();
     e.target.blur();
     focusGrid();
@@ -184,6 +214,7 @@ function onFormulaKey(e) {
 
 // 离开公式栏（点了别处）时把正在编辑的内容提交掉，和常见表格软件一致
 function onFormulaBlur() {
+  closeAssist();
   if (editingHere.value) commitEditing(0);
 }
 
@@ -237,6 +268,9 @@ function onFxClick() {
       autocapitalize="off"
       @input="onFormulaInput"
       @keydown="onFormulaKey"
+      @keyup="onFormulaKeyup"
+      @click="onFormulaClick"
+      @focus="onFormulaFocus"
       @blur="onFormulaBlur"
     />
   </div>

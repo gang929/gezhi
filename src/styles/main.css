@@ -3903,3 +3903,871 @@ body.is-resizing-row * {
 .status-circ b {
   color: #b23b3b;
 }
+
+/* =====================================================================
+ * 第 19 项：公式编辑辅助与审核
+ * ===================================================================== */
+
+/* 对话框底部按钮行（插入函数 / 逐步求值 / 错误检查共用） */
+.dc-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+.dc-footer .fmt-btn {
+  justify-content: center;
+  min-width: 72px;
+  padding: 0 12px;
+}
+.fmt-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+  pointer-events: none;
+}
+
+/* ---------- 公式编辑辅助面板 ---------- */
+.fa-panel {
+  position: fixed;
+  z-index: 128;
+  display: flex;
+  flex-direction: column;
+  max-height: min(60vh, 420px);
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--paper);
+  box-shadow: 0 12px 32px rgba(14, 40, 30, 0.22);
+  font-size: 12px;
+  color: var(--ink);
+}
+.fa-completion {
+  display: flex;
+  flex-direction: column;
+  max-height: 204px;
+  overflow-y: auto;
+  padding: 4px;
+}
+.fa-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 30px;
+  padding: 0 8px 0 6px;
+  border-radius: 5px;
+  text-align: left;
+  cursor: pointer;
+}
+.fa-item:hover {
+  background: var(--paper-3);
+}
+.fa-item.is-cur {
+  background: var(--accent-soft);
+}
+.fa-item-kind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 20px;
+  border-radius: 4px;
+  background: var(--paper-2);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+}
+.fa-item-kind.is-name {
+  color: #7a4fb3;
+  font-family: var(--font-ui);
+}
+.fa-item-body {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.fa-item-label {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.fa-item-sig {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.fa-item-cat {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 11px;
+}
+.fa-hint {
+  flex: none;
+  padding: 7px 10px 8px;
+  border-top: 1px solid var(--line);
+  background: var(--paper-2);
+}
+.fa-sig {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink);
+  word-break: break-all;
+}
+.fa-fn {
+  font-weight: 700;
+  color: var(--accent);
+}
+.fa-sep {
+  color: var(--ink-3);
+}
+.fa-arg {
+  padding: 0 2px;
+  border-radius: 3px;
+}
+.fa-arg.is-cur {
+  background: #fde7b0;
+  color: #7a4a00;
+  font-weight: 700;
+}
+.fa-desc {
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.fa-cat {
+  color: var(--ink-3);
+}
+.fa-bracket {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.fa-bracket-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.fa-bracket-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.fa-bracket.is-unmatched .fa-bracket-tag {
+  background: #fbe2df;
+  color: var(--danger);
+}
+.fa-bracket.is-unmatched .fa-bracket-text {
+  color: var(--danger);
+}
+.fa-tip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  padding: 5px 10px;
+  border-top: 1px dashed var(--line);
+  background: var(--paper-2);
+  color: var(--ink-3);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.fa-tip-desc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+}
+
+/* ---------- 公式追踪高亮框（在选区边框下方，不挡点击） ---------- */
+.trace-rect {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  pointer-events: none;
+  border: 2px solid #2f6fb3;
+  background: rgba(47, 111, 179, 0.12);
+}
+.trace-rect.trace-prec {
+  border-color: #2f6fb3;
+  background: rgba(47, 111, 179, 0.12);
+}
+.trace-rect.trace-dep {
+  border-color: #7a4fb3;
+  background: rgba(122, 79, 179, 0.12);
+}
+.trace-rect.trace-err {
+  border-color: #c0392b;
+  background: rgba(192, 57, 43, 0.14);
+}
+
+/* 错误检查标记：公式结果为错误值的单元格右上角绿色小三角 */
+.cell.is-err-check::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 0;
+  height: 0;
+  border-top: 7px solid #16a34a;
+  border-left: 7px solid transparent;
+  pointer-events: none;
+}
+
+/* 功能区里的分隔占位与开关态 */
+.toolbar .tb-gap {
+  display: inline-block;
+  flex: none;
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--line);
+}
+.toolbar .fmt-btn.is-on {
+  border-color: var(--accent-2);
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: none;
+}
+
+/* ---------- 插入函数对话框 ---------- */
+.fn-dialog {
+  width: min(720px, 100%);
+}
+.fn-filter {
+  display: flex;
+  gap: 8px;
+}
+.fn-cat {
+  flex: none;
+  width: 116px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid #cfdad3;
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink);
+}
+.fn-search {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid #cfdad3;
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink);
+  outline: none;
+}
+.fn-cat:focus,
+.fn-search:focus {
+  border-color: #2f7d5b;
+  box-shadow: 0 0 0 2px rgba(47, 125, 91, 0.16);
+}
+.fn-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 12px;
+  min-height: 0;
+}
+.fn-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  height: 300px;
+  max-height: 44vh;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper-2);
+}
+.fn-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: none;
+  min-height: 28px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  text-align: left;
+  cursor: pointer;
+}
+.fn-item:hover {
+  background: var(--paper-3);
+}
+.fn-item.is-cur {
+  background: var(--accent-soft);
+}
+.fn-item-name {
+  flex: none;
+  min-width: 84px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.fn-item.is-cur .fn-item-name {
+  color: var(--accent);
+}
+.fn-item-desc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.fn-empty {
+  padding: 24px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.fn-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  overflow-y: auto;
+  max-height: min(300px, 44vh);
+}
+.fn-detail-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.fn-fx {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 22px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+.fn-name-text {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.fn-detail-cat {
+  margin-left: auto;
+  flex: none;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.fn-sig {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--paper-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink);
+  word-break: break-all;
+}
+.fn-desc-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+.fn-args-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.fn-arg-chip {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.fn-arg-chip.is-cur {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
+  font-weight: 700;
+}
+.fn-args-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.fn-args {
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid #cfdad3;
+  border-radius: 6px;
+  background: #fff;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink);
+  outline: none;
+}
+.fn-args:focus {
+  border-color: #2f7d5b;
+  box-shadow: 0 0 0 2px rgba(47, 125, 91, 0.16);
+}
+.fn-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #f2f7f4;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--accent);
+}
+.fn-preview code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fn-preview-tag {
+  flex: none;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ink-3);
+}
+
+/* ---------- 逐步求值对话框 ---------- */
+.ev-dialog {
+  width: min(600px, 100%);
+}
+.ev-target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--paper-2);
+  font-size: 12px;
+}
+.ev-target-tag {
+  color: var(--ink-3);
+}
+.ev-addr {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--accent);
+}
+.ev-pos {
+  margin-left: auto;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.ev-current {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ev-label {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.ev-formula {
+  display: block;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper-2);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--ink);
+  word-break: break-all;
+}
+.ev-step-result {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: #f2f7f4;
+  border: 1px solid #d6e6dd;
+}
+.ev-expr {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--ink);
+  word-break: break-all;
+}
+.ev-eq {
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+}
+.ev-val {
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent);
+  word-break: break-all;
+}
+.ev-val.is-err {
+  background: #fbe2df;
+  color: var(--danger);
+}
+.ev-history {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper-2);
+}
+.ev-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 4px 6px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+.ev-row.is-cur {
+  background: var(--accent-soft);
+}
+.ev-row-no {
+  flex: none;
+  width: 20px;
+  text-align: right;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.ev-row-expr {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  color: var(--ink);
+}
+.ev-row-val {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--accent);
+}
+.ev-row.is-cur .ev-row-val {
+  color: var(--accent);
+}
+.ev-empty {
+  padding: 22px 10px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink-2);
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+}
+.ev-footer {
+  flex-wrap: wrap;
+}
+.ev-footer .fmt-btn {
+  min-width: 0;
+}
+
+/* ---------- 错误检查对话框 ---------- */
+.ec-dialog {
+  width: min(560px, 100%);
+}
+.ec-rule {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper-2);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink);
+  cursor: pointer;
+}
+.ec-rule input {
+  flex: none;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+.ec-summary {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.ec-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.ec-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 5px 7px;
+  border-radius: 5px;
+  text-align: left;
+  cursor: pointer;
+}
+.ec-row:hover {
+  background: var(--paper-3);
+}
+.ec-addr {
+  flex: none;
+  min-width: 44px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+}
+.ec-err {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #fbe2df;
+  color: var(--danger);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+.ec-formula {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.ec-empty {
+  padding: 14px 10px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink-3);
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+}
+
+/* ---------- 监视窗口（非模态浮窗） ---------- */
+.watch-win {
+  position: fixed;
+  right: 16px;
+  bottom: 46px;
+  z-index: 125;
+  display: flex;
+  flex-direction: column;
+  width: min(420px, calc(100vw - 24px));
+  max-height: min(46vh, 320px);
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: 0 14px 36px rgba(14, 40, 30, 0.24);
+  font-size: 12px;
+  color: var(--ink);
+  outline: none;
+}
+.watch-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 7px 8px 7px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper-2);
+}
+.watch-title {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.watch-count {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+.watch-add {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--paper);
+  font-size: 11px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.watch-add:hover {
+  border-color: var(--accent-2);
+  color: var(--accent);
+}
+.watch-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.watch-close:hover {
+  background: var(--paper-3);
+  color: var(--ink);
+}
+.watch-table {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+.watch-th,
+.watch-row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) minmax(0, 1.2fr) 22px;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 0 8px;
+}
+.watch-th {
+  height: 24px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper-2);
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.watch-row {
+  min-height: 26px;
+  border-bottom: 1px solid var(--paper-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.watch-row:last-child {
+  border-bottom: 0;
+}
+.watch-addr {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  font-weight: 700;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.watch-addr:hover {
+  color: var(--accent-2);
+}
+.watch-val {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.watch-val.is-err {
+  color: var(--danger);
+  font-weight: 700;
+}
+.watch-formula {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+.watch-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.watch-del:hover {
+  background: #fbe2df;
+  color: var(--danger);
+}
+.watch-empty {
+  padding: 22px 12px;
+  text-align: center;
+  color: var(--ink-3);
+  font-size: 12px;
+}

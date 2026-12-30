@@ -19,6 +19,8 @@ import {
   parseRawResult,
 } from '../core/validation.js';
 import { focusGrid, revealCell, dismissPanels } from '../core/bridge.js';
+import { precedentsOf, dependentsOf, buildEvalSteps } from '../core/audit.js';
+import { canonicalFunction } from '../core/functionMeta.js';
 import {
   parseT2CConfig,
   splitLine,
@@ -210,6 +212,15 @@ export const ui = reactive({
   seriesDialog: false, // 「序列」对话框是否打开
   namesDialog: false, // 「名称管理器」对话框是否打开
   cellsDialog: '', // 「插入 / 删除单元格」对话框：'' | 'insert' | 'delete'
+  showFormulas: false, // 是否显示公式（公式格显示原文）
+  fnDialog: false, // 「插入函数」对话框
+  evalDialog: false, // 「逐步求值」对话框
+  errCheckDialog: false, // 「错误检查」对话框
+  watchDialog: false, // 「监视窗口」是否显示
+  watches: [], // 监视窗口列表：[{ id, sheetId, r, c }]
+  trace: null, // 追踪高亮：{ kind: 'prec' | 'dep' | 'err', sheetId, cells: [{ sheetId, r, c }] } | null
+  errorRules: { errors: true }, // 错误检查规则（目前只有：公式结果为错误值）
+  evalTarget: null, // 逐步求值目标：{ sheetId, r, c } | null
 });
 
 // 内部剪贴板是响应式的：复制后网格要在源区域画一圈流动虚线
@@ -929,6 +940,14 @@ export function resetTransient() {
   ui.seriesDialog = false;
   ui.namesDialog = false;
   ui.cellsDialog = '';
+  ui.showFormulas = false;
+  ui.fnDialog = false;
+  ui.evalDialog = false;
+  ui.errCheckDialog = false;
+  ui.watchDialog = false;
+  ui.watches = [];
+  ui.trace = null;
+  ui.evalTarget = null;
   clip.data = null;
   clip.sysText = null;
   ui.anchor.r = 0;
@@ -2245,6 +2264,284 @@ export function setCalcLimit(field, value) {
   if (state.calc.mode === 'manual') recalcAll();
   return true;
 }
+
+// ---------- 公式编辑辅助与审核 ----------
+// 某张表的结果（手动模式读缓存，自动模式现算）
+function sheetResults(sheet) {
+  if (!sheet) return {};
+  if (state.calc.mode === 'manual') {
+    void manualCalc.version;
+    return manualCalc.sheets[sheet.id] || {};
+  }
+  return evalSheet(sheet);
+}
+
+function closeFormulaDialogs() {
+  ui.fnDialog = false;
+  ui.evalDialog = false;
+  ui.errCheckDialog = false;
+}
+
+// 显示 / 隐藏公式：公式格直接显示公式原文（不改数据）
+export function toggleShowFormulas(force) {
+  const next = typeof force === 'boolean' ? force : !ui.showFormulas;
+  if (ui.showFormulas === next) return false;
+  ui.showFormulas = next;
+  return true;
+}
+
+// 「插入函数」对话框
+export function openFnDialog() {
+  if (ui.editing) commitEditing(0);
+  closeFormulaDialogs();
+  ui.fnDialog = true;
+  return true;
+}
+export function closeFnDialog() {
+  if (!ui.fnDialog) return false;
+  ui.fnDialog = false;
+  return true;
+}
+// 在当前活动格写入 =函数名(参数…)，可撤销
+export function insertFunctionFormula(name, argsText = '') {
+  const fn = canonicalFunction(name);
+  if (!fn) return false;
+  const inner = Array.isArray(argsText) ? argsText.join(',') : String(argsText ?? '');
+  if (ui.editing) ui.editing = null;
+  ui.fnDialog = false;
+  const r = ui.anchor.r;
+  const c = ui.anchor.c;
+  setRaw(r, c, '=' + fn + '(' + inner.replace(/^\s+|\s+$/g, '') + ')');
+  return true;
+}
+
+// 「逐步求值」对话框：打开前先确认当前格是公式
+export function openEvalDialog() {
+  const sheet = activeSheet();
+  const cell = sheet && sheet.cells[keyOf(ui.anchor.r, ui.anchor.c)];
+  const raw = cell && typeof cell.raw === 'string' ? cell.raw.trim() : '';
+  if (!raw.startsWith('=')) {
+    toast('当前单元格不是公式');
+    return false;
+  }
+  if (ui.editing) commitEditing(0);
+  closeFormulaDialogs();
+  ui.evalTarget = { sheetId: sheet.id, r: ui.anchor.r, c: ui.anchor.c };
+  ui.evalDialog = true;
+  return true;
+}
+export function closeEvalDialog() {
+  if (!ui.evalDialog) return false;
+  ui.evalDialog = false;
+  return true;
+}
+// 按目标单元格的公式生成逐步求值步骤（只读）
+export function getEvalSteps() {
+  const t = ui.evalTarget;
+  if (!t) return [];
+  const sheet = state.sheets.find((s) => s.id === t.sheetId);
+  if (!sheet) return [];
+  const cell = sheet.cells[keyOf(t.r, t.c)];
+  const raw = (cell && cell.raw) || '';
+  if (typeof raw !== 'string' || !raw.trim().startsWith('=')) return [];
+  return buildEvalSteps(sheet.cells, ROWS, COLS, evalOpts(sheet), raw, t.r, t.c);
+}
+
+// 「错误检查」对话框
+export function openErrCheckDialog() {
+  if (ui.editing) commitEditing(0);
+  closeFormulaDialogs();
+  ui.errCheckDialog = true;
+  return true;
+}
+export function closeErrCheckDialog() {
+  if (!ui.errCheckDialog) return false;
+  ui.errCheckDialog = false;
+  return true;
+}
+export function setErrorRule(name, value) {
+  if (!(name in ui.errorRules)) return false;
+  ui.errorRules[name] = !!value;
+  return true;
+}
+// 当前表中「公式结果为错误值」的单元格列表（按行列排序）
+export const errorIssues = computed(() => {
+  const sheet = activeSheet();
+  if (!sheet) return [];
+  const res = results.value;
+  const out = [];
+  for (const key of Object.keys(sheet.cells)) {
+    const cell = sheet.cells[key];
+    if (!cell || typeof cell.raw !== 'string' || !cell.raw.trim().startsWith('=')) continue;
+    const r = res[key];
+    if (!r || !r.error) continue;
+    const pos = parseKey(key);
+    out.push({ key, r: pos ? pos.r : 0, c: pos ? pos.c : 0, raw: cell.raw, error: r.error });
+  }
+  out.sort((a, b) => a.r - b.r || a.c - b.c);
+  return out;
+});
+// 从错误检查列表跳到某格并关闭对话框
+export function gotoIssue(key) {
+  const pos = parseKey(key);
+  if (!pos) return false;
+  ui.errCheckDialog = false;
+  selectCell(pos.r, pos.c);
+  revealCell(pos.r, pos.c);
+  return true;
+}
+
+// 追踪引用单元格：高亮当前公式直接引用的单元格
+export function tracePrecedents() {
+  const sheet = activeSheet();
+  if (!sheet) return false;
+  const { r, c } = ui.anchor;
+  const cell = sheet.cells[keyOf(r, c)];
+  const raw = cell && typeof cell.raw === 'string' ? cell.raw.trim() : '';
+  if (!raw.startsWith('=')) {
+    toast('当前单元格不是公式');
+    return false;
+  }
+  const list = precedentsOf(state.sheets, sheet.id, r, c, state.names);
+  if (!list.length) {
+    ui.trace = null;
+    toast('未找到引用单元格');
+    return false;
+  }
+  ui.trace = { kind: 'prec', sheetId: sheet.id, cells: list.map((x) => ({ sheetId: x.sheetId, r: x.r, c: x.c })) };
+  const other = list.some((x) => x.sheetId !== sheet.id);
+  toast(other ? `引用了 ${list.length} 个单元格（含其他工作表）` : `引用了 ${list.length} 个单元格`);
+  return true;
+}
+
+// 追踪从属单元格：高亮直接引用当前单元格的公式格
+export function traceDependents() {
+  const sheet = activeSheet();
+  if (!sheet) return false;
+  const { r, c } = ui.anchor;
+  const list = dependentsOf(state.sheets, sheet.id, r, c, state.names);
+  if (!list.length) {
+    ui.trace = null;
+    toast('未找到从属单元格');
+    return false;
+  }
+  ui.trace = { kind: 'dep', sheetId: sheet.id, cells: list.map((x) => ({ sheetId: x.sheetId, r: x.r, c: x.c })) };
+  const other = list.some((x) => x.sheetId !== sheet.id);
+  toast(other ? `被 ${list.length} 个公式引用（含其他工作表）` : `被 ${list.length} 个公式引用`);
+  return true;
+}
+
+// 追踪错误：从当前错误格出发，逐层找出产生错误的引用单元格（最多 4 层）
+export function traceError() {
+  const sheet = activeSheet();
+  if (!sheet) return false;
+  const res = results.value[keyOf(ui.anchor.r, ui.anchor.c)];
+  if (!res || !res.error) {
+    toast('当前单元格没有错误值');
+    return false;
+  }
+  const seen = new Set([sheet.id + '|' + ui.anchor.r + '|' + ui.anchor.c]);
+  const queue = [{ sheetId: sheet.id, r: ui.anchor.r, c: ui.anchor.c, d: 0 }];
+  const found = [];
+  while (queue.length) {
+    const cur = queue.shift();
+    if (cur.d >= 4) continue;
+    const list = precedentsOf(state.sheets, cur.sheetId, cur.r, cur.c, state.names);
+    for (const p of list) {
+      const k = p.sheetId + '|' + p.r + '|' + p.c;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const ps = state.sheets.find((s) => s.id === p.sheetId);
+      if (!ps) continue;
+      const pr = sheetResults(ps)[p.key];
+      if (pr && pr.error) {
+        found.push({ sheetId: p.sheetId, r: p.r, c: p.c });
+        queue.push({ sheetId: p.sheetId, r: p.r, c: p.c, d: cur.d + 1 });
+      }
+    }
+  }
+  if (!found.length) {
+    ui.trace = null;
+    toast('未找到错误来源（可能是无效的数值或除数为 0）');
+    return false;
+  }
+  ui.trace = { kind: 'err', sheetId: sheet.id, cells: found };
+  toast(`追踪到 ${found.length} 个错误来源`);
+  return true;
+}
+
+// 移去追踪箭头（清除高亮）
+export function clearTrace() {
+  if (!ui.trace) return false;
+  ui.trace = null;
+  return true;
+}
+
+// 监视窗口：当前格加入监视（同一格不重复添加）；窗口不阻塞编辑
+export function openWatchWindow() {
+  ui.watchDialog = true;
+  return true;
+}
+export function closeWatchWindow() {
+  if (!ui.watchDialog) return false;
+  ui.watchDialog = false;
+  return true;
+}
+let watchSeq = 0;
+export function addWatch() {
+  const sheetId = state.activeSheetId;
+  const r = ui.anchor.r;
+  const c = ui.anchor.c;
+  const hit = ui.watches.find((w) => w.sheetId === sheetId && w.r === r && w.c === c);
+  if (!hit) ui.watches.push({ id: ++watchSeq, sheetId, r, c });
+  ui.watchDialog = true;
+  return true;
+}
+export function removeWatch(id) {
+  const i = ui.watches.findIndex((w) => w.id === id);
+  if (i < 0) return false;
+  ui.watches.splice(i, 1);
+  return true;
+}
+export function gotoWatch(id) {
+  const w = ui.watches.find((x) => x.id === id);
+  if (!w) return false;
+  if (state.activeSheetId !== w.sheetId) setActiveSheet(w.sheetId);
+  selectCell(w.r, w.c);
+  revealCell(w.r, w.c);
+  return true;
+}
+// 监视窗口每行的实时内容：{ id, sheetId, r, c, sheetName, addr, raw, text, error }
+export const watchRows = computed(() => {
+  const out = [];
+  if (!ui.watchDialog) return out;
+  const cache = new Map();
+  for (const w of ui.watches) {
+    const sheet = state.sheets.find((s) => s.id === w.sheetId);
+    if (!sheet) continue;
+    let res = cache.get(sheet.id);
+    if (!res) {
+      res = sheetResults(sheet);
+      cache.set(sheet.id, res);
+    }
+    const key = keyOf(w.r, w.c);
+    const cell = sheet.cells[key];
+    const raw = (cell && cell.raw) || '';
+    const r = res[key];
+    out.push({
+      id: w.id,
+      sheetId: w.sheetId,
+      r: w.r,
+      c: w.c,
+      sheetName: sheet.name,
+      addr: key,
+      raw,
+      text: (displayOf(r, cell && cell.style && cell.style.fmt) || {}).text || '',
+      error: !!(r && r.error),
+    });
+  }
+  return out;
+});
 
 export function openNamesDialog() {
   if (ui.editing) commitEditing(0);
