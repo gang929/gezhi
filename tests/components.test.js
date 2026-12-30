@@ -355,7 +355,7 @@ describe('组件：工具栏', () => {
     expect(paste.find('.tb-paste-glyph').exists()).toBe(true);
     expect(paste.find('.tb-paste-label').text()).toContain('粘贴');
     const iconOf = (sel) => wrapper.find(sel).findComponent(Icon).props('name');
-    expect(iconOf('.tb-format-painter')).toBe('brush');
+    expect(iconOf('.tb-format-painter')).toBe('formatPainter');
     expect(iconOf('.merge-toggle')).toBe('merge');
     expect(iconOf('button[title="填充颜色"]')).toBe('bucket');
     expect(iconOf('.tb-border-btn')).toBe('borders');

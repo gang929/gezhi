@@ -627,7 +627,7 @@ watch(activeKey, () => {
         @mousedown.prevent
         @click="doFormatPainter($event)"
       >
-        <Icon name="brush" :size="16" />
+        <Icon name="formatPainter" :size="18" />
       </button>
       </div>
     </div>
