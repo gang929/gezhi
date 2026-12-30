@@ -961,43 +961,96 @@ watch(activeKey, () => {
           <Icon name="chevronDown" :size="14" :stroke="2" />
         </button>
         <div v-if="openPanel === 'layout'" class="tb-panel tb-layout-panel" role="group" aria-label="单元格布局">
-          <div class="tb-layout-row">
-            <span class="text-12px text-muted w-46px">垂直</span>
-            <button type="button" class="fmt-item tb-valign-top" :class="{ 'is-on': valign === 'top' }" :aria-pressed="valign === 'top'" @mousedown.prevent @click="setVAlign('top')">靠上</button>
-            <button type="button" class="fmt-item tb-valign-middle" :class="{ 'is-on': valign === 'middle' }" :aria-pressed="valign === 'middle'" @mousedown.prevent @click="setVAlign('middle')">居中</button>
-            <button type="button" class="fmt-item tb-valign-bottom" :class="{ 'is-on': valign === 'bottom' }" :aria-pressed="valign === 'bottom'" @mousedown.prevent @click="setVAlign('bottom')">靠下</button>
+          <div class="tb-layout-align" role="group" aria-label="垂直对齐与换行">
+            <button
+              type="button"
+              class="tb-layout-tool tb-valign-top"
+              :class="{ 'is-on': valign === 'top' }"
+              :aria-pressed="valign === 'top'"
+              title="靠上对齐"
+              aria-label="靠上对齐"
+              @mousedown.prevent
+              @click="setVAlign('top')"
+            >
+              <Icon name="valignTop" :size="20" />
+            </button>
+            <button
+              type="button"
+              class="tb-layout-tool tb-valign-middle"
+              :class="{ 'is-on': valign === 'middle' }"
+              :aria-pressed="valign === 'middle'"
+              title="垂直居中"
+              aria-label="垂直居中"
+              @mousedown.prevent
+              @click="setVAlign('middle')"
+            >
+              <Icon name="valignMiddle" :size="20" />
+            </button>
+            <button
+              type="button"
+              class="tb-layout-tool tb-valign-bottom"
+              :class="{ 'is-on': valign === 'bottom' }"
+              :aria-pressed="valign === 'bottom'"
+              title="靠下对齐"
+              aria-label="靠下对齐"
+              @mousedown.prevent
+              @click="setVAlign('bottom')"
+            >
+              <Icon name="valignBottom" :size="20" />
+            </button>
+            <button
+              type="button"
+              class="tb-layout-tool tb-wrap"
+              :class="{ 'is-on': isWrap }"
+              :aria-pressed="isWrap"
+              title="自动换行"
+              aria-label="自动换行"
+              @mousedown.prevent
+              @click="toggleWrap"
+            >
+              <Icon name="wrap" :size="20" />
+            </button>
           </div>
-          <button type="button" class="fmt-item tb-wrap" :class="{ 'is-on': isWrap }" :aria-pressed="isWrap" @mousedown.prevent @click="toggleWrap">
-            <span class="flex-1 text-left">自动换行</span>
+          <div class="tb-panel-rule" aria-hidden="true"></div>
+          <div class="tb-layout-input">
+            <label for="tb-row-h">行高</label>
+            <input id="tb-row-h" v-model="layoutRowH" class="tb-row-h" type="number" min="16" max="400" placeholder="像素" @keydown.enter.prevent="applyRowH" />
+            <button type="button" class="tb-layout-apply tb-row-h-apply" @mousedown.prevent @click="applyRowH">应用</button>
+          </div>
+          <button type="button" class="fmt-item tb-row-autofit" @mousedown.prevent @click="doAutoFitRows">
+            <span class="tb-layout-ico"><Icon name="rowAutofit" :size="16" /></span>
+            <span class="flex-1 text-left">自动行高</span>
+          </button>
+          <button type="button" class="fmt-item tb-row-hide" @mousedown.prevent @click="doHideRows">
+            <span class="tb-layout-ico"><Icon name="rowHide" :size="16" /></span>
+            <span class="flex-1 text-left">隐藏行</span>
+          </button>
+          <button type="button" class="fmt-item tb-row-unhide" @mousedown.prevent @click="doUnhideRows">
+            <span class="tb-layout-ico"><Icon name="rowUnhide" :size="16" /></span>
+            <span class="flex-1 text-left">取消隐藏行</span>
           </button>
           <div class="tb-panel-rule" aria-hidden="true"></div>
-          <div class="tb-layout-row">
-            <label class="text-12px text-muted w-46px" for="tb-row-h">行高</label>
-            <input id="tb-row-h" v-model="layoutRowH" class="tb-row-h flex-1" type="number" min="16" max="400" placeholder="像素" @keydown.enter.prevent="applyRowH" />
-            <button type="button" class="fmt-item tb-row-h-apply" @mousedown.prevent @click="applyRowH">应用</button>
+          <div class="tb-layout-input">
+            <label for="tb-col-w">列宽</label>
+            <input id="tb-col-w" v-model="layoutColW" class="tb-col-w" type="number" min="40" max="480" placeholder="像素" @keydown.enter.prevent="applyColW" />
+            <button type="button" class="tb-layout-apply tb-col-w-apply" @mousedown.prevent @click="applyColW">应用</button>
           </div>
-          <div class="tb-layout-row">
-            <span class="text-12px text-muted w-46px"></span>
-            <button type="button" class="fmt-item tb-row-autofit flex-1" @mousedown.prevent @click="doAutoFitRows">自动行高</button>
-            <button type="button" class="fmt-item tb-row-hide flex-1" @mousedown.prevent @click="doHideRows">隐藏行</button>
-            <button type="button" class="fmt-item tb-row-unhide flex-1" @mousedown.prevent @click="doUnhideRows">取消隐藏行</button>
-          </div>
-          <div class="tb-panel-rule" aria-hidden="true"></div>
-          <div class="tb-layout-row">
-            <label class="text-12px text-muted w-46px" for="tb-col-w">列宽</label>
-            <input id="tb-col-w" v-model="layoutColW" class="tb-col-w flex-1" type="number" min="40" max="480" placeholder="像素" @keydown.enter.prevent="applyColW" />
-            <button type="button" class="fmt-item tb-col-w-apply" @mousedown.prevent @click="applyColW">应用</button>
-          </div>
-          <div class="tb-layout-row">
-            <span class="text-12px text-muted w-46px"></span>
-            <button type="button" class="fmt-item tb-col-autofit flex-1" @mousedown.prevent @click="doAutoFitCols">自动列宽</button>
-            <button type="button" class="fmt-item tb-col-reset flex-1" @mousedown.prevent @click="doResetColW">标准列宽</button>
-          </div>
-          <div class="tb-layout-row">
-            <span class="text-12px text-muted w-46px"></span>
-            <button type="button" class="fmt-item tb-col-hide flex-1" @mousedown.prevent @click="doHideCols">隐藏列</button>
-            <button type="button" class="fmt-item tb-col-unhide flex-1" @mousedown.prevent @click="doUnhideCols">取消隐藏列</button>
-          </div>
+          <button type="button" class="fmt-item tb-col-autofit" @mousedown.prevent @click="doAutoFitCols">
+            <span class="tb-layout-ico"><Icon name="colAutofit" :size="16" /></span>
+            <span class="flex-1 text-left">自动列宽</span>
+          </button>
+          <button type="button" class="fmt-item tb-col-reset" @mousedown.prevent @click="doResetColW">
+            <span class="tb-layout-ico"><Icon name="ruler" :size="16" /></span>
+            <span class="flex-1 text-left">标准列宽</span>
+          </button>
+          <button type="button" class="fmt-item tb-col-hide" @mousedown.prevent @click="doHideCols">
+            <span class="tb-layout-ico"><Icon name="colHide" :size="16" /></span>
+            <span class="flex-1 text-left">隐藏列</span>
+          </button>
+          <button type="button" class="fmt-item tb-col-unhide" @mousedown.prevent @click="doUnhideCols">
+            <span class="tb-layout-ico"><Icon name="colUnhide" :size="16" /></span>
+            <span class="flex-1 text-left">取消隐藏列</span>
+          </button>
         </div>
       </div>
 

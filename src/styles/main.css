@@ -1101,58 +1101,123 @@ body.is-resizing-row * {
   color: var(--danger, #b42318);
 }
 
-/* 单元格布局面板 */
+/* 单元格布局面板（Excel 风格菜单：顶部垂直对齐 / 换行图标行 + 行高列宽输入行 + 图标菜单项） */
 .tb-layout-btn {
   min-width: 0;
 }
 
-.tb-layout-panel {
-  width: 288px;
-  padding: 8px;
+.tb-panel.tb-layout-panel {
+  width: 228px;
+  padding: 4px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
 }
 
-.tb-layout-row {
-  display: flex;
+.tb-layout-align {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 2px;
+  padding: 2px;
+}
+
+.tb-layout-tool {
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
-}
-
-.tb-layout-row .fmt-item {
   justify-content: center;
-  padding: 0 6px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
 }
 
-.tb-layout-panel .fmt-item.is-on {
+.tb-layout-tool:hover {
+  background: var(--paper-3);
+}
+
+.tb-layout-tool.is-on {
   border-color: var(--accent-2);
   background: var(--accent-soft);
   color: var(--accent);
 }
 
-.tb-layout-panel .tb-wrap {
-  justify-content: flex-start;
-  border: 1px solid var(--line);
-  border-radius: 7px;
+.tb-layout-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 6px;
+  font-size: 13px;
+  color: var(--ink);
 }
 
-.tb-layout-panel input[type="number"] {
+.tb-layout-input label {
+  flex: none;
+  min-width: 28px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.tb-layout-input input[type="number"] {
+  flex: 1;
   min-width: 0;
-  height: 28px;
+  height: 26px;
   padding: 0 6px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
   background: #fff;
   font-size: 12px;
   color: var(--ink);
   outline: none;
 }
 
-.tb-layout-panel input[type="number"]:focus {
+.tb-layout-input input[type="number"]:focus {
   border-color: var(--accent-2);
+}
+
+.tb-layout-apply {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: #fff;
+  font-size: 12px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.tb-layout-apply:hover {
+  background: var(--paper-3);
+}
+
+.tb-layout-apply:active {
+  border-color: var(--accent-2);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tb-layout-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--ink-2);
+}
+
+.tb-layout-panel .fmt-item {
+  flex: none;
+  height: 30px;
+  padding: 0 10px 0 6px;
+}
+
+.tb-layout-panel .fmt-item:hover .tb-layout-ico {
+  color: var(--ink);
 }
 
 /* 单元格边框面板（Excel 风格：线型 / 颜色两行 + 3×3 边框图标预设 + 底部操作） */

@@ -50,4 +50,16 @@ export const iconPaths = {
   freeze: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/><path d="M12 14h5M12 17.5h5"/>',
   cf: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M7 16.5l2.5-3 2 1.8 4-4.3"/>',
   merge: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M12 6v12"/><path d="M5.5 12h5M8.5 9.5 11 12l-2.5 2.5M18.5 12h-5M15.5 9.5 13 12l2.5 2.5"/>',
+  // 单元格布局面板：垂直对齐 / 自动换行 / 行高列宽 / 隐藏与取消隐藏（顶部图标行和菜单项共用）
+  valignTop: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 8h8M8 11.5h5" stroke-width="2.2"/>',
+  valignMiddle: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 10.2h8M8 13.4h5" stroke-width="2.2"/>',
+  valignBottom: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 12.5h5M8 16h8" stroke-width="2.2"/>',
+  wrap: '<path d="M4 6h16"/><path d="M4 12h12a3 3 0 1 1 0 6h-4"/><path d="m14 16-2 2 2 2"/>',
+  rowAutofit: '<path d="M3 4h18M3 20h18"/><path d="M12 8v8"/><path d="m9.2 10.4 2.8-2.8 2.8 2.8M9.2 13.6l2.8 2.8 2.8-2.8"/>',
+  colAutofit: '<path d="M4 3v18M20 3v18"/><path d="M8 12h8"/><path d="m10.4 9.2-2.8 2.8 2.8 2.8M13.6 9.2l2.8 2.8-2.8 2.8"/>',
+  rowHide: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M3 13.5h18" stroke-dasharray="2 2"/><rect x="3" y="16" width="18" height="4" rx="1"/>',
+  rowUnhide: '<path d="M3 6h18M3 18h18" stroke-dasharray="2 2"/><rect x="3" y="9.5" width="18" height="5" rx="1"/>',
+  colHide: '<rect x="4" y="3" width="5" height="18" rx="1"/><path d="M13.5 3v18" stroke-dasharray="2 2"/><rect x="16" y="3" width="4" height="18" rx="1"/>',
+  colUnhide: '<path d="M6 3v18M18 3v18" stroke-dasharray="2 2"/><rect x="9.5" y="3" width="5" height="18" rx="1"/>',
+  ruler: '<rect x="3" y="8" width="18" height="8" rx="1"/><path d="M7 8v3M10.5 8v4M14 8v3M17.5 8v4"/>',
 };
