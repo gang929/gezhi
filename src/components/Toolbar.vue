@@ -1054,7 +1054,7 @@ watch(activeKey, () => {
             @mousedown.prevent
             @click="doToggleStrike"
           >
-            <span class="tb-menu-ico"><Icon v-if="style.strike" name="check" :size="16" /></span>
+            <span class="tb-menu-ico"><Icon :name="style.strike ? 'check' : 'strike'" :size="16" /></span>
             <span class="flex-1 text-left">删除线</span>
           </button>
           <button
@@ -1066,7 +1066,7 @@ watch(activeKey, () => {
             @mousedown.prevent
             @click="doToggleScript('super')"
           >
-            <span class="tb-menu-ico"><Icon v-if="style.script === 'super'" name="check" :size="16" /></span>
+            <span class="tb-menu-ico"><Icon :name="style.script === 'super' ? 'check' : 'sup'" :size="16" /></span>
             <span class="flex-1 text-left">上标</span>
           </button>
           <button
@@ -1078,7 +1078,7 @@ watch(activeKey, () => {
             @mousedown.prevent
             @click="doToggleScript('sub')"
           >
-            <span class="tb-menu-ico"><Icon v-if="style.script === 'sub'" name="check" :size="16" /></span>
+            <span class="tb-menu-ico"><Icon :name="style.script === 'sub' ? 'check' : 'sub'" :size="16" /></span>
             <span class="flex-1 text-left">下标</span>
           </button>
           <div class="tb-panel-rule" aria-hidden="true"></div>
@@ -1769,7 +1769,7 @@ watch(activeKey, () => {
               @mousedown.prevent
               @click="doToggleShowFormulas"
             >
-              <span class="tb-menu-ico"><Icon v-if="ui.showFormulas" name="check" :size="16" /></span>
+              <span class="tb-menu-ico"><Icon :name="ui.showFormulas ? 'check' : 'showFormulas'" :size="16" /></span>
               <span class="flex-1 text-left">显示公式</span>
             </button>
             <div class="tb-panel-rule" aria-hidden="true"></div>

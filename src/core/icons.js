@@ -111,6 +111,9 @@ export const iconPaths = {
   insertFn: '<path d="M3 19a2 2 0 0 0 2 2c2 0 2-4 3-9s1-5 3-5a2 2 0 0 1 2 2"/><path d="M5 12h6"/><path d="m15 12 6 6"/><path d="m21 12-6 6"/>',
   // 更多（横向三点）
   more: '<circle cx="5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.2" fill="currentColor" stroke="none"/>',
+  // 上标 / 下标：x 右上角 / 右下角一个小 2
+  sup: '<path d="m3 8 8 12M11 8 3 20"/><path d="M14.3 6.2c0-1.1.9-1.9 2-1.9 1.1 0 1.9.8 1.9 1.8 0 .8-.4 1.4-1.1 2l-2.8 2.4h3.9"/>',
+  sub: '<path d="m3 8 8 12M11 8 3 20"/><path d="M14.3 15.7c0-1.1.9-1.9 2-1.9 1.1 0 1.9.8 1.9 1.8 0 .8-.4 1.4-1.1 2l-2.8 2.4h3.9"/>',
   // 删除线：带横线的 S（参考 Lucide strikethrough 的形状，ISC）
   strike: '<path d="M16 4H9a3 3 0 0 0-2.83 4"/><path d="M14 12a4 4 0 0 1 0 8H6"/><path d="M4 12h16"/>',
   showFormulas: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h4M7 13h4M7 17h3"/><path d="m14 10.5 4 4M18 10.5l-4 4"/>',
