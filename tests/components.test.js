@@ -365,17 +365,21 @@ describe('组件：工具栏', () => {
     expect(paste.find('.tb-paste-glyph').exists()).toBe(true);
     expect(paste.find('.tb-paste-label').text()).toContain('粘贴');
     const iconOf = (sel) => wrapper.find(sel).findComponent(Icon).props('name');
+    expect(iconOf('.tb-cut')).toBe('cut');
+    expect(iconOf('.tb-copy')).toBe('copy');
+    expect(wrapper.find('.tb-cut').attributes('title')).toBe('剪切 (Ctrl+X)');
+    expect(wrapper.find('.tb-copy').attributes('title')).toBe('复制 (Ctrl+C)');
     expect(iconOf('.tb-format-painter')).toBe('formatPainter');
-    // 清除格式紧跟在格式刷后面（都在剪贴板组）
+    // 剪贴板组顺序：粘贴 → 剪切 → 复制 → 格式刷 → 清除格式
     const clipBtns = clipboard.findAll('.icon-btn').map((b) => b.classes().find((c) => c.startsWith('tb-')));
-    expect(clipBtns).toEqual(['tb-paste-btn', 'tb-format-painter', 'tb-clear-format']);
+    expect(clipBtns).toEqual(['tb-paste-btn', 'tb-cut', 'tb-copy', 'tb-format-painter', 'tb-clear-format']);
     expect(groups.find((g) => g.attributes('aria-label') === '编辑').find('.tb-clear-format').exists()).toBe(false);
     expect(iconOf('.tb-clear-format')).toBe('eraser');
     expect(iconOf('.merge-toggle')).toBe('merge');
     expect(iconOf('button[title="填充颜色"]')).toBe('bucket');
     expect(iconOf('.tb-border-btn')).toBe('borders');
     // 图标定义缺失时 <Icon> 会渲染成空白：逐个校验图标库里有对应路径
-    for (const name of ['formatPainter', 'merge', 'bucket', 'borders', 'sliders', 'numberFmt', 'sortAsc', 'validation', 'dataClean', 'dedupe', 'textToCols', 'series']) {
+    for (const name of ['formatPainter', 'cut', 'copy', 'merge', 'bucket', 'borders', 'sliders', 'numberFmt', 'sortAsc', 'validation', 'dataClean', 'dedupe', 'textToCols', 'series']) {
       expect(iconPaths[name], `icons.js 缺少 ${name}`).toBeTruthy();
     }
     // 格式刷图标缩到 16（32 视窗内容约 13px），与其它 18px 线性图标的可视高度一致
@@ -402,6 +406,28 @@ describe('组件：工具栏', () => {
     for (const [sel, name] of [['.tb-dup-btn', 'dedupe'], ['.tb-t2c-btn', 'textToCols'], ['.tb-flash-btn', 'flash'], ['.tb-series-btn', 'series'], ['.tb-ins-cells-btn', 'cellsInsert'], ['.tb-del-cells-btn', 'cellsDelete']]) {
       expect(panel.find(`${sel} .tb-menu-ico`).findComponent(Icon).props('name'), sel).toBe(name);
     }
+  });
+
+  it('剪贴板组：复制写入内部剪贴板且不改内容，剪切清空源内容，粘贴可用', async () => {
+    const { wrapper } = mountComp(Toolbar);
+    await nextTick();
+    S.setRaw(12, 0, '源一');
+    S.setRaw(13, 0, '源二');
+    // 复制：内部剪贴板拿到内容，原单元格不动，提示「已复制」
+    S.selectCell(12, 0);
+    await wrapper.find('.tb-copy').trigger('click');
+    expect(S.ui.clipboardActive).toBe(true);
+    expect(S.clip.data.cells[0][0].raw).toBe('源一');
+    expect(S.state.cells.A13.raw).toBe('源一');
+    expect(S.ui.toast).toBe('已复制 1×1');
+    // 剪切：清空源单元格，提示「已剪切」，之后粘贴到别处拿到原内容
+    S.selectCell(13, 0);
+    await wrapper.find('.tb-cut').trigger('click');
+    expect(S.ui.toast).toBe('已剪切 1×1');
+    expect((S.state.cells.A14 || {}).raw || '').toBe('');
+    S.pasteInternal(14, 0);
+    expect(S.state.cells.A15.raw).toBe('源二');
+    expect(wrapper.find('.tb-panel').exists()).toBe(false);
   });
 
   it('组件里用到的每个 Icon 名称都在图标库中有定义（防止图标空白）', () => {

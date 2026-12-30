@@ -17,6 +17,7 @@ import {
   startFormatPainter,
   cancelFormatPainter,
   pasteSpecial,
+  copySelection,
   autoSum,
   clip,
   clearSelectionFormatting,
@@ -535,6 +536,18 @@ function doRedo() {
   redo();
   focusGrid();
 }
+// 剪切 / 复制：先收起工具栏面板，再执行并回到表格，方便紧接着粘贴
+function doCut() {
+  openPanel.value = null;
+  copySelection(true);
+  focusGrid();
+}
+function doCopy() {
+  openPanel.value = null;
+  copySelection(false);
+  focusGrid();
+}
+
 function doClearFormat() {
   clearSelectionFormatting();
   focusGrid();
@@ -637,6 +650,14 @@ watch(activeKey, () => {
           </label>
         </div>
       </div>
+
+      <!-- 剪切 / 复制：和右键菜单、快捷键走同一个入口，聚焦回表格后可直接粘贴 -->
+      <button type="button" class="icon-btn tb-cut" title="剪切 (Ctrl+X)" aria-label="剪切" @mousedown.prevent @click="doCut">
+        <Icon name="cut" />
+      </button>
+      <button type="button" class="icon-btn tb-copy" title="复制 (Ctrl+C)" aria-label="复制" @mousedown.prevent @click="doCopy">
+        <Icon name="copy" />
+      </button>
 
       <!-- 格式刷：单击用一次，双击锁定 -->
       <button
