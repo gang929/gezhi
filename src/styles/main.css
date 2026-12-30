@@ -658,7 +658,7 @@ button {
   border-right: 1px solid var(--line-strong);
   border-bottom: 1px solid var(--line-strong);
   background: var(--header);
-  cursor: pointer;
+  cursor: default;
   transition: background-color 0.12s ease;
 }
 
@@ -713,7 +713,7 @@ button {
   font-size: 12px;
   font-weight: 500;
   color: var(--ink-2);
-  cursor: pointer;
+  cursor: default;
   user-select: none;
   -webkit-user-select: none;
   transition: background-color 0.12s ease, color 0.12s ease;
@@ -839,7 +839,7 @@ body.is-resizing-row * {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--ink-3);
-  cursor: pointer;
+  cursor: default;
   user-select: none;
   -webkit-user-select: none;
   transition: background-color 0.12s ease, color 0.12s ease;

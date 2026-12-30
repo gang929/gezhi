@@ -88,6 +88,8 @@ import ContextMenu from './ContextMenu.vue';
 import FilterMenu from './FilterMenu.vue';
 
 const scrollEl = ref(null);
+const colHeadsInner = ref(null);
+const rowHeadsInner = ref(null);
 const editorEl = ref(null);
 
 // 滚动容器当前的可视窗口（相对表格内容左上角）
@@ -821,6 +823,7 @@ onUnmounted(() => {
   stopResizeTracking();
   stopRowResizeTracking();
   stopFillTracking();
+  if (headDrag) onHeadDragEnd();
   document.body.classList.remove('is-resizing');
   document.body.classList.remove('is-resizing-row');
 });
@@ -1318,22 +1321,79 @@ function onRowResizeUp() {
 }
 
 // ---------- 行列标题 ----------
-function onRowHeadClick(r, e) {
+// 行 / 列标题：按下即选中整行 / 整列，按住拖动可连续多选；按住 Shift 点按可从当前锚点扩展。
+let headDrag = null; // { axis: 'row' | 'col', startX, startY, moved }
+
+// 按指针位置找所在的可见行 / 列序号（用标题条的几何位置计算，拖出标题条也按最近的一行 / 列处理）
+function headIndexAt(axis, x, y) {
+  if (axis === 'col') {
+    const el = colHeadsInner.value;
+    const list = colHeads.value;
+    if (!el || !list.length) return null;
+    const px = x - el.getBoundingClientRect().left;
+    if (px < list[0].left) return list[0].c;
+    for (const h of list) if (px >= h.left && px < h.left + h.width) return h.c;
+    return list[list.length - 1].c;
+  }
+  const el = rowHeadsInner.value;
+  const list = rowHeads.value;
+  if (!el || !list.length) return null;
+  const py = y - el.getBoundingClientRect().top;
+  if (py < list[0].top) return list[0].r;
+  for (const h of list) if (py >= h.top && py < h.top + h.height) return h.r;
+  return list[list.length - 1].r;
+}
+
+function onHeadDragMove(e) {
+  if (!headDrag) return;
+  if (!headDrag.moved) {
+    if (Math.abs(e.clientX - headDrag.startX) + Math.abs(e.clientY - headDrag.startY) < 3) return;
+    headDrag.moved = true;
+  }
+  e.preventDefault();
+  if (headDrag.axis === 'row') {
+    const r = headIndexAt('row', e.clientX, e.clientY);
+    if (r !== null && r !== ui.focus.r) ui.focus.r = r;
+  } else {
+    const c = headIndexAt('col', e.clientX, e.clientY);
+    if (c !== null && c !== ui.focus.c) ui.focus.c = c;
+  }
+}
+
+function onHeadDragEnd() {
+  headDrag = null;
+  window.removeEventListener('pointermove', onHeadDragMove);
+}
+
+function startHeadDrag(axis, e) {
+  headDrag = { axis, startX: e.clientX, startY: e.clientY, moved: false };
+  window.addEventListener('pointermove', onHeadDragMove);
+  window.addEventListener('pointerup', onHeadDragEnd, { once: true });
+  window.addEventListener('pointercancel', onHeadDragEnd, { once: true });
+}
+
+function onRowHeadDown(r, e) {
+  if (e.button !== 0) return;
+  e.preventDefault(); // 拖动时不要选中文字
   if (ui.editing) commitEditing(0);
   if (!e.shiftKey) ui.anchor.r = r;
   ui.anchor.c = 0;
   ui.focus.c = COLS - 1;
   ui.focus.r = r;
   focus();
+  startHeadDrag('row', e);
 }
 
-function onColHeadClick(c, e) {
+function onColHeadDown(c, e) {
+  if (e.button !== 0) return;
+  e.preventDefault();
   if (ui.editing) commitEditing(0);
   if (!e.shiftKey) ui.anchor.c = c;
   ui.anchor.r = 0;
   ui.focus.r = ROWS - 1;
   ui.focus.c = c;
   focus();
+  startHeadDrag('col', e);
 }
 
 function onCornerClick() {
@@ -1814,14 +1874,14 @@ function onPaste(e) {
 
     <!-- 列标题 -->
     <div class="grid-col-heads" aria-hidden="true">
-      <div class="grid-col-heads-inner" :style="{ width: totalW + 'px', transform: `translate3d(${-view.left}px,0,0)` }">
+      <div ref="colHeadsInner" class="grid-col-heads-inner" :style="{ width: totalW + 'px', transform: `translate3d(${-view.left}px,0,0)` }">
         <div
           v-for="h in colHeads"
           :key="h.c"
           class="col-head"
           :class="{ 'is-active': h.active, 'is-frozen': h.frozen }"
           :style="{ left: h.left + 'px', width: h.width + 'px' }"
-          @click="onColHeadClick(h.c, $event)"
+          @pointerdown="onColHeadDown(h.c, $event)"
           @contextmenu.prevent.stop="onColHeadContext(h.c, $event)"
         >
           {{ h.name }}
@@ -1832,14 +1892,14 @@ function onPaste(e) {
 
     <!-- 行标题 -->
     <div class="grid-row-heads" aria-hidden="true">
-      <div class="grid-row-heads-inner" :style="{ height: totalH + 'px', transform: `translate3d(0,${-view.top}px,0)` }">
+      <div ref="rowHeadsInner" class="grid-row-heads-inner" :style="{ height: totalH + 'px', transform: `translate3d(0,${-view.top}px,0)` }">
         <div
           v-for="h in rowHeads"
           :key="h.r"
           class="row-head"
           :class="{ 'is-active': h.active, 'is-frozen': h.frozen }"
           :style="{ top: h.top + 'px', height: h.height + 'px' }"
-          @click="onRowHeadClick(h.r, $event)"
+          @pointerdown="onRowHeadDown(h.r, $event)"
           @contextmenu.prevent.stop="onRowHeadContext(h.r, $event)"
         >
           {{ h.r + 1 }}
