@@ -11,6 +11,19 @@ export const iconPaths = {
   paint: '<path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-.9 2-1.8 0-1.5-1-1.7-1-2.7 0-.8.7-1.5 1.6-1.5H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8Z"/><circle cx="7.5" cy="11.5" r="1"/><circle cx="11" cy="7.5" r="1"/><circle cx="15.5" cy="9" r="1"/>',
   clipboard: '<rect x="8" y="3" width="8" height="4" rx="1.2"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><path d="M8 12h8M8 16h5"/>',
   brush: '<path d="M19 3.5 20.5 5 11 14.5 9.5 13Z"/><path d="M9.5 13c-1.5.2-2.5 1.3-2.7 2.8-.1.9-.7 1.7-1.8 2.2 1 .8 2.2 1.2 3.4 1 2-.3 3.4-2 3.4-4 0-.8-.3-1.5-.8-2Z"/>',
+  // 工具栏「填充颜色」（油漆桶）与「边框」按钮图标
+  bucket: '<path d="M4.6 10.4 11 4l7.4 7.4-6.3 6.3a1.6 1.6 0 0 1-2.2 0l-5.3-5.3a1.6 1.6 0 0 1 0-2Z"/><path d="M8.2 7.2 6 5"/><path d="M19.8 13c1 1.4 1.8 2.4 1.8 3.4a1.8 1.8 0 0 1-3.6 0c0-1 .8-2 1.8-3.4Z"/><path d="M3 21h13"/>',
+  borders: '<rect x="3" y="3" width="18" height="18" rx="1.5"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>',
+  // 边框面板的 9 个预设：淡色 2×2 网格打底，深色粗线标出实际会加上的边
+  borderAll: '<path d="M4 4h16v16H4zM12 4v16M4 12h16" stroke-width="1.6"/>',
+  borderOuter: '<path d="M12 4v16M4 12h16" stroke-width="1.2" opacity="0.3"/><path d="M4 4h16v16H4z" stroke-width="2.2"/>',
+  borderNone: '<path d="M12 4v16M4 12h16" stroke-width="1.1" opacity="0.22"/><path d="M4 4h16v16H4z" stroke-width="1.3" stroke-dasharray="2.2 2.4" opacity="0.6"/>',
+  borderTop: '<path d="M4 4h16v16H4zM12 4v16M4 12h16" stroke-width="1.2" opacity="0.3"/><path d="M4 4h16" stroke-width="2.2"/>',
+  borderBottom: '<path d="M4 4h16v16H4zM12 4v16M4 12h16" stroke-width="1.2" opacity="0.3"/><path d="M4 20h16" stroke-width="2.2"/>',
+  borderLeft: '<path d="M4 4h16v16H4zM12 4v16M4 12h16" stroke-width="1.2" opacity="0.3"/><path d="M4 4v16" stroke-width="2.2"/>',
+  borderRight: '<path d="M4 4h16v16H4zM12 4v16M4 12h16" stroke-width="1.2" opacity="0.3"/><path d="M20 4v16" stroke-width="2.2"/>',
+  borderDiagUp: '<path d="M4 4h16v16H4zM12 4v16M4 12h16" stroke-width="1.2" opacity="0.3"/><path d="M4 20 20 4" stroke-width="2.2"/>',
+  borderDiagDown: '<path d="M4 4h16v16H4zM12 4v16M4 12h16" stroke-width="1.2" opacity="0.3"/><path d="M4 4l16 16" stroke-width="2.2"/>',
   // 彩色格式刷：来自 Microsoft Fluent Emoji（MIT License）Paintbrush Flat
   // https://github.com/microsoft/fluentui-emoji/blob/main/assets/Paintbrush/Flat/paintbrush_flat.svg
   // 刷柄 #6F7377、金属箍 #7A7F84（改为参考图的深灰配色），刷毛保持原色 #FFB02E；viewBox 为 0 0 32 32

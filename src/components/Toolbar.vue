@@ -99,6 +99,17 @@ const BORDER_LINES = [
   { id: 'double', label: '双线' },
 ];
 const BORDER_COLORS = ['#1b2a23', '#56655c', '#b42318', '#1d4ed8', '#0e5c46', '#b45309'];
+const BORDER_PRESETS = [
+  { mode: 'all', label: '全部边框', icon: 'borderAll', cls: 'tb-border-all' },
+  { mode: 'outer', label: '外侧框线', icon: 'borderOuter', cls: 'tb-border-outer' },
+  { mode: 'none', label: '无边框', icon: 'borderNone', cls: 'tb-border-none' },
+  { mode: 'top', label: '上边框', icon: 'borderTop', cls: 'tb-border-top' },
+  { mode: 'bottom', label: '下边框', icon: 'borderBottom', cls: 'tb-border-bottom' },
+  { mode: 'left', label: '左边框', icon: 'borderLeft', cls: 'tb-border-left' },
+  { mode: 'right', label: '右边框', icon: 'borderRight', cls: 'tb-border-right' },
+  { mode: 'diagUp', label: '斜线上', icon: 'borderDiagUp', cls: 'tb-diag-up' },
+  { mode: 'diagDown', label: '斜线下', icon: 'borderDiagDown', cls: 'tb-diag-down' },
+];
 const FONT_SIZES = [9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 36];
 
 const TEXT_COLORS = ['#1b2a23', '#0e5c46', '#14795c', '#1d4ed8', '#0e7490', '#7c3aed', '#b42318', '#b45309', '#56655c'];
@@ -763,42 +774,61 @@ watch(activeKey, () => {
         </button>
         <div v-if="openPanel === 'border'" class="tb-panel tb-border-panel" role="group" aria-label="单元格边框">
           <div class="tb-border-row">
-            <label class="text-12px text-muted w-34px" for="tb-border-line">线型</label>
-            <select id="tb-border-line" v-model="borderLine" class="tb-border-select flex-1">
+            <label class="tb-border-label" for="tb-border-line">线型</label>
+            <select id="tb-border-line" v-model="borderLine" class="tb-border-select">
               <option v-for="l in BORDER_LINES" :key="l.id" :value="l.id">{{ l.label }}</option>
             </select>
           </div>
           <div class="tb-border-row">
-            <span class="text-12px text-muted w-34px">颜色</span>
+            <span class="tb-border-label">颜色</span>
+            <div class="tb-border-colors">
+              <button
+                v-for="c in BORDER_COLORS"
+                :key="c"
+                type="button"
+                class="tb-border-color"
+                :class="{ 'is-on': borderColor === c }"
+                :style="{ background: c }"
+                :title="'边框颜色 ' + c"
+                :aria-label="'边框颜色 ' + c"
+                :aria-pressed="borderColor === c"
+                @mousedown.prevent
+                @click="borderColor = c"
+              ></button>
+            </div>
+          </div>
+          <div class="tb-border-presets" role="group" aria-label="边框预设">
             <button
-              v-for="c in BORDER_COLORS"
-              :key="c"
+              v-for="b in BORDER_PRESETS"
+              :key="b.mode"
               type="button"
-              class="tb-border-color w-18px h-18px rounded-4px border border-solid border-black/10"
-              :class="{ 'is-on': borderColor === c }"
-              :style="{ background: c }"
-              :title="'边框颜色 ' + c"
-              :aria-label="'边框颜色 ' + c"
-              :aria-pressed="borderColor === c"
+              class="tb-border-icon"
+              :class="b.cls"
+              :title="b.label"
+              :aria-label="b.label"
               @mousedown.prevent
-              @click="borderColor = c"
-            ></button>
+              @click="applyBorder(b.mode)"
+            >
+              <Icon :name="b.icon" :size="20" />
+              <span class="sr-only">{{ b.label }}</span>
+            </button>
           </div>
-          <div class="tb-border-presets">
-            <button type="button" class="fmt-item tb-border-all" @mousedown.prevent @click="applyBorder('all')">全部边框</button>
-            <button type="button" class="fmt-item tb-border-outer" @mousedown.prevent @click="applyBorder('outer')">外侧框线</button>
-            <button type="button" class="fmt-item tb-border-none" @mousedown.prevent @click="applyBorder('none')">无边框</button>
-            <button type="button" class="fmt-item tb-border-top" @mousedown.prevent @click="applyBorder('top')">上边框</button>
-            <button type="button" class="fmt-item tb-border-bottom" @mousedown.prevent @click="applyBorder('bottom')">下边框</button>
-            <button type="button" class="fmt-item tb-border-left" @mousedown.prevent @click="applyBorder('left')">左边框</button>
-            <button type="button" class="fmt-item tb-border-right" @mousedown.prevent @click="applyBorder('right')">右边框</button>
-            <button type="button" class="fmt-item tb-diag-up" @mousedown.prevent @click="applyBorder('diagUp')">斜线上</button>
-            <button type="button" class="fmt-item tb-diag-down" @mousedown.prevent @click="applyBorder('diagDown')">斜线下</button>
-            <button type="button" class="fmt-item tb-diag-none" @mousedown.prevent @click="applyBorder('diagNone')">清除斜线</button>
+          <div class="tb-border-footer">
+            <button type="button" class="fmt-item tb-diag-none" title="清除斜线" @mousedown.prevent @click="applyBorder('diagNone')">
+              <span>清除斜线</span>
+            </button>
+            <button
+              type="button"
+              class="fmt-item tb-border-paint"
+              :class="{ 'is-on': borderPainting }"
+              :title="borderPainting ? '绘制边框（进行中，点击退出）' : '绘制边框'"
+              :aria-pressed="borderPainting"
+              @mousedown.prevent
+              @click="toggleBorderPaint"
+            >
+              <span>{{ borderPainting ? '退出绘制' : '绘制边框' }}</span>
+            </button>
           </div>
-          <button type="button" class="fmt-item tb-border-paint" :class="{ 'is-on': borderPainting }" :aria-pressed="borderPainting" @mousedown.prevent @click="toggleBorderPaint">
-            <span>{{ borderPainting ? '绘制边框（进行中，点击退出）' : '绘制边框' }}</span>
-          </button>
         </div>
       </div>
 

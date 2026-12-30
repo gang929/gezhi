@@ -11,6 +11,9 @@ import Toolbar from '../src/components/Toolbar.vue';
 import TopBar from '../src/components/TopBar.vue';
 import SheetTabs from '../src/components/SheetTabs.vue';
 import Icon from '../src/components/Icon.vue';
+import { iconPaths } from '../src/core/icons.js';
+import fs from 'node:fs';
+import { resolve } from 'node:path';
 
 function makeStorage() {
   const map = new Map();
@@ -359,6 +362,53 @@ describe('组件：工具栏', () => {
     expect(iconOf('.merge-toggle')).toBe('merge');
     expect(iconOf('button[title="填充颜色"]')).toBe('bucket');
     expect(iconOf('.tb-border-btn')).toBe('borders');
+    // 图标定义缺失时 <Icon> 会渲染成空白：逐个校验图标库里有对应路径
+    for (const name of ['formatPainter', 'merge', 'bucket', 'borders']) {
+      expect(iconPaths[name], `icons.js 缺少 ${name}`).toBeTruthy();
+    }
+  });
+
+  it('组件里用到的每个 Icon 名称都在图标库中有定义（防止图标空白）', () => {
+    const dir = resolve(process.cwd(), 'src/components');
+    const missing = [];
+    for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.vue'))) {
+      const src = fs.readFileSync(resolve(dir, f), 'utf8');
+      for (const m of src.matchAll(/<Icon[^>]*?\sname="([A-Za-z0-9]+)"/g)) {
+        if (!iconPaths[m[1]]) missing.push(`${f}: ${m[1]}`);
+      }
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it('边框下拉面板：线型 / 颜色在上，9 个边框预设为图标按钮，底部为清除斜线与绘制边框', async () => {
+    const { wrapper } = mountComp(Toolbar);
+    await nextTick();
+    await wrapper.find('.tb-border-btn').trigger('click');
+    await nextTick();
+    const panel = wrapper.find('.tb-border-panel');
+    expect(panel.exists()).toBe(true);
+    expect(panel.find('#tb-border-line').exists()).toBe(true);
+    expect(panel.findAll('.tb-border-color')).toHaveLength(6);
+    const presets = panel.findAll('.tb-border-icon');
+    expect(presets).toHaveLength(9);
+    expect(presets.map((b) => b.attributes('title'))).toEqual([
+      '全部边框', '外侧框线', '无边框', '上边框', '下边框', '左边框', '右边框', '斜线上', '斜线下',
+    ]);
+    expect(presets.map((b) => b.findComponent(Icon).props('name'))).toEqual([
+      'borderAll', 'borderOuter', 'borderNone', 'borderTop', 'borderBottom', 'borderLeft', 'borderRight', 'borderDiagUp', 'borderDiagDown',
+    ]);
+    // 图标按钮不显示文字（文字只给读屏用），避免挤占宽度
+    for (const b of presets) {
+      for (const span of b.findAll('span')) expect(span.classes()).toContain('sr-only');
+    }
+    expect(panel.findAll('.tb-border-presets .fmt-item')).toHaveLength(0);
+    expect(panel.find('.tb-border-footer .tb-diag-none').text()).toBe('清除斜线');
+    expect(panel.find('.tb-border-footer .tb-border-paint').text()).toBe('绘制边框');
+    // 点图标预设仍然生效并收起面板
+    S.selectCell(0, 0);
+    await presets[0].trigger('click');
+    await nextTick();
+    expect(wrapper.find('.tb-border-panel').exists()).toBe(false);
   });
 });
 

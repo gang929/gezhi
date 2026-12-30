@@ -1078,50 +1078,126 @@ body.is-resizing-row * {
   border-color: var(--accent-2);
 }
 
-/* 单元格边框面板 */
+/* 单元格边框面板（Excel 风格：线型 / 颜色两行 + 3×3 边框图标预设 + 底部操作） */
 .tb-border-btn {
   min-width: 0;
 }
 
-.tb-border-panel {
-  width: 268px;
+.tb-panel.tb-border-panel {
+  width: 236px;
   padding: 8px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .tb-border-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tb-border-label {
+  flex: none;
+  width: 28px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.tb-border-select {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: #fff;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.tb-border-select:focus {
+  outline: none;
+  border-color: var(--accent-2);
+}
+
+.tb-border-colors {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.tb-border-color {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.tb-border-color:hover {
+  outline: 1px solid var(--ink-3);
+  outline-offset: 1px;
+}
+
+.tb-border-color.is-on {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .tb-border-presets {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-}
-
-.tb-border-presets .fmt-item {
-  justify-content: center;
-  padding: 0 6px;
+  gap: 2px;
+  padding: 3px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: 4px;
 }
 
-.tb-border-presets .fmt-item.is-on,
-.tb-border-paint.is-on {
-  border-color: var(--accent-2);
+.tb-border-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.tb-border-icon:hover {
+  border-color: var(--line-strong);
+  background: var(--paper-3);
+}
+
+.tb-border-icon:active {
   background: var(--accent-soft);
   color: var(--accent);
 }
 
-.tb-border-paint {
+.tb-border-footer {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.tb-border-footer .fmt-item {
   justify-content: center;
-  border: 1px dashed var(--line-strong);
-  border-radius: 7px;
+  gap: 4px;
+  height: 28px;
+  padding: 0 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.tb-border-footer .fmt-item.is-on {
+  border-color: var(--accent-2);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .grid-scroll.is-border-paint,
