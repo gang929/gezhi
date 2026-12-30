@@ -36,6 +36,7 @@ export const iconPaths = {
   italic: '<path d="M10 5h8M6 19h8M14 5l-4 14"/>',
   underline: '<path d="M7 4v7a5 5 0 0 0 10 0V4M5 20h14"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
   cells: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/><path d="M14.5 15.5h4M16.5 13.5v4"/>',
   rowAbove: '<rect x="4" y="10" width="16" height="10" rx="2"/><path d="M12 3v4M10 5h4"/>',
   rowBelow: '<rect x="4" y="4" width="16" height="10" rx="2"/><path d="M12 17v4M10 19h4"/>',
@@ -108,6 +109,8 @@ export const iconPaths = {
   // 公式编辑辅助与审核
   // 插入函数：标准的「fx」图标（花体 f + 乘号 x，参考 Tabler math-function 的形状，MIT）
   insertFn: '<path d="M3 19a2 2 0 0 0 2 2c2 0 2-4 3-9s1-5 3-5a2 2 0 0 1 2 2"/><path d="M5 12h6"/><path d="m15 12 6 6"/><path d="m21 12-6 6"/>',
+  // 更多（横向三点）
+  more: '<circle cx="5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.2" fill="currentColor" stroke="none"/>',
   // 删除线：带横线的 S（参考 Lucide strikethrough 的形状，ISC）
   strike: '<path d="M16 4H9a3 3 0 0 0-2.83 4"/><path d="M14 12a4 4 0 0 1 0 8H6"/><path d="M4 12h16"/>',
   showFormulas: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h4M7 13h4M7 17h3"/><path d="m14 10.5 4 4M18 10.5l-4 4"/>',

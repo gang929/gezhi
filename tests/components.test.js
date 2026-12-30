@@ -370,11 +370,19 @@ describe('组件：工具栏', () => {
     expect(wrapper.find('.tb-cut').attributes('title')).toBe('剪切 (Ctrl+X)');
     expect(wrapper.find('.tb-copy').attributes('title')).toBe('复制 (Ctrl+C)');
     expect(iconOf('.tb-format-painter')).toBe('formatPainter');
-    // 剪贴板组顺序：粘贴 → 剪切 → 复制 → 格式刷 → 清除格式
+    // 剪贴板组顺序：粘贴 → 剪切 → 复制 → 格式刷（清除格式收进字体「更多」菜单）
     const clipBtns = clipboard.findAll('.icon-btn').map((b) => b.classes().find((c) => c.startsWith('tb-')));
-    expect(clipBtns).toEqual(['tb-paste-btn', 'tb-cut', 'tb-copy', 'tb-format-painter', 'tb-clear-format']);
+    expect(clipBtns).toEqual(['tb-paste-btn', 'tb-cut', 'tb-copy', 'tb-format-painter']);
     expect(groups.find((g) => g.attributes('aria-label') === '编辑').find('.tb-clear-format').exists()).toBe(false);
+    // 字体组默认只有常用按钮；删除线 / 上标 / 下标 / 增大减小字号 / 清除格式收在「更多字体格式」菜单里
+    expect(groups.find((g) => g.attributes('aria-label') === '字体').find('.tb-strike').exists()).toBe(false);
+    await wrapper.find('.tb-font-more-btn').trigger('click');
+    expect(wrapper.find('.tb-font-more-panel .tb-strike .tb-menu-ico').exists()).toBe(true);
+    expect(wrapper.find('.tb-font-more-panel').findAll('.fmt-item')).toHaveLength(6);
+    expect(iconOf('.tb-size-up')).toBe('plus');
+    expect(iconOf('.tb-size-down')).toBe('minus');
     expect(iconOf('.tb-clear-format')).toBe('eraser');
+    await wrapper.find('.tb-font-more-btn').trigger('click');
     expect(iconOf('.merge-toggle')).toBe('merge');
     expect(iconOf('button[title="填充颜色"]')).toBe('bucket');
     expect(iconOf('.tb-border-btn')).toBe('borders');

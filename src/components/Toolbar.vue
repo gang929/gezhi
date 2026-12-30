@@ -615,8 +615,22 @@ function doCopy() {
 }
 
 function doClearFormat() {
+  openPanel.value = null;
   clearSelectionFormatting();
   focusGrid();
+}
+// 字体「更多」菜单里的项：先收起面板再执行
+function doToggleStrike() {
+  openPanel.value = null;
+  toggleStrike();
+}
+function doToggleScript(kind) {
+  openPanel.value = null;
+  toggleScript(kind);
+}
+function doBumpSize(dir) {
+  openPanel.value = null;
+  bumpSize(dir);
 }
 
 // 点到工具栏以外的地方、或按下 Esc，就收起面板
@@ -759,11 +773,6 @@ watch(activeKey, () => {
       >
         <Icon name="formatPainter" :size="16" view-box="0 0 32 32" />
       </button>
-
-      <!-- 清除格式：紧跟格式刷（复制格式 → 清除格式） -->
-      <button type="button" class="icon-btn tb-clear-format" title="清除格式" aria-label="清除格式" @mousedown.prevent @click="doClearFormat">
-        <Icon name="eraser" />
-      </button>
       </div>
     </div>
 
@@ -855,26 +864,6 @@ watch(activeKey, () => {
 
       <button type="button" class="icon-btn" :class="{ 'icon-btn-on': style.underline }" title="下划线 (Ctrl+U)" aria-label="下划线" :aria-pressed="!!style.underline" @mousedown.prevent @click="toggleUnderline">
         <Icon name="underline" />
-      </button>
-
-      <button type="button" class="icon-btn tb-strike" :class="{ 'icon-btn-on': style.strike }" title="删除线" aria-label="删除线" :aria-pressed="!!style.strike" @mousedown.prevent @click="toggleStrike">
-        <Icon name="strike" />
-      </button>
-
-      <button type="button" class="icon-btn tb-super" :class="{ 'icon-btn-on': style.script === 'super' }" title="上标" aria-label="上标" :aria-pressed="style.script === 'super'" @mousedown.prevent @click="toggleScript('super')">
-        <span class="text-15px font-600 leading-none">x<sup class="text-10px">2</sup></span>
-      </button>
-
-      <button type="button" class="icon-btn tb-sub" :class="{ 'icon-btn-on': style.script === 'sub' }" title="下标" aria-label="下标" :aria-pressed="style.script === 'sub'" @mousedown.prevent @click="toggleScript('sub')">
-        <span class="text-15px font-600 leading-none">x<sub class="text-10px">2</sub></span>
-      </button>
-
-      <button type="button" class="icon-btn tb-size-up" title="增大字号" aria-label="增大字号" @mousedown.prevent @click="bumpSize(1)">
-        <span class="text-14px font-600 leading-none">A+</span>
-      </button>
-
-      <button type="button" class="icon-btn tb-size-down" title="减小字号" aria-label="减小字号" @mousedown.prevent @click="bumpSize(-1)">
-        <span class="text-14px font-600 leading-none">A−</span>
       </button>
 
       <!-- 单元格边框 -->
@@ -1036,6 +1025,75 @@ watch(activeKey, () => {
           <button type="button" class="swatch swatch-none" title="默认颜色" aria-label="默认文字颜色" @mousedown.prevent @click="pickColor('color', null)">
             <span class="swatch-none-glyph" aria-hidden="true"></span>
             <span>默认颜色</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 更多字体格式：不常用的字体按钮收进菜单（删除线 / 上标 / 下标 / 增大减小字号 / 清除格式） -->
+      <div class="relative">
+        <button
+          type="button"
+          class="icon-btn tb-font-more-btn"
+          :class="{ 'is-open': openPanel === 'fontMore' }"
+          title="更多字体格式：删除线、上标、下标、增大 / 减小字号、清除格式"
+          aria-label="更多字体格式"
+          aria-haspopup="true"
+          :aria-expanded="openPanel === 'fontMore'"
+          @mousedown.prevent
+          @click="togglePanel('fontMore')"
+        >
+          <Icon name="more" />
+        </button>
+        <div v-if="openPanel === 'fontMore'" class="tb-panel tb-font-more-panel" role="group" aria-label="更多字体格式">
+          <button
+            type="button"
+            class="fmt-item tb-strike"
+            :class="{ 'is-on': style.strike }"
+            title="删除线"
+            :aria-pressed="!!style.strike"
+            @mousedown.prevent
+            @click="doToggleStrike"
+          >
+            <span class="tb-menu-ico"><Icon v-if="style.strike" name="check" :size="16" /></span>
+            <span class="flex-1 text-left">删除线</span>
+          </button>
+          <button
+            type="button"
+            class="fmt-item tb-super"
+            :class="{ 'is-on': style.script === 'super' }"
+            title="上标"
+            :aria-pressed="style.script === 'super'"
+            @mousedown.prevent
+            @click="doToggleScript('super')"
+          >
+            <span class="tb-menu-ico"><Icon v-if="style.script === 'super'" name="check" :size="16" /></span>
+            <span class="flex-1 text-left">上标</span>
+          </button>
+          <button
+            type="button"
+            class="fmt-item tb-sub"
+            :class="{ 'is-on': style.script === 'sub' }"
+            title="下标"
+            :aria-pressed="style.script === 'sub'"
+            @mousedown.prevent
+            @click="doToggleScript('sub')"
+          >
+            <span class="tb-menu-ico"><Icon v-if="style.script === 'sub'" name="check" :size="16" /></span>
+            <span class="flex-1 text-left">下标</span>
+          </button>
+          <div class="tb-panel-rule" aria-hidden="true"></div>
+          <button type="button" class="fmt-item tb-size-up" title="增大字号" @mousedown.prevent @click="doBumpSize(1)">
+            <span class="tb-menu-ico"><Icon name="plus" :size="16" /></span>
+            <span class="flex-1 text-left">增大字号</span>
+          </button>
+          <button type="button" class="fmt-item tb-size-down" title="减小字号" @mousedown.prevent @click="doBumpSize(-1)">
+            <span class="tb-menu-ico"><Icon name="minus" :size="16" /></span>
+            <span class="flex-1 text-left">减小字号</span>
+          </button>
+          <div class="tb-panel-rule" aria-hidden="true"></div>
+          <button type="button" class="fmt-item tb-clear-format" title="清除格式" @mousedown.prevent @click="doClearFormat">
+            <span class="tb-menu-ico"><Icon name="eraser" :size="16" /></span>
+            <span class="flex-1 text-left">清除格式</span>
           </button>
         </div>
       </div>
@@ -1520,15 +1578,6 @@ watch(activeKey, () => {
         @click="doOpenDataValidation"
       ><Icon name="validation" :size="16" /><span>数据验证</span></button>
 
-      <button
-        type="button"
-        class="fmt-btn tb-names-btn"
-        title="名称管理器：定义、修改或删除名称，也可从所选内容创建"
-        aria-label="名称管理器"
-        @mousedown.prevent
-        @click="doOpenNames"
-      ><Icon name="nameManager" :size="16" /><span>名称管理器</span></button>
-
       <!-- 计算选项：自动 / 手动计算、开始计算（F9）、循环引用迭代计算 -->
       <div class="relative">
         <button
@@ -1671,103 +1720,132 @@ watch(activeKey, () => {
       </div>
     </div>
 
-    <!-- 公式：插入函数、显示公式、追踪引用 / 从属 / 错误、移去箭头、逐步求值、监视窗口、错误检查 -->
+    <!-- 公式：收进一个下拉菜单（插入函数 / 名称管理器 / 显示公式 / 追踪 / 逐步求值 / 监视窗口 / 错误检查） -->
     <div class="ribbon-group" role="group" aria-label="公式">
       <div class="ribbon-group-body">
-        <button
-          type="button"
-          class="fmt-btn tb-fn-btn"
-          title="插入函数：按分类或搜索选择函数并填写参数"
-          @mousedown.prevent
-          @click="doInsertFn"
-        >
-          <Icon name="insertFn" :size="16" />
-          <span>插入函数</span>
-        </button>
-        <button
-          type="button"
-          class="fmt-btn tb-showformula-btn"
-          :class="{ 'is-on': ui.showFormulas }"
-          :aria-pressed="ui.showFormulas"
-          title="显示公式（Ctrl+`）：公式格直接显示公式原文"
-          @mousedown.prevent
-          @click="doToggleShowFormulas"
-        >
-          <Icon name="showFormulas" :size="16" />
-          <span>显示公式</span>
-        </button>
-        <span class="tb-gap" aria-hidden="true"></span>
-        <button
-          type="button"
-          class="icon-btn tb-trace-prec"
-          title="追踪引用单元格：高亮当前公式引用的单元格"
-          aria-label="追踪引用单元格"
-          @mousedown.prevent
-          @click="doTrace('prec')"
-        >
-          <Icon name="tracePrec" />
-        </button>
-        <button
-          type="button"
-          class="icon-btn tb-trace-dep"
-          title="追踪从属单元格：高亮引用当前单元格的公式"
-          aria-label="追踪从属单元格"
-          @mousedown.prevent
-          @click="doTrace('dep')"
-        >
-          <Icon name="traceDep" />
-        </button>
-        <button
-          type="button"
-          class="icon-btn tb-trace-err"
-          title="追踪错误：高亮导致当前错误值的来源单元格"
-          aria-label="追踪错误"
-          @mousedown.prevent
-          @click="doTrace('err')"
-        >
-          <Icon name="traceErr" />
-        </button>
-        <button
-          type="button"
-          class="icon-btn tb-trace-clear"
-          title="移去箭头（清除追踪高亮）"
-          aria-label="移去箭头"
-          @mousedown.prevent
-          @click="doTrace('clear')"
-        >
-          <Icon name="traceClear" />
-        </button>
-        <span class="tb-gap" aria-hidden="true"></span>
-        <button
-          type="button"
-          class="fmt-btn tb-eval-btn"
-          title="逐步求值：查看公式每一步的计算结果"
-          @mousedown.prevent
-          @click="doOpenEval"
-        >
-          <Icon name="evalStep" :size="16" />
-          <span>逐步求值</span>
-        </button>
-        <button
-          type="button"
-          class="fmt-btn tb-watch-btn"
-          title="监视窗口：跟踪多个单元格的值和公式"
-          @mousedown.prevent
-          @click="doOpenWatch"
-        >
-          <Icon name="watchWin" :size="16" />
-          <span>监视窗口</span>
-        </button>
-        <button
-          type="button"
-          class="fmt-btn tb-errcheck-btn"
-          title="错误检查：列出公式结果为错误值的单元格"
-          @mousedown.prevent
-          @click="doOpenErrCheck"
-        >
-          <Icon name="errCheck" :size="16" />
-          <span>错误检查</span>
-        </button>
+        <div class="relative">
+          <button
+            type="button"
+            class="fmt-btn tb-formula-btn"
+            :class="{ 'is-open': openPanel === 'formula' }"
+            title="公式：插入函数、名称管理器、显示公式、追踪引用 / 从属 / 错误、逐步求值、监视窗口、错误检查"
+            aria-label="公式"
+            aria-haspopup="true"
+            :aria-expanded="openPanel === 'formula'"
+            @mousedown.prevent
+            @click="togglePanel('formula')"
+          >
+            <Icon name="insertFn" :size="16" />
+            <span>公式</span>
+            <Icon name="chevronDown" :size="14" :stroke="2" />
+          </button>
+          <div v-if="openPanel === 'formula'" class="tb-panel tb-formula-panel" role="group" aria-label="公式">
+            <button
+              type="button"
+              class="fmt-item tb-fn-btn"
+              title="插入函数：按分类或搜索选择函数并填写参数"
+              @mousedown.prevent
+              @click="doInsertFn"
+            >
+              <span class="tb-menu-ico"><Icon name="insertFn" :size="16" /></span>
+              <span class="flex-1 text-left">插入函数…</span>
+            </button>
+            <button
+              type="button"
+              class="fmt-item tb-names-btn"
+              title="名称管理器：定义、修改或删除名称，也可从所选内容创建"
+              @mousedown.prevent
+              @click="doOpenNames"
+            >
+              <span class="tb-menu-ico"><Icon name="nameManager" :size="16" /></span>
+              <span class="flex-1 text-left">名称管理器…</span>
+            </button>
+            <button
+              type="button"
+              class="fmt-item tb-showformula-btn"
+              :class="{ 'is-on': ui.showFormulas }"
+              :aria-pressed="ui.showFormulas"
+              title="显示公式（Ctrl+`）：公式格直接显示公式原文"
+              @mousedown.prevent
+              @click="doToggleShowFormulas"
+            >
+              <span class="tb-menu-ico"><Icon v-if="ui.showFormulas" name="check" :size="16" /></span>
+              <span class="flex-1 text-left">显示公式</span>
+            </button>
+            <div class="tb-panel-rule" aria-hidden="true"></div>
+            <button
+              type="button"
+              class="fmt-item tb-trace-prec"
+              title="追踪引用单元格：高亮当前公式引用的单元格"
+              @mousedown.prevent
+              @click="doTrace('prec')"
+            >
+              <span class="tb-menu-ico"><Icon name="tracePrec" :size="16" /></span>
+              <span class="flex-1 text-left">追踪引用单元格</span>
+            </button>
+            <button
+              type="button"
+              class="fmt-item tb-trace-dep"
+              title="追踪从属单元格：高亮引用当前单元格的公式"
+              @mousedown.prevent
+              @click="doTrace('dep')"
+            >
+              <span class="tb-menu-ico"><Icon name="traceDep" :size="16" /></span>
+              <span class="flex-1 text-left">追踪从属单元格</span>
+            </button>
+            <button
+              type="button"
+              class="fmt-item tb-trace-err"
+              title="追踪错误：高亮导致当前错误值的来源单元格"
+              @mousedown.prevent
+              @click="doTrace('err')"
+            >
+              <span class="tb-menu-ico"><Icon name="traceErr" :size="16" /></span>
+              <span class="flex-1 text-left">追踪错误</span>
+            </button>
+            <button
+              type="button"
+              class="fmt-item tb-trace-clear"
+              title="移去箭头（清除追踪高亮）"
+              @mousedown.prevent
+              @click="doTrace('clear')"
+            >
+              <span class="tb-menu-ico"><Icon name="traceClear" :size="16" /></span>
+              <span class="flex-1 text-left">移去箭头</span>
+            </button>
+            <div class="tb-panel-rule" aria-hidden="true"></div>
+            <button
+              type="button"
+              class="fmt-item tb-eval-btn"
+              title="逐步求值：查看公式每一步的计算结果"
+              @mousedown.prevent
+              @click="doOpenEval"
+            >
+              <span class="tb-menu-ico"><Icon name="evalStep" :size="16" /></span>
+              <span class="flex-1 text-left">逐步求值…</span>
+            </button>
+            <button
+              type="button"
+              class="fmt-item tb-watch-btn"
+              title="监视窗口：跟踪多个单元格的值和公式"
+              @mousedown.prevent
+              @click="doOpenWatch"
+            >
+              <span class="tb-menu-ico"><Icon name="watchWin" :size="16" /></span>
+              <span class="flex-1 text-left">监视窗口</span>
+            </button>
+            <button
+              type="button"
+              class="fmt-item tb-errcheck-btn"
+              title="错误检查：列出公式结果为错误值的单元格"
+              @mousedown.prevent
+              @click="doOpenErrCheck"
+            >
+              <span class="tb-menu-ico"><Icon name="errCheck" :size="16" /></span>
+              <span class="flex-1 text-left">错误检查…</span>
+            </button>
+          </div>
+        </div>
       </div>
     </div>
 

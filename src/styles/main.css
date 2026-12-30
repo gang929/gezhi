@@ -1394,22 +1394,7 @@ body.is-resizing-row * {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  min-width: 116px;
-}
-
-.glyph-strike {
-  position: relative;
-}
-
-.glyph-strike::after {
-  content: '';
-  position: absolute;
-  left: 4px;
-  right: 4px;
-  top: 50%;
-  height: 1.5px;
-  background: currentColor;
-  border-radius: 1px;
+  min-width: 96px;
 }
 
 /* 正在编辑的单元格：原文由编辑框显示，本体文字隐藏 */
@@ -4133,22 +4118,6 @@ body.is-resizing-row * {
   border-top: 7px solid #16a34a;
   border-left: 7px solid transparent;
   pointer-events: none;
-}
-
-/* 功能区里的分隔占位与开关态 */
-.toolbar .tb-gap {
-  display: inline-block;
-  flex: none;
-  width: 1px;
-  height: 20px;
-  margin: 0 4px;
-  background: var(--line);
-}
-.toolbar .fmt-btn.is-on {
-  border-color: var(--accent-2);
-  background: var(--accent-soft);
-  color: var(--accent);
-  box-shadow: none;
 }
 
 /* ---------- 插入函数对话框 ---------- */
