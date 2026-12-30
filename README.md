@@ -125,6 +125,7 @@ public/                  构建产物（不入库）
 
 - **CI**（`.github/workflows/ci.yml`）：推送到 `main` 或提 Pull Request 时在 Node 24 上执行 `npm ci`、`npm test`、`npm run build`，并检查 `public/index.html`、`public/assets/app.js`、`public/assets/style.css` 存在。
 - **发布**（`.github/workflows/release.yml`）：推送形如 `v0.2.0` 的标签时跑测试与构建，把 `public/` 打成 `gezhi-public.zip`，用 `gh release create` 创建 GitHub Release 并上传 zip。真正部署到 Cloudflare 还需额外配置密钥，工作流只产出可上传的静态产物。
+- **GitHub Pages**（`.github/workflows/pages.yml`）：推送到 `main` 或在 Actions 页手动触发时跑测试与构建，并把 `public/` 发布到 GitHub Pages。首次使用需在仓库 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**；仓库为 `gang929/gezhi` 时站点地址是 <https://gang929.github.io/gezhi/>。`vite.config.js` 的 `base` 是 `'./'`，同一份产物挂在根路径或子路径都能加载资源。
 - 本地没有浏览器也能运行全部逻辑与组件测试（Vitest + happy-dom）；真实浏览器检查项见 [docs/TEST_PLAN.md](docs/TEST_PLAN.md)。
 
 ## Git 版本管理
