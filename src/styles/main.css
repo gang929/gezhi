@@ -2411,14 +2411,32 @@ body.is-resizing-row * {
   color: var(--ink);
 }
 
+.ctx-menu.is-cols {
+  display: flex;
+  align-items: stretch; /* 两列等高，列间分隔线贯穿整列 */
+}
+
+.ctx-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.ctx-col + .ctx-col {
+  margin-left: 5px;
+  padding-left: 5px;
+  border-left: 1px solid var(--line);
+}
+
 .ctx-item {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
   height: 30px;
   padding: 0 8px 0 6px;
-  border-radius: 6px;
+  border-radius: 4px;
   font-size: 13px;
   color: var(--ink);
   text-align: left;
@@ -2428,7 +2446,31 @@ body.is-resizing-row * {
 
 .ctx-item:hover:not(:disabled),
 .ctx-item.is-active {
-  background: var(--paper-2);
+  background: var(--paper-3);
+}
+
+.ctx-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--ink-2);
+}
+
+.ctx-item:hover:not(:disabled) .ctx-icon,
+.ctx-item.is-active .ctx-icon {
+  color: var(--ink);
+}
+
+.ctx-item.is-danger .ctx-icon {
+  color: var(--danger);
+}
+
+.ctx-item:disabled .ctx-icon {
+  color: var(--ink-3);
+  opacity: 0.7;
 }
 
 .ctx-item:focus-visible {
@@ -2452,10 +2494,12 @@ body.is-resizing-row * {
 }
 
 .ctx-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  width: 16px;
-  text-align: center;
-  font-size: 12px;
+  width: 14px;
+  height: 14px;
   color: var(--accent);
 }
 

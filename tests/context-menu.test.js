@@ -323,6 +323,50 @@ describe('ContextMenu 组件', () => {
     w.findAll('.ctx-item')[1].element.click();
     expect(w.emitted('select')[before]).toEqual(['merge']);
   });
+
+  it('多列菜单：{ column: true } 换列、每项带图标、无图标保留空位、键盘按列优先顺序移动', async () => {
+    const items = [
+      { id: 'a', label: '剪切', icon: 'cut' },
+      { id: 'b', label: '复制', icon: 'copy' },
+      { separator: true },
+      { id: 'c', label: '粘贴', icon: 'paste' },
+      { column: true },
+      { id: 'd', label: '加粗', icon: 'bold', checked: true },
+      { id: 'e', label: '无图标' },
+    ];
+    const w = mountComp(ContextMenu, { props: { x: 100, y: 100, items } });
+    await nextTick();
+    const root = w.find('.ctx-menu');
+    expect(root.classes()).toContain('is-cols');
+    expect(w.findAll('.ctx-col')).toHaveLength(2);
+    expect(w.findAll('.ctx-col')[0].findAll('.ctx-item')).toHaveLength(3);
+    expect(w.findAll('.ctx-col')[1].findAll('.ctx-item')).toHaveLength(2);
+    expect(parseFloat(root.element.style.width)).toBe(459); // 2×224 + 列间距 11
+    expect(w.findAll('.ctx-item')[0].find('.ctx-icon svg').exists()).toBe(true);
+    expect(w.findAll('.ctx-item')[4].find('.ctx-icon').exists()).toBe(true);
+    expect(w.findAll('.ctx-item')[4].find('.ctx-icon svg').exists()).toBe(false);
+    expect(w.findAll('.ctx-item')[3].find('.ctx-check svg').exists()).toBe(true); // 勾选用图标，不依赖字体
+    expect(w.findAll('.ctx-item')[4].find('.ctx-check').exists()).toBe(false); // 非勾选类菜单项没有勾选位
+    // 键盘：Home 第一列首项 → End 第二列末项 → ↓ 回到首项
+    const key = (k) => root.element.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+    key('Home');
+    await nextTick();
+    expect(w.findAll('.ctx-item')[0].classes()).toContain('is-active');
+    key('End');
+    await nextTick();
+    expect(w.findAll('.ctx-item')[4].classes()).toContain('is-active');
+    key('ArrowDown');
+    await nextTick();
+    expect(w.findAll('.ctx-item')[0].classes()).toContain('is-active');
+    key('Enter');
+    await nextTick();
+    expect(w.emitted('select')[0]).toEqual(['a']);
+    // 单列菜单不加 is-cols
+    const single = mountComp(ContextMenu, { props: { x: 10, y: 10, items: [{ id: 'x', label: '单列', icon: 'copy' }] } });
+    await nextTick();
+    expect(single.find('.ctx-menu').classes()).not.toContain('is-cols');
+    expect(single.findAll('.ctx-col')).toHaveLength(1);
+  });
 });
 
 // =====================================================================
@@ -368,6 +412,11 @@ describe('Grid 单元格右键菜单', () => {
     expect(menuItem('加粗').getAttribute('aria-checked')).toBe('false');
     expect(menuItem('加粗').getAttribute('role')).toBe('menuitemcheckbox');
     expect(menuItem('设置单元格格式…')).toBeTruthy();
+    // 两列并排缩短菜单（原单列 790px 高）：24 项全部带图标
+    expect(menu.querySelectorAll('.ctx-col').length).toBe(2);
+    expect(menu.querySelectorAll('.ctx-item .ctx-icon svg').length).toBe(24);
+    expect(menu.querySelectorAll('.ctx-sep').length).toBe(6);
+    expect(menu.style.width).toBe('459px');
     // Esc 关闭菜单（焦点在菜单内）
     firePointer(menu, 'pointerdown');
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));

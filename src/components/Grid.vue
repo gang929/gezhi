@@ -1349,6 +1349,10 @@ let ctxSeq = 0;
 function sep() {
   return { separator: true };
 }
+// 多列菜单的换列标记（ContextMenu 会把后续项排到下一列）
+function colBreak() {
+  return { column: true };
+}
 
 function openCtx(kind, x, y, items) {
   ctxSeq += 1;
@@ -1377,38 +1381,39 @@ function activeStyleProp(prop) {
 }
 
 function cellMenuItems() {
+  // 两列并排：左列剪贴板 / 行列与单元格增删 / 清除，右列字形 / 单元格格式 / 排序筛选 / 数据验证 / 快速填充
   return [
-    { id: 'cut', label: '剪切', shortcut: 'Ctrl+X' },
-    { id: 'copy', label: '复制', shortcut: 'Ctrl+C' },
-    { id: 'paste', label: '粘贴', shortcut: 'Ctrl+V', disabled: !clip.data },
+    { id: 'cut', label: '剪切', icon: 'cut', shortcut: 'Ctrl+X' },
+    { id: 'copy', label: '复制', icon: 'copy', shortcut: 'Ctrl+C' },
+    { id: 'paste', label: '粘贴', icon: 'paste', shortcut: 'Ctrl+V', disabled: !clip.data },
     sep(),
-    { id: 'rowsAbove', label: '在上方插入行' },
-    { id: 'rowsBelow', label: '在下方插入行' },
-    { id: 'colsLeft', label: '在左侧插入列' },
-    { id: 'colsRight', label: '在右侧插入列' },
-    { id: 'rowsDelete', label: '删除行', danger: true },
-    { id: 'colsDelete', label: '删除列', danger: true },
-    { id: 'insCells', label: '插入单元格…' },
-    { id: 'delCells', label: '删除单元格…' },
+    { id: 'rowsAbove', label: '在上方插入行', icon: 'rowAbove' },
+    { id: 'rowsBelow', label: '在下方插入行', icon: 'rowBelow' },
+    { id: 'colsLeft', label: '在左侧插入列', icon: 'colLeft' },
+    { id: 'colsRight', label: '在右侧插入列', icon: 'colRight' },
+    { id: 'rowsDelete', label: '删除行', icon: 'rowDelete', danger: true },
+    { id: 'colsDelete', label: '删除列', icon: 'colDelete', danger: true },
+    { id: 'insCells', label: '插入单元格…', icon: 'cellsInsert' },
+    { id: 'delCells', label: '删除单元格…', icon: 'cellsDelete' },
     sep(),
-    { id: 'clear', label: '清除内容', shortcut: 'Delete' },
-    { id: 'clearFmt', label: '清除格式' },
+    { id: 'clear', label: '清除内容', icon: 'clearContent', shortcut: 'Delete' },
+    { id: 'clearFmt', label: '清除格式', icon: 'eraser' },
+    colBreak(),
+    { id: 'bold', label: '加粗', icon: 'bold', shortcut: 'Ctrl+B', checked: activeStyleProp('bold') },
+    { id: 'italic', label: '斜体', icon: 'italic', shortcut: 'Ctrl+I', checked: activeStyleProp('italic') },
+    { id: 'underline', label: '下划线', icon: 'underline', shortcut: 'Ctrl+U', checked: activeStyleProp('underline') },
     sep(),
-    { id: 'bold', label: '加粗', shortcut: 'Ctrl+B', checked: activeStyleProp('bold') },
-    { id: 'italic', label: '斜体', shortcut: 'Ctrl+I', checked: activeStyleProp('italic') },
-    { id: 'underline', label: '下划线', shortcut: 'Ctrl+U', checked: activeStyleProp('underline') },
+    { id: 'format', label: '设置单元格格式…', icon: 'formatCells', shortcut: 'Ctrl+1' },
     sep(),
-    { id: 'format', label: '设置单元格格式…', shortcut: 'Ctrl+1' },
+    { id: 'sortAsc', label: '升序排序', icon: 'sortAsc' },
+    { id: 'sortDesc', label: '降序排序', icon: 'sortDesc' },
+    { id: 'sortDialog', label: '自定义排序…', icon: 'sortDialog' },
+    { id: 'autoFilter', label: state.filter ? '清除筛选' : '开启自动筛选', icon: state.filter ? 'filterOff' : 'filter', shortcut: 'Ctrl+Shift+L' },
+    { id: 'advFilter', label: '高级筛选…', icon: 'advFilter' },
     sep(),
-    { id: 'sortAsc', label: '升序排序' },
-    { id: 'sortDesc', label: '降序排序' },
-    { id: 'sortDialog', label: '自定义排序…' },
-    { id: 'autoFilter', label: state.filter ? '清除筛选' : '开启自动筛选', shortcut: 'Ctrl+Shift+L' },
-    { id: 'advFilter', label: '高级筛选…' },
+    { id: 'validation', label: '数据验证…', icon: 'validation' },
     sep(),
-    { id: 'validation', label: '数据验证…' },
-    sep(),
-    { id: 'flashFill', label: '快速填充', shortcut: 'Ctrl+E' },
+    { id: 'flashFill', label: '快速填充', icon: 'flash', shortcut: 'Ctrl+E' },
   ];
 }
 
@@ -1451,13 +1456,13 @@ function onRowHeadContext(r, e) {
   }
   const pt = eventPoint(e);
   openCtx('row', pt.x, pt.y, [
-    { id: 'rowsAbove', label: '在上方插入行' },
-    { id: 'rowsBelow', label: '在下方插入行' },
-    { id: 'rowsDelete', label: '删除行', danger: true },
+    { id: 'rowsAbove', label: '在上方插入行', icon: 'rowAbove' },
+    { id: 'rowsBelow', label: '在下方插入行', icon: 'rowBelow' },
+    { id: 'rowsDelete', label: '删除行', icon: 'rowDelete', danger: true },
     sep(),
-    { id: 'hideRows', label: '隐藏行' },
-    { id: 'unhideRows', label: '取消隐藏行' },
-    { id: 'autoFitRows', label: '自动调整行高' },
+    { id: 'hideRows', label: '隐藏行', icon: 'rowHide' },
+    { id: 'unhideRows', label: '取消隐藏行', icon: 'rowUnhide' },
+    { id: 'autoFitRows', label: '自动调整行高', icon: 'rowAutofit' },
   ]);
 }
 
@@ -1472,14 +1477,14 @@ function onColHeadContext(c, e) {
   }
   const pt = eventPoint(e);
   openCtx('col', pt.x, pt.y, [
-    { id: 'colsLeft', label: '在左侧插入列' },
-    { id: 'colsRight', label: '在右侧插入列' },
-    { id: 'colsDelete', label: '删除列', danger: true },
+    { id: 'colsLeft', label: '在左侧插入列', icon: 'colLeft' },
+    { id: 'colsRight', label: '在右侧插入列', icon: 'colRight' },
+    { id: 'colsDelete', label: '删除列', icon: 'colDelete', danger: true },
     sep(),
-    { id: 'hideCols', label: '隐藏列' },
-    { id: 'unhideCols', label: '取消隐藏列' },
-    { id: 'autoFitCols', label: '自动调整列宽' },
-    { id: 'resetColW', label: '标准列宽' },
+    { id: 'hideCols', label: '隐藏列', icon: 'colHide' },
+    { id: 'unhideCols', label: '取消隐藏列', icon: 'colUnhide' },
+    { id: 'autoFitCols', label: '自动调整列宽', icon: 'colAutofit' },
+    { id: 'resetColW', label: '标准列宽', icon: 'ruler' },
   ]);
 }
 

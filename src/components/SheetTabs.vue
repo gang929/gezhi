@@ -79,9 +79,9 @@ function onTabContext(s, e) {
     x,
     y,
     items: [
-      { id: 'rename', label: '重命名' },
-      { id: 'add', label: '新增工作表', disabled: state.sheets.length >= MAX_SHEETS },
-      { id: 'delete', label: '删除工作表', danger: true, disabled: state.sheets.length <= 1 },
+      { id: 'rename', label: '重命名', icon: 'sheetRename' },
+      { id: 'add', label: '新增工作表', icon: 'sheetAdd', disabled: state.sheets.length >= MAX_SHEETS },
+      { id: 'delete', label: '删除工作表', icon: 'sheetDelete', danger: true, disabled: state.sheets.length <= 1 },
     ],
   };
 }
