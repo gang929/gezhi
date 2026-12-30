@@ -1307,7 +1307,7 @@ describe('store：find 不进入存档与撤销快照；resetTransient / initWor
     S.setFindOption('caseSensitive', true);
     S.flushSave();
     let payload = JSON.parse(storage.getItem(KEY));
-    expect(Object.keys(payload).sort()).toEqual(['activeSheetId', 'customLists', 'defaultFont', 'sheets', 'title', 'updatedAt', 'version']);
+    expect(Object.keys(payload).sort()).toEqual(['activeSheetId', 'calc', 'customLists', 'defaultFont', 'names', 'sheets', 'title', 'updatedAt', 'version']);
     expect(JSON.stringify(payload)).not.toContain('秘密查询词');
     expect(JSON.stringify(payload)).not.toContain('秘密替换词');
     expect(JSON.stringify(payload)).not.toContain('caseSensitive');
