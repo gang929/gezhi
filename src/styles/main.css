@@ -241,7 +241,7 @@ button {
 .toolbar .ribbon-group {
   display: flex;
   flex: none;
-  padding: 0 7px;
+  padding: 0 5px;
   border-right: 1px solid var(--line);
 }
 
@@ -317,7 +317,7 @@ button {
   gap: 4px;
   min-width: 0;
   height: 28px;
-  padding: 0 6px 0 7px;
+  padding: 0 4px 0 5px;
   border-color: transparent;
   border-radius: 4px;
   background: transparent;
@@ -1200,7 +1200,8 @@ body.is-resizing-row * {
   color: var(--accent);
 }
 
-.tb-layout-ico {
+/* 下拉面板菜单项前的 18px 图标槽（布局 / 排序与筛选 / 数据整理面板共用） */
+.tb-menu-ico {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1216,8 +1217,12 @@ body.is-resizing-row * {
   padding: 0 10px 0 6px;
 }
 
-.tb-layout-panel .fmt-item:hover .tb-layout-ico {
+.fmt-item:hover .tb-menu-ico {
   color: var(--ink);
+}
+
+.fmt-item.is-on .tb-menu-ico {
+  color: var(--accent);
 }
 
 /* 单元格边框面板（Excel 风格：线型 / 颜色两行 + 3×3 边框图标预设 + 底部操作） */

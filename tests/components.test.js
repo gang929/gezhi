@@ -375,8 +375,32 @@ describe('组件：工具栏', () => {
     expect(iconOf('button[title="填充颜色"]')).toBe('bucket');
     expect(iconOf('.tb-border-btn')).toBe('borders');
     // 图标定义缺失时 <Icon> 会渲染成空白：逐个校验图标库里有对应路径
-    for (const name of ['formatPainter', 'merge', 'bucket', 'borders']) {
+    for (const name of ['formatPainter', 'merge', 'bucket', 'borders', 'sliders', 'numberFmt', 'sortAsc', 'validation', 'dataClean', 'dedupe', 'textToCols', 'series']) {
       expect(iconPaths[name], `icons.js 缺少 ${name}`).toBeTruthy();
+    }
+    // 格式刷图标缩到 16（32 视窗内容约 13px），与其它 18px 线性图标的可视高度一致
+    expect(wrapper.find('.tb-format-painter').findComponent(Icon).props('size')).toBe(16);
+    expect(wrapper.find('.tb-format-painter').findComponent(Icon).props('viewBox')).toBe('0 0 32 32');
+    // 文字按钮也带图标：布局 / 数字格式 / 排序筛选 / 数据验证 / 数据整理
+    for (const sel of ['.tb-layout-btn', '.tb-dv-btn', '.tb-sort-btn', '.tb-clean-btn', 'button[aria-haspopup="listbox"]']) {
+      expect(wrapper.find(sel).find('svg').exists(), `${sel} 缺少图标`).toBe(true);
+    }
+    // 排序与筛选 / 数据整理下拉面板：菜单项都带图标槽
+    await wrapper.find('.tb-sort-btn').trigger('click');
+    await nextTick();
+    let panel = wrapper.find('.tb-sort-panel');
+    expect(panel.findAll('.fmt-item')).toHaveLength(5);
+    expect(panel.findAll('.fmt-item .tb-menu-ico svg')).toHaveLength(5);
+    expect(panel.find('.tb-auto-filter .tb-menu-ico').findComponent(Icon).props('name')).toBe('filter');
+    await wrapper.find('.tb-sort-btn').trigger('click');
+    await nextTick();
+    await wrapper.find('.tb-clean-btn').trigger('click');
+    await nextTick();
+    panel = wrapper.find('.tb-clean-panel');
+    expect(panel.findAll('.fmt-item')).toHaveLength(6);
+    expect(panel.findAll('.fmt-item .tb-menu-ico svg')).toHaveLength(6);
+    for (const [sel, name] of [['.tb-dup-btn', 'dedupe'], ['.tb-t2c-btn', 'textToCols'], ['.tb-flash-btn', 'flash'], ['.tb-series-btn', 'series'], ['.tb-ins-cells-btn', 'cellsInsert'], ['.tb-del-cells-btn', 'cellsDelete']]) {
+      expect(panel.find(`${sel} .tb-menu-ico`).findComponent(Icon).props('name'), sel).toBe(name);
     }
   });
 

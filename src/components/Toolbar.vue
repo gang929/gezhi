@@ -649,7 +649,7 @@ watch(activeKey, () => {
         @mousedown.prevent
         @click="doFormatPainter($event)"
       >
-        <Icon name="formatPainter" :size="20" view-box="0 0 32 32" />
+        <Icon name="formatPainter" :size="16" view-box="0 0 32 32" />
       </button>
 
       <!-- 清除格式：紧跟格式刷（复制格式 → 清除格式） -->
@@ -962,6 +962,7 @@ watch(activeKey, () => {
           @mousedown.prevent
           @click="togglePanel('layout')"
         >
+          <Icon name="sliders" :size="16" />
           <span>布局</span>
           <Icon name="chevronDown" :size="14" :stroke="2" />
         </button>
@@ -1023,15 +1024,15 @@ watch(activeKey, () => {
             <button type="button" class="tb-layout-apply tb-row-h-apply" @mousedown.prevent @click="applyRowH">应用</button>
           </div>
           <button type="button" class="fmt-item tb-row-autofit" @mousedown.prevent @click="doAutoFitRows">
-            <span class="tb-layout-ico"><Icon name="rowAutofit" :size="16" /></span>
+            <span class="tb-menu-ico"><Icon name="rowAutofit" :size="16" /></span>
             <span class="flex-1 text-left">自动行高</span>
           </button>
           <button type="button" class="fmt-item tb-row-hide" @mousedown.prevent @click="doHideRows">
-            <span class="tb-layout-ico"><Icon name="rowHide" :size="16" /></span>
+            <span class="tb-menu-ico"><Icon name="rowHide" :size="16" /></span>
             <span class="flex-1 text-left">隐藏行</span>
           </button>
           <button type="button" class="fmt-item tb-row-unhide" @mousedown.prevent @click="doUnhideRows">
-            <span class="tb-layout-ico"><Icon name="rowUnhide" :size="16" /></span>
+            <span class="tb-menu-ico"><Icon name="rowUnhide" :size="16" /></span>
             <span class="flex-1 text-left">取消隐藏行</span>
           </button>
           <div class="tb-panel-rule" aria-hidden="true"></div>
@@ -1041,19 +1042,19 @@ watch(activeKey, () => {
             <button type="button" class="tb-layout-apply tb-col-w-apply" @mousedown.prevent @click="applyColW">应用</button>
           </div>
           <button type="button" class="fmt-item tb-col-autofit" @mousedown.prevent @click="doAutoFitCols">
-            <span class="tb-layout-ico"><Icon name="colAutofit" :size="16" /></span>
+            <span class="tb-menu-ico"><Icon name="colAutofit" :size="16" /></span>
             <span class="flex-1 text-left">自动列宽</span>
           </button>
           <button type="button" class="fmt-item tb-col-reset" @mousedown.prevent @click="doResetColW">
-            <span class="tb-layout-ico"><Icon name="ruler" :size="16" /></span>
+            <span class="tb-menu-ico"><Icon name="ruler" :size="16" /></span>
             <span class="flex-1 text-left">标准列宽</span>
           </button>
           <button type="button" class="fmt-item tb-col-hide" @mousedown.prevent @click="doHideCols">
-            <span class="tb-layout-ico"><Icon name="colHide" :size="16" /></span>
+            <span class="tb-menu-ico"><Icon name="colHide" :size="16" /></span>
             <span class="flex-1 text-left">隐藏列</span>
           </button>
           <button type="button" class="fmt-item tb-col-unhide" @mousedown.prevent @click="doUnhideCols">
-            <span class="tb-layout-ico"><Icon name="colUnhide" :size="16" /></span>
+            <span class="tb-menu-ico"><Icon name="colUnhide" :size="16" /></span>
             <span class="flex-1 text-left">取消隐藏列</span>
           </button>
         </div>
@@ -1104,6 +1105,7 @@ watch(activeKey, () => {
           @mousedown.prevent
           @click="togglePanel('fmt')"
         >
+          <Icon name="numberFmt" :size="16" />
           <span>{{ fmtLabel(fmt) }}</span>
           <Icon name="chevronDown" :size="14" :stroke="2" />
         </button>
@@ -1350,25 +1352,31 @@ watch(activeKey, () => {
           @mousedown.prevent
           @click="togglePanel('sort')"
         >
+          <Icon name="sortAsc" :size="16" />
           <span>排序筛选</span>
           <Icon name="chevronDown" :size="14" :stroke="2" />
         </button>
         <div v-if="openPanel === 'sort'" class="tb-panel tb-sort-panel min-w-240px" role="group" aria-label="排序与筛选">
           <button type="button" class="fmt-item tb-sort-asc" @mousedown.prevent @click="doSort('asc')">
+            <span class="tb-menu-ico"><Icon name="sortAsc" :size="16" /></span>
             <span class="flex-1 text-left">升序排序</span>
           </button>
           <button type="button" class="fmt-item tb-sort-desc" @mousedown.prevent @click="doSort('desc')">
+            <span class="tb-menu-ico"><Icon name="sortDesc" :size="16" /></span>
             <span class="flex-1 text-left">降序排序</span>
           </button>
           <button type="button" class="fmt-item tb-sort-custom" @mousedown.prevent @click="doOpenSortDialog">
+            <span class="tb-menu-ico"><Icon name="sortDialog" :size="16" /></span>
             <span class="flex-1 text-left">自定义排序…</span>
           </button>
           <div class="tb-panel-rule" aria-hidden="true"></div>
           <button type="button" class="fmt-item tb-auto-filter" :class="{ 'is-on': hasFilter }" @mousedown.prevent @click="doToggleFilter">
+            <span class="tb-menu-ico"><Icon :name="hasFilter ? 'filterOff' : 'filter'" :size="16" /></span>
             <span class="flex-1 text-left">{{ hasFilter ? '清除筛选' : '开启自动筛选' }}</span>
             <span class="text-12px text-muted">Ctrl+Shift+L</span>
           </button>
           <button type="button" class="fmt-item tb-adv-filter" @mousedown.prevent @click="doOpenAdvFilter">
+            <span class="tb-menu-ico"><Icon name="advFilter" :size="16" /></span>
             <span class="flex-1 text-left">高级筛选…</span>
           </button>
         </div>
@@ -1399,7 +1407,7 @@ watch(activeKey, () => {
         aria-label="数据验证"
         @mousedown.prevent
         @click="doOpenDataValidation"
-      ><span>数据验证</span></button>
+      ><Icon name="validation" :size="16" /><span>数据验证</span></button>
 
       <!-- 数据整理：删除重复项 / 分列 / 快速填充 / 序列 / 插入删除单元格 -->
       <div class="relative">
@@ -1414,28 +1422,35 @@ watch(activeKey, () => {
           @mousedown.prevent
           @click="togglePanel('clean')"
         >
+          <Icon name="dataClean" :size="16" />
           <span>数据整理</span>
           <Icon name="chevronDown" :size="14" :stroke="2" />
         </button>
         <div v-if="openPanel === 'clean'" class="tb-panel tb-clean-panel min-w-240px" role="group" aria-label="数据整理">
           <button type="button" class="fmt-item tb-dup-btn" @mousedown.prevent @click="doOpenDup">
+            <span class="tb-menu-ico"><Icon name="dedupe" :size="16" /></span>
             <span class="flex-1 text-left">删除重复项…</span>
           </button>
           <button type="button" class="fmt-item tb-t2c-btn" @mousedown.prevent @click="doOpenT2C">
+            <span class="tb-menu-ico"><Icon name="textToCols" :size="16" /></span>
             <span class="flex-1 text-left">分列…</span>
           </button>
           <button type="button" class="fmt-item tb-flash-btn" @mousedown.prevent @click="doFlashFill">
+            <span class="tb-menu-ico"><Icon name="flash" :size="16" /></span>
             <span class="flex-1 text-left">快速填充</span>
             <span class="text-12px text-muted">Ctrl+E</span>
           </button>
           <button type="button" class="fmt-item tb-series-btn" @mousedown.prevent @click="doOpenSeries">
+            <span class="tb-menu-ico"><Icon name="series" :size="16" /></span>
             <span class="flex-1 text-left">序列…</span>
           </button>
           <div class="tb-panel-rule" aria-hidden="true"></div>
           <button type="button" class="fmt-item tb-ins-cells-btn" @mousedown.prevent @click="doOpenCellsDialog('insert')">
+            <span class="tb-menu-ico"><Icon name="cellsInsert" :size="16" /></span>
             <span class="flex-1 text-left">插入单元格…</span>
           </button>
           <button type="button" class="fmt-item tb-del-cells-btn" @mousedown.prevent @click="doOpenCellsDialog('delete')">
+            <span class="tb-menu-ico"><Icon name="cellsDelete" :size="16" /></span>
             <span class="flex-1 text-left">删除单元格…</span>
           </button>
         </div>

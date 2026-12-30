@@ -81,4 +81,11 @@ export const iconPaths = {
   sheetRename: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="m13 19 1-3.5 4-4 2.5 2.5-4 4z"/>',
   sheetAdd: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M12 12.5v5M9.5 15h5"/>',
   sheetDelete: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="m9.5 13 5 4M14.5 13l-5 4"/>',
+  // 工具栏文字按钮与下拉菜单图标
+  sliders: '<path d="M4 7h8M16 7h4M4 12h2M10 12h10M4 17h10M18 17h2"/><circle cx="14" cy="7" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="17" r="2"/>',
+  numberFmt: '<path d="M9.5 4 7.5 20M16.5 4l-2 16M4.5 9h15M4 15h15"/>',
+  dataClean: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9.5h18M9 9.5V20"/><path d="m11.5 14.8 2 2 4-4.5"/>',
+  dedupe: '<rect x="7" y="7" width="12" height="12" rx="2"/><path d="M4 9V6a2 2 0 0 1 2-2h9"/><path d="m11 13 4 4M15 13l-4 4"/>',
+  textToCols: '<path d="M12 3v18" stroke-dasharray="2 2"/><path d="M8 8 4 12l4 4M16 8l4 4-4 4"/>',
+  series: '<rect x="3" y="4" width="5" height="5" rx="1"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><rect x="16" y="15" width="5" height="5" rx="1"/>',
 };
