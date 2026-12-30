@@ -8,7 +8,6 @@ import {
   findStatus,
   findHits,
   findResults,
-  findAlt,
   canFind,
   canReplace,
   setFindQuery,
@@ -27,7 +26,6 @@ import {
   clearFindHistory,
   toggleFindList,
   toggleFindHistory,
-  useFindAlt,
 } from '../stores/workbook.js';
 import { colName } from '../core/utils.js';
 import Icon from './Icon.vue';
@@ -42,8 +40,6 @@ const CONTENT_TEXT = {
   formulas: '仅公式原文（以 = 开头）',
   results: '公式与数值的显示结果',
 };
-// 当前内容类型下 0 命中时，提示其他内容类型里的命中数（点击切换）
-const ALT_TEXT = { results: '结果内容', formulas: '公式原文', values: '值' };
 const scopeText = computed(() => {
   let scope = SCOPE_TEXT[find.scope] || SCOPE_TEXT.sheet;
   if (find.scope === 'selection' && find.range) {
@@ -182,35 +178,33 @@ watch(
 
       <p class="find-status" role="status" aria-live="polite" aria-atomic="true">{{ findStatus }}</p>
 
-      <button
-        v-if="findAlt"
-        type="button"
-        class="find-btn find-alt"
-        :title="`当前「内容」类型下没有匹配，「${ALT_TEXT[findAlt.content]}」里有 ${findAlt.count} 个，点击切换并定位第一个`"
-        @click="useFindAlt()"
-      >
-        <Icon name="search" :size="14" :stroke="2" />
-        <span>{{ ALT_TEXT[findAlt.content] }}中有 {{ findAlt.count }} 个匹配，点击定位</span>
-      </button>
-
-      <div class="find-options" role="group" aria-label="查找选项">
-        <label class="find-check">
-          <input type="checkbox" class="find-case" :checked="find.caseSensitive" @change="setFindOption('caseSensitive', $event.target.checked)" />
-          <span>区分大小写</span>
-        </label>
-        <label class="find-check">
-          <input type="checkbox" class="find-whole" :checked="find.wholeCell" @change="setFindOption('wholeCell', $event.target.checked)" />
-          <span>匹配整个单元格内容</span>
-        </label>
-      </div>
-
       <button type="button" class="find-btn find-close" aria-label="关闭查找栏" title="关闭查找栏（Esc）" @click="closeFind()">
         <Icon name="close" :size="16" />
       </button>
     </div>
 
+    <div v-if="find.mode === 'replace'" class="find-row find-row-replace">
+      <input
+        id="find-replace"
+        ref="replaceEl"
+        class="find-input find-replace-input"
+        type="text"
+        aria-label="替换为"
+        placeholder="替换为"
+        :value="find.replacement"
+        autocomplete="off"
+        spellcheck="false"
+        @input="setFindReplacement($event.target.value)"
+        @keydown="onReplaceKey"
+      />
+      <div class="find-actions find-actions-replace">
+        <button type="button" class="find-btn find-replace-one" :disabled="!canReplace" @click="replaceCurrent()">替换</button>
+        <button type="button" class="find-btn find-replace-all" :disabled="!canReplace" @click="replaceAllMatches()">全部替换</button>
+      </div>
+    </div>
+
     <div class="find-row find-row-tools">
-      <div class="find-patterns" role="group" aria-label="匹配模式">
+      <div class="find-group find-patterns" role="group" aria-label="匹配模式">
         <button
           type="button"
           class="find-chip find-wildcard"
@@ -233,64 +227,59 @@ watch(
         </button>
       </div>
 
-      <label class="find-select-wrap">
-        <span class="find-select-label">范围</span>
-        <select class="find-select find-scope-select" aria-label="查找范围" :value="find.scope" @change="setFindScope($event.target.value)">
-          <option value="sheet">当前工作表</option>
-          <option value="selection">所选范围</option>
-          <option value="workbook">整个工作簿</option>
-        </select>
-      </label>
+      <div class="find-group find-options" role="group" aria-label="查找选项">
+        <label class="find-check">
+          <input type="checkbox" class="find-case" :checked="find.caseSensitive" @change="setFindOption('caseSensitive', $event.target.checked)" />
+          <span>区分大小写</span>
+        </label>
+        <label class="find-check">
+          <input type="checkbox" class="find-whole" :checked="find.wholeCell" @change="setFindOption('wholeCell', $event.target.checked)" />
+          <span>匹配整个单元格内容</span>
+        </label>
+      </div>
 
-      <label class="find-select-wrap">
-        <span class="find-select-label">内容</span>
-        <select class="find-select find-content-select" aria-label="查找内容类型" :value="find.content" @change="setFindContent($event.target.value)">
-          <option value="values">值（常量原文）</option>
-          <option value="formulas">公式原文</option>
-          <option value="results">结果内容</option>
-        </select>
-      </label>
+      <div class="find-group find-selects">
+        <label class="find-select-wrap">
+          <span class="find-select-label">范围</span>
+          <select class="find-select find-scope-select" aria-label="查找范围" :value="find.scope" @change="setFindScope($event.target.value)">
+            <option value="sheet">当前工作表</option>
+            <option value="selection">所选范围</option>
+            <option value="workbook">整个工作簿</option>
+          </select>
+        </label>
 
-      <button
-        type="button"
-        class="find-btn find-list-toggle"
-        :class="{ 'is-on': find.showList }"
-        :aria-expanded="find.showList ? 'true' : 'false'"
-        title="展开 / 收起查找结果列表"
-        @click="toggleFindList()"
-      >
-        结果列表<span v-if="findHits.length" class="find-count">{{ findHits.length }}</span>
-      </button>
+        <label class="find-select-wrap">
+          <span class="find-select-label">内容</span>
+          <select class="find-select find-content-select" aria-label="查找内容类型" :value="find.content" @change="setFindContent($event.target.value)">
+            <option value="values">值（常量原文）</option>
+            <option value="formulas">公式原文</option>
+            <option value="results">结果内容</option>
+          </select>
+        </label>
+      </div>
 
-      <button
-        type="button"
-        class="find-btn find-history-toggle"
-        :class="{ 'is-on': find.showHistory }"
-        :aria-expanded="find.showHistory ? 'true' : 'false'"
-        title="展开 / 收起查找历史"
-        @click="toggleFindHistory()"
-      >
-        历史<span v-if="find.history.length" class="find-count">{{ find.history.length }}</span>
-      </button>
-    </div>
+      <div class="find-group find-views">
+        <button
+          type="button"
+          class="find-btn find-list-toggle"
+          :class="{ 'is-on': find.showList }"
+          :aria-expanded="find.showList ? 'true' : 'false'"
+          title="展开 / 收起查找结果列表"
+          @click="toggleFindList()"
+        >
+          结果列表<span v-if="findHits.length" class="find-count">{{ findHits.length }}</span>
+        </button>
 
-    <div v-if="find.mode === 'replace'" class="find-row find-row-replace">
-      <input
-        id="find-replace"
-        ref="replaceEl"
-        class="find-input find-replace-input"
-        type="text"
-        aria-label="替换为"
-        placeholder="替换为"
-        :value="find.replacement"
-        autocomplete="off"
-        spellcheck="false"
-        @input="setFindReplacement($event.target.value)"
-        @keydown="onReplaceKey"
-      />
-      <div class="find-actions find-actions-replace">
-        <button type="button" class="find-btn find-replace-one" :disabled="!canReplace" @click="replaceCurrent()">替换</button>
-        <button type="button" class="find-btn find-replace-all" :disabled="!canReplace" @click="replaceAllMatches()">全部替换</button>
+        <button
+          type="button"
+          class="find-btn find-history-toggle"
+          :class="{ 'is-on': find.showHistory }"
+          :aria-expanded="find.showHistory ? 'true' : 'false'"
+          title="展开 / 收起查找历史"
+          @click="toggleFindHistory()"
+        >
+          历史<span v-if="find.history.length" class="find-count">{{ find.history.length }}</span>
+        </button>
       </div>
     </div>
 

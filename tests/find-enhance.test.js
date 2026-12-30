@@ -156,38 +156,32 @@ describe('查找增强：store 模式、范围、内容、跨表与历史', () =
     expect(S.findResults.value.items[0]).toMatchObject({ address: 'B1', text: '20' });
   });
 
-  it('默认「值」查不到公式结果时提示其他内容类型（findAlt），useFindAlt 一键切换并定位', async () => {
+  it('内容切到「结果内容」可查公式计算结果（含底层数值），切到「公式原文」可查公式文本', async () => {
     const { S } = await loadStore();
     S.setRaw(0, 0, '2');
     S.setRaw(0, 1, '=A1*10');
     S.openFind('find');
     S.setFindQuery('20');
-    expect(S.findHits.value).toEqual([]);
-    expect(S.findAlt.value).toEqual({ content: 'results', count: 1 });
-    expect(S.findAltHits.value.map((h) => h.key)).toEqual(['B1']); // 网格虚框预览用
-    expect(S.useFindAlt()).toBe(true);
-    expect(S.find.content).toBe('results');
+    expect(S.findHits.value).toEqual([]); // 默认「值」只查常量原文，不会自动切换内容类型
+    expect(S.findStep(1)).toBe(false);
+    expect(S.find.content).toBe('values');
+    // 手动切到「结果内容」：B1 显示 20，搜 20 命中，回车定位到第一个匹配
+    expect(S.setFindContent('results')).toBe(true);
     expect(S.findHits.value.map((h) => h.key)).toEqual(['B1']);
-    expect(S.findAlt.value).toBe(null);
-    expect(S.findIndex.value).toBe(0); // 已定位到第一个匹配
-    // 结果内容也能用底层数值查到：B1 显示 20，搜 20 命中；搜不存在的词不提示
+    expect(S.findStep(1)).toBe(true);
+    expect(S.findIndex.value).toBe(0);
+    // 结果内容也能用底层数值查到；查看单个命中时每次「下一个」都还在该格
     S.setFindQuery('2');
     expect(S.findHits.value.map((h) => h.key)).toContain('B1');
     S.setFindQuery('不存在');
-    expect(S.findAlt.value).toBe(null);
-    // 值是常量、命中只在公式原文时提示切到「公式原文」
+    expect(S.findHits.value).toEqual([]);
+    // 常量原文命中不到公式文本，切到「公式原文」后命中
     S.setFindContent('values');
     S.setFindQuery('A1*10');
     expect(S.findHits.value).toEqual([]);
-    expect(S.findAlt.value).toEqual({ content: 'formulas', count: 1 });
-    expect(S.findAltHits.value.map((h) => h.key)).toEqual(['B1']);
-    expect(S.findStatus.value).toBe('未找到匹配项'); // 状态文案不受提示影响
-    // 直接按回车 / 点下一个：当前内容 0 命中但其他内容类型有匹配时，自动切过去并定位
-    expect(S.findStep(1)).toBe(true);
-    expect(S.find.content).toBe('formulas');
+    expect(S.findStatus.value).toBe('未找到匹配项');
+    expect(S.setFindContent('formulas')).toBe(true);
     expect(S.findHits.value.map((h) => h.key)).toEqual(['B1']);
-    expect(S.findIndex.value).toBe(0);
-    expect(S.findAltHits.value).toEqual([]);
   });
 
   it('整个工作簿：命中带表名、findStep 自动切表、全部替换跨表一步撤销、结果列表摘要', async () => {

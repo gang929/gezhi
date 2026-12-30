@@ -4766,7 +4766,7 @@ function contentStamp() {
 // - sheet：只扫当前表，命中项保持 { key, r, c, count }（首版形状不变）；
 // - selection：在 sheet 基础上按 captureFindRange() 的固定矩形过滤（切到别的表则无命中）；
 // - workbook：按工作表顺序扫描全部表，命中项附加 sheetId / sheetName。
-// 按指定内容类型扫描（findHits 与 findAlt 共用）：范围、选区过滤与命中形状完全一致。
+// 按指定内容类型扫描（范围、选区过滤与命中形状统一）：findHits 与旧版的其他类型提示共用过。
 function scanFindContent(content) {
   if (find.query === '') return [];
   const o = { ...findOpts(), content };
@@ -4791,30 +4791,6 @@ function scanFindContent(content) {
 }
 
 export const findHits = computed(() => scanFindContent(find.content));
-
-// 当前「内容」类型下没有命中时，依次看另外两种内容类型能否找到（结果内容优先）：
-// 返回 { content, hits } 或 null；只有真正 0 命中时才扫描其他类型。
-const findAltScan = computed(() => {
-  if (find.query === '' || findHits.value.length > 0) return null;
-  for (const content of ['results', 'formulas', 'values']) {
-    if (content === find.content) continue;
-    const hits = scanFindContent(content);
-    if (hits.length > 0) return { content, hits };
-  }
-  return null;
-});
-
-// 其他内容类型里的命中格：既用于查找栏提示（findAlt），也用于网格虚框预览（findAltHits）。
-export const findAltHits = computed(() => {
-  const scan = findAltScan.value;
-  return scan ? scan.hits : [];
-});
-
-// 供查找栏提示：{ content, count } 或 null。
-export const findAlt = computed(() => {
-  const scan = findAltScan.value;
-  return scan ? { content: scan.content, count: scan.hits.length } : null;
-});
 
 // 当前游标在 findHits 里的下标；-1 表示未定位或活动单元格不是命中格
 export const findIndex = computed(() => {
@@ -5032,16 +5008,6 @@ export function setFindContent(content) {
   return true;
 }
 
-// 点击查找栏「其他内容类型里有 N 个匹配」提示：切到该内容类型，定位到第一个命中，焦点回到查找框。
-export function useFindAlt() {
-  const alt = findAlt.value;
-  if (!alt) return false;
-  setFindContent(alt.content);
-  findStep(1);
-  requestFindFocus('query');
-  return true;
-}
-
 // ---------- 查找历史（仅内存，去重，最多 10 条，最新在前） ----------
 export function recordFindHistory(text) {
   const q = text === undefined ? find.query : text === null ? '' : String(text);
@@ -5101,14 +5067,7 @@ function focusFindHit(hit) {
 // 纯定位只改选区、滚动与活动工作表，不调用 transact（不记历史、不保存、不改 updatedAt）。
 export function findStep(dir) {
   if (find.query !== '') recordFindHistory();
-  // 当前内容类型下没有命中、但其他内容类型里有：先切过去再定位（与查找栏提示按钮一致）
-  if (!canFind.value) {
-    const alt = findAlt.value;
-    if (!alt) return false;
-    setFindContent(alt.content);
-    findStep(dir);
-    return true;
-  }
+  if (!canFind.value) return false;
   if (ui.editing) commitEditing(0);
   const hits = findHits.value;
   const i = stepIndex(hits, { cursorIndex: findIndex.value, anchor: ui.anchor }, dir < 0 ? -1 : 1);

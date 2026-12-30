@@ -11,7 +11,6 @@ import {
   moveRange,
   find,
   findHits,
-  findAltHits,
   findIndex,
   mergeAt,
   mergeBounds,
@@ -566,16 +565,6 @@ const findCurrentKey = computed(() => {
   if (!h || (h.sheetId && h.sheetId !== state.activeSheetId)) return '';
   return h.key;
 });
-// 当前内容类型 0 命中、但其他内容类型里有匹配时，把这些格先画上虚框（查找栏提示出现时表格立即可见）
-const findAltKeys = computed(() => {
-  const set = new Set();
-  if (!find.open || findHits.value.length > 0) return set;
-  const sid = state.activeSheetId;
-  for (const h of findAltHits.value) {
-    if (!h.sheetId || h.sheetId === sid) set.add(h.key);
-  }
-  return set;
-});
 
 function cellClass(cell) {
   const st = cell.style || {};
@@ -602,7 +591,6 @@ function cellClass(cell) {
       'is-merged': cell.merged,
       'is-find-hit': findHitKeys.value.has(cell.key),
       'is-find-current': findCurrentKey.value === cell.key,
-      'is-find-alt-hit': findAltKeys.value.has(cell.key),
       'is-err-check': !!cell.errCheck,
     },
   ];

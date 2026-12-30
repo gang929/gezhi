@@ -2145,6 +2145,7 @@ body.is-resizing-row * {
   gap: 6px;
   min-width: 0;
   max-width: 100%;
+  position: relative;
   padding: 6px 12px;
   background: var(--paper);
   border-bottom: 1px solid var(--line-strong);
@@ -2159,6 +2160,22 @@ body.is-resizing-row * {
   align-items: center;
   gap: 6px 8px;
   min-width: 0;
+}
+
+/* 主行右侧给绝对定位的关闭按钮留出位置，避免状态文字被按钮压住 */
+.find-row-main {
+  padding-right: 38px;
+}
+
+/* 工具行里的子组：整组一起换行，不把同名控件拆散 */
+.find-group {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .find-input {
@@ -2291,9 +2308,15 @@ body.is-resizing-row * {
   border-color: var(--accent);
 }
 
+/* 关闭按钮固定在查找栏右上角，不随主行换行掉到下一行 */
 .find-close {
+  position: absolute;
+  top: 6px;
+  right: 12px;
+  z-index: 1;
   width: 32px;
   padding: 0;
+  background: var(--paper);
   color: var(--ink-2);
 }
 
@@ -2309,36 +2332,15 @@ body.is-resizing-row * {
   font-variant-numeric: tabular-nums;
 }
 
-/* 当前内容类型 0 命中时的提示按钮：切换「内容」类型并定位第一个匹配 */
-.find-btn.find-alt {
-  gap: 5px;
-  height: 28px;
-  padding: 0 10px;
-  border-color: var(--accent-2);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 12px;
-}
-
-.find-btn.find-alt:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
 .find-options {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: 4px 10px;
-  min-width: 0;
 }
 
 .find-check {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 32px; /* 触控目标与输入框 / 按钮一致，整段标签文字都可点 */
+  min-height: 28px; /* 与工具行的下拉、按钮同高，整段标签文字都可点 */
   padding: 0 2px;
   color: var(--ink-2);
   font-size: 12px;
@@ -2403,7 +2405,12 @@ body.is-resizing-row * {
   }
 
   .find-close {
-    margin-left: auto;
+    top: 6px;
+    right: 8px;
+  }
+
+  .find-views {
+    margin-left: 0;
   }
 }
 
@@ -2461,15 +2468,38 @@ body.is-resizing-row * {
   box-shadow: inset 0 0 0 3px #c2410c;
 }
 
-/* 当前「内容」类型 0 命中、但其他类型里有匹配：先画琥珀色虚框，提示可一键切换 */
-.cell.is-find-alt-hit {
-  outline: 2px dashed #f0b429;
-  outline-offset: -3px;
+/* 查找栏工具行：匹配模式、查找选项、范围 / 内容下拉、结果列表与历史。
+ * 各组作为整体参与换行（.find-group），组内控件同高 28px；最右侧的结果列表 / 历史靠右对齐。 */
+.find-row-tools {
+  gap: 6px 12px;
 }
 
-/* 查找栏增强行：模式按钮、范围 / 内容下拉、结果列表与历史 */
-.find-row-tools {
-  gap: 6px 8px;
+.find-row-tools .find-btn {
+  height: 28px;
+  padding: 0 9px;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.find-views {
+  margin-left: auto;
+}
+
+.find-select-wrap {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.find-select-label {
+  color: var(--ink-3);
 }
 
 .find-chip {
@@ -2523,6 +2553,15 @@ body.is-resizing-row * {
   font-family: inherit;
   font-size: 12px;
   cursor: pointer;
+}
+
+/* 固定最小宽度：切换范围 / 内容选项时控件宽度不跳动，整行布局稳定 */
+.find-scope-select {
+  min-width: 96px;
+}
+
+.find-content-select {
+  min-width: 122px;
 }
 
 .find-list-toggle.is-on,
@@ -2639,11 +2678,19 @@ body.is-resizing-row * {
 
 @media (max-width: 640px) {
   .find-row-tools {
-    gap: 6px;
+    gap: 6px 8px;
   }
 
   .find-select {
     flex: 1 1 120px;
+  }
+
+  .find-select-wrap {
+    flex: 1 1 auto;
+  }
+
+  .find-selects {
+    flex: 1 1 100%;
   }
 }
 
