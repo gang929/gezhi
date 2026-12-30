@@ -879,7 +879,7 @@ watch(activeKey, () => {
           </div>
           <div class="tb-panel-rule" aria-hidden="true"></div>
           <button type="button" class="swatch swatch-none" title="无填充" aria-label="无填充" @mousedown.prevent @click="pickColor('fill', null)">
-            <span class="swatch-none-glyph"><Icon name="close" :size="11" :stroke="2.6" /></span>
+            <span class="swatch-none-glyph" aria-hidden="true"></span>
             <span>无填充</span>
           </button>
         </div>
@@ -921,7 +921,7 @@ watch(activeKey, () => {
           </div>
           <div class="tb-panel-rule" aria-hidden="true"></div>
           <button type="button" class="swatch swatch-none" title="默认颜色" aria-label="默认文字颜色" @mousedown.prevent @click="pickColor('color', null)">
-            <span class="swatch-none-glyph"><Icon name="close" :size="11" :stroke="2.6" /></span>
+            <span class="swatch-none-glyph" aria-hidden="true"></span>
             <span>默认颜色</span>
           </button>
         </div>
