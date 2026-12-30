@@ -135,112 +135,162 @@ describe('冻结窗格：网格渲染与滚动', () => {
     expect(cellOf(w, 0, 0).exists()).toBe(true);
   });
 
-  it('冻结首行：首行单元格加 is-frozen；滚动后首行补偿滚动量，非冻结区从下方开始', async () => {
+  it('冻结首行：首行加 is-frozen / is-frozen-y 并粘性固定，滚动不改写其坐标，非冻结区从下方开始', async () => {
     const w = mountComp(Grid, { before: () => { S.addSheet('测试'); S.freezeRows(1); } });
     await settle();
     expect(w.findAll('.cell.is-frozen').length).toBeGreaterThan(0);
-    expect(cellOf(w, 0, 0).classes()).toContain('is-frozen');
+    const a1 = cellOf(w, 0, 0);
+    expect(a1.classes()).toEqual(expect.arrayContaining(['is-frozen', 'is-frozen-y']));
+    expect(a1.classes()).not.toContain('is-frozen-x');
     expect(cellOf(w, 1, 0).classes()).not.toContain('is-frozen');
-    // 首行在视口顶部（top=0），第 2 行紧贴其下（top=28）
-    const before = cellOf(w, 0, 0).element.style.top;
-    expect(before).toBe('0px');
+    // 首行只固定纵向：top 同时是吸附位置，margin-top 是内容坐标；横向不固定（不写 left）
+    expect(a1.element.style.top).toBe('0px');
+    expect(a1.element.style.marginTop).toBe('0px');
+    expect(a1.element.style.left).toBe('');
     expect(cellOf(w, 1, 0).element.style.top).toBe('28px');
-    // 行标题同理
+    // 行标题条在滚动容器外，仍用 is-frozen 标记冻结行
     expect(w.find('.row-head.is-frozen').exists()).toBe(true);
 
     scrollGrid(w, { top: 280 });
     await settle();
-    // 滚动 280px 后：冻结的首行补偿到视口顶部（内容坐标 280）
-    expect(cellOf(w, 0, 0).element.style.top).toBe('280px');
-    expect(cellOf(w, 0, 0).classes()).toContain('is-frozen');
+    // 粘性定位：滚动后 top / margin-top 不变，由浏览器把首行固定在视口顶部（不再按 view.top 补偿）
+    expect(a1.element.style.top).toBe('0px');
+    expect(a1.element.style.marginTop).toBe('0px');
+    expect(a1.classes()).toEqual(expect.arrayContaining(['is-frozen', 'is-frozen-y']));
     // 非冻结区从内容 y = 280 + 28 = 308 开始显示（第 11 行起，向上多画 2 行缓冲）
     expect(cellOf(w, 8, 0).exists()).toBe(false);
     expect(cellOf(w, 9, 0).exists()).toBe(true);
     expect(cellOf(w, 11, 0).exists()).toBe(true);
     expect(cellOf(w, 11, 0).classes()).not.toContain('is-frozen');
-    // 首行的行标题也补偿到视口顶部
+    // 行标题条仍按 view.top 平移，让第 1 行行号停在顶部
     const head0 = w.findAll('.row-head').find((h) => h.text() === '1');
     expect(head0.element.style.top).toBe('280px');
     expect(head0.classes()).toContain('is-frozen');
-    // 冻结分隔线出现在冻结区下沿（内容坐标 280 + 28 - 1）
+    // 冻结分隔线用粘性 top = 冻结区高度 - 1，不随滚动改写
     const line = w.find('.freeze-line-h');
     expect(line.exists()).toBe(true);
-    expect(line.element.style.top).toBe('307px');
+    expect(line.classes()).toEqual(expect.arrayContaining(['is-frozen', 'is-frozen-y']));
+    expect(line.element.style.top).toBe('27px');
+    expect(line.element.style.marginTop).toBe('27px');
   });
 
-  it('冻结首列：首列加 is-frozen；横向滚动后首列补偿 scrollLeft', async () => {
+  it('冻结首列：首列加 is-frozen / is-frozen-x 并粘性固定，横向滚动不改写其坐标', async () => {
     const w = mountComp(Grid, { before: () => { S.addSheet('测试'); S.freezeCols(1); } });
     await settle();
-    expect(cellOf(w, 0, 0).classes()).toContain('is-frozen');
+    const a1 = cellOf(w, 0, 0);
+    expect(a1.classes()).toEqual(expect.arrayContaining(['is-frozen', 'is-frozen-x']));
+    expect(a1.classes()).not.toContain('is-frozen-y');
     expect(cellOf(w, 0, 1).classes()).not.toContain('is-frozen');
-    expect(cellOf(w, 0, 0).element.style.left).toBe('0px');
+    // 首列只固定横向：left 同时是吸附位置，margin-left 是内容坐标；纵向不固定（不写 top）
+    expect(a1.element.style.left).toBe('0px');
+    expect(a1.element.style.marginLeft).toBe('0px');
+    expect(a1.element.style.top).toBe('');
 
     scrollGrid(w, { left: 200 });
     await settle();
-    expect(cellOf(w, 0, 0).element.style.left).toBe('200px');
-    expect(cellOf(w, 0, 0).classes()).toContain('is-frozen');
-    // 列标题冻结补偿
+    // 粘性定位：滚动后 left / margin-left 不变，由浏览器把首列固定在视口左侧（不再按 view.left 补偿）
+    expect(a1.element.style.left).toBe('0px');
+    expect(a1.element.style.marginLeft).toBe('0px');
+    expect(a1.classes()).toEqual(expect.arrayContaining(['is-frozen', 'is-frozen-x']));
+    // 列标题条在滚动容器外，仍按 view.left 平移，冻结列标题用 is-frozen 标记
     const headA = w.findAll('.col-head').find((h) => h.text().trim() === 'A');
     expect(headA.classes()).toContain('is-frozen');
     // 非冻结列从冻结列右侧开始：可见列中最左的非冻结列样式 left >= 96
     const nonFrozen = w.findAll('.col-head').filter((h) => !h.classes('is-frozen'));
     for (const h of nonFrozen) expect(parseFloat(h.element.style.left)).toBeGreaterThanOrEqual(96);
-    expect(w.find('.freeze-line-v').exists()).toBe(true);
+    const line = w.find('.freeze-line-v');
+    expect(line.exists()).toBe(true);
+    expect(line.classes()).toEqual(expect.arrayContaining(['is-frozen', 'is-frozen-x']));
+    expect(line.element.style.left).toBe('95px');
+    expect(line.element.style.marginLeft).toBe('95px');
   });
 
-  it('同时冻结行与列：冻结格为行列交叉区域，普通格位于其右下方', async () => {
+  it('同时冻结行与列：交叉格双轴粘性固定，冻结行带横向滚动、冻结列带纵向滚动', async () => {
     const w = mountComp(Grid, { before: () => { S.addSheet('测试'); S.freezeAt(1, 1); } });
     await settle();
-    // (0,0) 是冻结格，(0,1) 是冻结行里的普通列，(1,0) 是冻结列里的普通行
-    expect(cellOf(w, 0, 0).classes()).toContain('is-frozen');
-    expect(cellOf(w, 0, 1).classes()).toContain('is-frozen');
-    expect(cellOf(w, 1, 0).classes()).toContain('is-frozen');
+    // (0,0) 双轴冻结，(0,1) 只冻纵向，(1,0) 只冻横向，(1,1) 不冻结
+    expect(cellOf(w, 0, 0).classes()).toEqual(expect.arrayContaining(['is-frozen', 'is-frozen-x', 'is-frozen-y']));
+    expect(cellOf(w, 0, 1).classes()).toEqual(expect.arrayContaining(['is-frozen', 'is-frozen-y']));
+    expect(cellOf(w, 0, 1).classes()).not.toContain('is-frozen-x');
+    expect(cellOf(w, 1, 0).classes()).toEqual(expect.arrayContaining(['is-frozen', 'is-frozen-x']));
+    expect(cellOf(w, 1, 0).classes()).not.toContain('is-frozen-y');
     expect(cellOf(w, 1, 1).classes()).not.toContain('is-frozen');
 
     scrollGrid(w, { top: 140, left: 150 });
     await settle();
-    // 冻结的 (0,0) 同时补偿 top 与 left
-    expect(cellOf(w, 0, 0).element.style.top).toBe('140px');
-    expect(cellOf(w, 0, 0).element.style.left).toBe('150px');
-    // (0,1)：冻结行 + 非冻结列，left 96 整格在冻结列带（视口 0..96）里，不渲染；
-    // (0,2)：left 192（视口 42..138）→ top 补偿、left 不补偿（内容坐标 192），左 54px 被裁掉
-    expect(cellOf(w, 0, 1).exists()).toBe(false);
-    expect(cellOf(w, 0, 2).element.style.top).toBe('140px');
-    expect(cellOf(w, 0, 2).element.style.left).toBe('192px');
-    expect(cellOf(w, 0, 2).element.style.clipPath).toContain('54px');
-    // 冻结列里随垂直滚动上移的行：整格滚进冻结行带下方的不渲染（否则会盖住左上角冻结格）
+    // 交叉格 (0,0)：left / top 吸附在视口左上角，margin 为内容坐标 0，滚动后都不变
+    const a1 = cellOf(w, 0, 0);
+    expect(a1.element.style.left).toBe('0px');
+    expect(a1.element.style.top).toBe('0px');
+    expect(a1.element.style.marginLeft).toBe('0px');
+    expect(a1.element.style.marginTop).toBe('0px');
+    expect(a1.classes()).toEqual(expect.arrayContaining(['is-frozen', 'is-frozen-x', 'is-frozen-y']));
+    // (0,1)：冻结行里的非冻结列，仍渲染；top 吸附为 0、margin-left 写内容坐标 96、不写 left（随横向滚动）
+    const b1 = cellOf(w, 0, 1);
+    expect(b1.exists()).toBe(true);
+    expect(b1.element.style.top).toBe('0px');
+    expect(b1.element.style.marginTop).toBe('0px');
+    expect(b1.element.style.marginLeft).toBe('96px');
+    expect(b1.element.style.left).toBe('');
+    expect(b1.element.style.clipPath).toBe('');
+    // (0,2)：margin-left 为内容坐标 192，同样不写 clip-path
+    const c1 = cellOf(w, 0, 2);
+    expect(c1.exists()).toBe(true);
+    expect(c1.element.style.marginLeft).toBe('192px');
+    expect(c1.element.style.left).toBe('');
+    expect(c1.element.style.clipPath).toBe('');
+    // 冻结列里随垂直滚动上移的行：滚到视图上方的第 2 行不渲染（非冻结可见区从第 4 行起，向上多画 2 行缓冲）
     expect(cellOf(w, 1, 0).exists()).toBe(false);
-    expect(cellOf(w, 4, 0).exists()).toBe(false); // 内容 top 112，整格在冻结行带（视口 0..28）上方
-    // 第 6 行（内容 top 168，视口 y=28）刚好从冻结行带下缘露出：非冻结行 + 冻结列 → left 补偿、top 不补偿、不裁剪
-    expect(cellOf(w, 6, 0).classes()).toContain('is-frozen');
-    expect(cellOf(w, 6, 0).element.style.left).toBe('150px');
-    expect(cellOf(w, 6, 0).element.style.top).toBe('168px');
-    expect(cellOf(w, 6, 0).element.style.clipPath).toBe('');
+    expect(cellOf(w, 3, 0).exists()).toBe(false);
+    expect(cellOf(w, 4, 0).exists()).toBe(true);
+    // (6,0)：非冻结行 + 冻结列，left 吸附为 0、margin-top 写内容坐标 168、不写 top（随纵向滚动）
+    const c60 = cellOf(w, 6, 0);
+    expect(c60.exists()).toBe(true);
+    expect(c60.element.style.left).toBe('0px');
+    expect(c60.element.style.marginLeft).toBe('0px');
+    expect(c60.element.style.marginTop).toBe('168px');
+    expect(c60.element.style.top).toBe('');
+    expect(c60.element.style.clipPath).toBe('');
+    expect(c60.classes()).toEqual(expect.arrayContaining(['is-frozen', 'is-frozen-x']));
+    expect(c60.classes()).not.toContain('is-frozen-y');
     expect(w.findAll('.freeze-line').length).toBe(2);
   });
 
-  it('冻结行与冻结列同时生效时，滚入冻结带的半露格用 clip-path 裁掉被盖住的部分', async () => {
+  it('滚入冻结带的格子保留渲染、不写 clip-path，靠冻结层级遮盖', async () => {
     const w = mountComp(Grid, { before: () => { S.addSheet('测试'); S.freezeAt(1, 1); } });
     await settle();
     scrollGrid(w, { top: 150, left: 150 });
     await settle();
-    // 第 6 行（内容 top 168）视口 y=18，落在冻结行带（视口 0..28）里的前 10px 应被裁掉
+    // 第 6 行（内容 top 168）有一半滚进冻结行带：仍按内容坐标渲染，不裁剪，由粘性冻结行盖住
     const c60 = cellOf(w, 6, 0);
     expect(c60.exists()).toBe(true);
-    expect(c60.element.style.top).toBe('168px');
-    expect(c60.element.style.clipPath).toContain('inset(');
-    expect(c60.element.style.clipPath).toContain('10px');
-    // 冻结行上的非冻结列：left 96（视口 -54..42）整格在冻结列带里，不渲染
-    expect(cellOf(w, 0, 1).exists()).toBe(false);
-    // left 192 的列（视口 42..138）露出冻结列带右侧，左边被盖住的 54px 裁掉
+    expect(c60.element.style.marginTop).toBe('168px');
+    expect(c60.element.style.left).toBe('0px');
+    expect(c60.element.style.clipPath).toBe('');
+    expect(c60.classes()).toEqual(expect.arrayContaining(['is-frozen', 'is-frozen-x']));
+    // 冻结行上的非冻结列（0,1）：整格落在冻结列带后面也照常渲染，不裁剪
+    const c01 = cellOf(w, 0, 1);
+    expect(c01.exists()).toBe(true);
+    expect(c01.element.style.top).toBe('0px');
+    expect(c01.element.style.marginLeft).toBe('96px');
+    expect(c01.element.style.left).toBe('');
+    expect(c01.element.style.clipPath).toBe('');
+    expect(c01.classes()).toEqual(expect.arrayContaining(['is-frozen', 'is-frozen-y']));
+    expect(c01.classes()).not.toContain('is-frozen-x');
+    // (0,2) 同样不写 clip-path
     const c02 = cellOf(w, 0, 2);
     expect(c02.exists()).toBe(true);
-    expect(c02.element.style.clipPath).toContain('54px');
-    // 左上角冻结格 (0,0) 不裁剪，保证不被其他格盖住
-    expect(cellOf(w, 0, 0).element.style.clipPath).toBe('');
+    expect(c02.element.style.marginLeft).toBe('192px');
+    expect(c02.element.style.clipPath).toBe('');
+    // 左上角交叉格 (0,0)：双轴吸附、不裁剪
+    const a1 = cellOf(w, 0, 0);
+    expect(a1.element.style.left).toBe('0px');
+    expect(a1.element.style.top).toBe('0px');
+    expect(a1.element.style.clipPath).toBe('');
+    expect(a1.classes()).toEqual(expect.arrayContaining(['is-frozen', 'is-frozen-x', 'is-frozen-y']));
   });
 
-  it('跨冻结区的选区拆成多块叠加层，每块都按冻结补偿定位', async () => {
+  it('跨冻结区的选区拆成多块叠加层，每块按冻结轴粘性定位', async () => {
     const w = mountComp(Grid, { before: () => { S.addSheet('测试'); S.freezeAt(1, 1); } });
     await settle();
     scrollGrid(w, { top: 100, left: 100 });
@@ -252,21 +302,50 @@ describe('冻结窗格：网格渲染与滚动', () => {
     // 选区 0..3 × 0..2 跨 1 行 1 列冻结边界 → 4 块
     const sel = w.findAll('.sel-box');
     expect(sel.length).toBe(4);
-    // 冻结行 × 冻结列块（0..0 × 0..0）：top 100、left 100、尺寸 1×1
-    const frozenFrozen = sel.find((b) => b.element.style.top === '100px' && b.element.style.left === '100px');
-    expect(frozenFrozen).toBeTruthy();
-    expect(frozenFrozen.element.style.width).toBe('96px');
-    expect(frozenFrozen.element.style.height).toBe('28px');
-    // 非冻结行 × 非冻结列块（1..3 × 1..2）：内容坐标定位（top 28、left 96），并被 clip 掉冻结区覆盖的部分
-    const normal = sel.find((b) => b.element.style.top === '28px' && b.element.style.left === '96px');
+    // 冻结行 × 冻结列块（0..0 × 0..0）：双轴粘性，left / top / margin 均为 0，尺寸 1×1
+    const both = sel.find((b) => b.classes('is-frozen-x') && b.classes('is-frozen-y'));
+    expect(both).toBeTruthy();
+    expect(both.classes()).toContain('is-frozen');
+    expect(both.element.style.left).toBe('0px');
+    expect(both.element.style.top).toBe('0px');
+    expect(both.element.style.marginLeft).toBe('0px');
+    expect(both.element.style.marginTop).toBe('0px');
+    expect(both.element.style.width).toBe('96px');
+    expect(both.element.style.height).toBe('28px');
+    // 非冻结行 × 非冻结列块（1..3 × 1..2）：内容坐标绝对定位（left 96、top 28），不裁剪
+    const normal = sel.find((b) => !b.classes('is-frozen'));
     expect(normal).toBeTruthy();
-    expect(normal.element.style.height).toBe('84px');
+    expect(normal.element.style.left).toBe('96px');
+    expect(normal.element.style.top).toBe('28px');
     expect(normal.element.style.width).toBe('192px');
-    expect(normal.element.style.clipPath).toContain('inset(');
-    // 活动框 1 块，位于冻结格内
-    const act = w.find('.active-box');
-    expect(act.element.style.top).toBe('100px');
-    expect(act.element.style.left).toBe('100px');
+    expect(normal.element.style.height).toBe('84px');
+    expect(normal.element.style.clipPath).toBe('');
+    // 仅冻结行块（0..0 × 1..2）：top 吸附 0、margin-left 写内容坐标 96、不写 left
+    const yOnly = sel.find((b) => b.classes('is-frozen-y') && !b.classes('is-frozen-x'));
+    expect(yOnly).toBeTruthy();
+    expect(yOnly.element.style.top).toBe('0px');
+    expect(yOnly.element.style.marginTop).toBe('0px');
+    expect(yOnly.element.style.marginLeft).toBe('96px');
+    expect(yOnly.element.style.left).toBe('');
+    expect(yOnly.element.style.width).toBe('192px');
+    expect(yOnly.element.style.height).toBe('28px');
+    // 仅冻结列块（1..3 × 0..0）：left 吸附 0、margin-top 写内容坐标 28、不写 top
+    const xOnly = sel.find((b) => b.classes('is-frozen-x') && !b.classes('is-frozen-y'));
+    expect(xOnly).toBeTruthy();
+    expect(xOnly.element.style.left).toBe('0px');
+    expect(xOnly.element.style.marginLeft).toBe('0px');
+    expect(xOnly.element.style.marginTop).toBe('28px');
+    expect(xOnly.element.style.top).toBe('');
+    expect(xOnly.element.style.width).toBe('96px');
+    expect(xOnly.element.style.height).toBe('84px');
+    // 活动框 1 块，位于冻结格内：双轴粘性，left / top / margin 均为 0
+    const act = w.findAll('.active-box');
+    expect(act.length).toBe(1);
+    expect(act[0].classes()).toEqual(expect.arrayContaining(['is-frozen', 'is-frozen-x', 'is-frozen-y']));
+    expect(act[0].element.style.left).toBe('0px');
+    expect(act[0].element.style.top).toBe('0px');
+    expect(act[0].element.style.marginLeft).toBe('0px');
+    expect(act[0].element.style.marginTop).toBe('0px');
   });
 
   it('无冻结时选区仍是一块，行为与之前一致', async () => {

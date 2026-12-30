@@ -126,6 +126,23 @@ const fc = computed(() => clamp(state.frozenCols || 0, 0, COLS - 1));
 const frozenH = computed(() => rowOffsets.value[fr.value]);
 const frozenW = computed(() => offsets.value[fc.value]);
 
+// 冻结区内的元素（冻结格、选区叠加层、手柄、编辑器、分隔线等）用 CSS 粘性定位：
+// 冻结轴把内容坐标同时写进 left/top（吸附位置）与 margin-left/top（未吸附时的内容坐标），
+// 非冻结轴只用 margin 定位，让它随内容正常滚动。
+// 这样浏览器在滚动（包括拖动滚动条）的同一帧就固定住冻结元素，不依赖 scroll 事件后的 view 补偿，不会闪动。
+function freezeCss(left, top, x, y) {
+  if (!x && !y) return { left: left + 'px', top: top + 'px' };
+  const css = { marginLeft: left + 'px', marginTop: top + 'px' };
+  if (x) css.left = left + 'px';
+  if (y) css.top = top + 'px';
+  return css;
+}
+// 冻结元素的 class：is-frozen 负责粘性定位；is-frozen-x / -y 标出冻结轴，
+// 只冻结一个轴的叠加层层级较低（滚进左上角会被双冻结格盖住），双冻结的叠加层才提到最高层。
+function freezeClass(x, y) {
+  return { 'is-frozen': !!(x || y), 'is-frozen-x': !!x, 'is-frozen-y': !!y };
+}
+
 // ---------- 可见行列（多画两行一列，滚动时不露白；冻结行列单独列出） ----------
 // 返回 { first, last, frozenLast }：冻结行 / 列为 0..frozenLast（-1 表示没有），
 // 非冻结行列的可见范围为 first..last（不含冻结部分，且从冻结区下方 / 右侧开始）。
@@ -253,7 +270,7 @@ const cells = computed(() => {
   const rows = [];
   for (let r = 0; r <= vr.frozenLast; r++) {
     if (hiddenRows[r]) continue;
-    rows.push({ r, top: ro[r] + view.top, height: ro[r + 1] - ro[r], frozen: true });
+    rows.push({ r, top: ro[r], height: ro[r + 1] - ro[r], frozen: true });
   }
   for (let r = vr.first; r <= vr.last; r++) {
     if (hiddenRows[r]) continue;
@@ -262,7 +279,7 @@ const cells = computed(() => {
   const cols = [];
   for (let c = 0; c <= vc.frozenLast; c++) {
     if (hiddenCols[c]) continue;
-    cols.push({ c, left: offs[c] + view.left, width: offs[c + 1] - offs[c], frozen: true });
+    cols.push({ c, left: offs[c], width: offs[c + 1] - offs[c], frozen: true });
   }
   for (let c = vc.first; c <= vc.last; c++) {
     if (hiddenCols[c]) continue;
@@ -278,22 +295,10 @@ const cells = computed(() => {
     }
   }
   const list = [];
-  const fh = frozenH.value;
-  const fw = frozenW.value;
   // rowFrozen / colFrozen 分别标记单元格是否位于冻结行带 / 冻结列带。
-  // 只冻结列的格随垂直滚动上移时会钻进冻结行带下面（只冻结行的格同理），
-  // 必须裁掉被冻结带盖住的部分，否则会盖住左上角冻结格（显示错内容、点选错格）。
+  // 冻结格用粘性定位固定在视口，层级高于所有非冻结格（见 main.css 的冻结层级），
+  // 所以只冻结行 / 只冻结列的格滚进另一条冻结带时会被自然盖住，不用再按滚动量裁剪。
   const push = (r, c, left, top, width, height, rowFrozen, colFrozen, merged) => {
-    let clip = null;
-    if (colFrozen && !rowFrozen) {
-      const cut = fh + view.top - top;
-      if (cut >= height) return;
-      if (cut > 0) clip = `inset(${Math.ceil(cut)}px 0 0 0)`;
-    } else if (rowFrozen && !colFrozen) {
-      const cut = fw + view.left - left;
-      if (cut >= width) return;
-      if (cut > 0) clip = `inset(0 0 0 ${Math.ceil(cut)}px)`;
-    }
     const key = keyOf(r, c);
     const cell = state.cells[key];
     const style = (cell && cell.style) || null;
@@ -317,13 +322,18 @@ const cells = computed(() => {
       kind: out.kind,
       style,
       frozen: rowFrozen || colFrozen,
+      frozenX: colFrozen,
+      frozenY: rowFrozen,
       merged,
+      left,
+      top,
+      width,
+      height,
       cfBold: !!(cf && cf.bold),
       errCheck: errRule && isFormula && !!(res[key] && res[key].error),
       editing: !!(ed && ed.r === r && ed.c === c),
       css: {
-        left: left + 'px',
-        top: top + 'px',
+        ...freezeCss(left, top, colFrozen, rowFrozen),
         width: width + 'px',
         height: height + 'px',
         ...(family ? { fontFamily: family } : null),
@@ -331,7 +341,6 @@ const cells = computed(() => {
         ...(ink ? { color: ink } : null),
         ...(cf && cf.fill ? { background: cf.fill } : hasFill ? { background: style.fill } : null),
         ...(borderCssOf(style && style.border) || null),
-        ...(clip ? { clipPath: clip } : null),
       },
     });
   };
@@ -350,7 +359,7 @@ const cells = computed(() => {
     if (m.r2 < firstRow || m.r1 > lastRow || m.c2 < firstCol || m.c1 > lastCol) continue;
     const rf = m.r1 <= vr.frozenLast;
     const cf = m.c1 <= vc.frozenLast;
-    push(m.r1, m.c1, offs[m.c1] + (cf ? view.left : 0), ro[m.r1] + (rf ? view.top : 0), offs[m.c2 + 1] - offs[m.c1], ro[m.r2 + 1] - ro[m.r1], rf, cf, true);
+    push(m.r1, m.c1, offs[m.c1], ro[m.r1], offs[m.c2 + 1] - offs[m.c1], ro[m.r2 + 1] - ro[m.r1], rf, cf, true);
   }
   // 相邻两格在同一条公共边上画了完全相同的边框（如「所有框线」）时，只保留左格 / 上格那条，
   // 否则右边 / 下边格的内边框紧贴着再画一遍，中间线变成双倍宽
@@ -395,7 +404,7 @@ const filterButtons = computed(() => {
   const frozenRow = f.r1 <= vr.frozenLast;
   const rowVisible = frozenRow || (f.r1 >= vr.first && f.r1 <= vr.last);
   if (!rowVisible) return [];
-  const top = ro[f.r1] + (frozenRow ? view.top : 0);
+  const top = ro[f.r1];
   const h = ro[f.r1 + 1] - ro[f.r1];
   const list = [];
   for (let c = f.c1; c <= f.c2; c++) {
@@ -403,13 +412,18 @@ const filterButtons = computed(() => {
     const frozenCol = c <= vc.frozenLast;
     const colVisible = frozenCol || (c >= vc.first && c <= vc.last);
     if (!colVisible) continue;
-    const left = offs[c] + (frozenCol ? view.left : 0);
+    const left = offs[c];
     const w = offs[c + 1] - offs[c];
     if (w < 24) continue;
+    const btnLeft = left + w - 21;
+    const btnTop = top + Math.max(2, (h - 18) / 2);
     list.push({
       c,
-      left: left + w - 21,
-      top: top + Math.max(2, (h - 18) / 2),
+      left: btnLeft,
+      top: btnTop,
+      frozenX: frozenCol,
+      frozenY: frozenRow,
+      css: freezeCss(btnLeft, btnTop, frozenCol, frozenRow),
       active: !!(f.criteria && f.criteria[c]),
     });
   }
@@ -448,10 +462,12 @@ const activeRect = computed(() => {
   const offs = offsets.value;
   const ro = rowOffsets.value;
   return {
-    left: offs[c] + (colFrozen ? view.left : 0),
-    top: ro[r] + (rowFrozen ? view.top : 0),
+    left: offs[c],
+    top: ro[r],
     width: offs[c + 1] - offs[c],
     height: ro[r + 1] - ro[r],
+    frozenX: colFrozen,
+    frozenY: rowFrozen,
   };
 });
 
@@ -460,14 +476,17 @@ const dvListItems = computed(() => {
   const rule = activeDvRule.value;
   return rule && rule.type === 'list' ? listItemsFor(rule) : [];
 });
-const dvListBtnStyle = computed(() => {
+const dvListBtn = computed(() => {
   const rc = activeRect.value;
   const rule = activeDvRule.value;
   if (!rc || !rule || rule.type !== 'list' || ui.editing || !dvListItems.value.length) return null;
   if (rc.width < 34 || rc.height < 16) return null;
+  const left = rc.left + rc.width - 18;
+  const top = rc.top + Math.max(1, Math.round((rc.height - 16) / 2));
   return {
-    left: rc.left + rc.width - 18 + 'px',
-    top: rc.top + Math.max(1, Math.round((rc.height - 16) / 2)) + 'px',
+    frozenX: rc.frozenX,
+    frozenY: rc.frozenY,
+    style: freezeCss(left, top, rc.frozenX, rc.frozenY),
   };
 });
 const dvMenu = ref(null);
@@ -503,7 +522,9 @@ const dvPrompt = computed(() => {
   return {
     title: rule.title,
     message: rule.message,
-    style: { left: rc.left + 'px', top: rc.top + rc.height + 4 + 'px' },
+    frozenX: rc.frozenX,
+    frozenY: rc.frozenY,
+    style: freezeCss(rc.left, rc.top + rc.height + 4, rc.frozenX, rc.frozenY),
   };
 });
 const invalidCircles = computed(() => {
@@ -514,7 +535,9 @@ const invalidCircles = computed(() => {
     .filter((cell) => map[cell.key])
     .map((cell) => ({
       key: cell.key,
-      style: { left: cell.css.left, top: cell.css.top, width: cell.css.width, height: cell.css.height },
+      frozenX: cell.frozenX,
+      frozenY: cell.frozenY,
+      style: { ...freezeCss(cell.left, cell.top, cell.frozenX, cell.frozenY), width: cell.width + 'px', height: cell.height + 'px' },
     }));
 });
 watch(
@@ -563,6 +586,8 @@ function cellClass(cell) {
       'is-valign-bottom': st.valign === 'bottom',
       'is-editing': cell.editing,
       'is-frozen': cell.frozen,
+      'is-frozen-x': cell.frozenX,
+      'is-frozen-y': cell.frozenY,
       'is-merged': cell.merged,
       'is-find-hit': findHitKeys.value.has(cell.key),
       'is-find-current': findCurrentKey.value === cell.key,
@@ -597,51 +622,47 @@ const traceRects = computed(() => {
     seen.add(k);
     const frozenRow = r <= vr.frozenLast;
     const frozenCol = c <= vc.frozenLast;
-    const left = offs[c] + (frozenCol ? view.left : 0);
-    const top = ro[r] + (frozenRow ? view.top : 0);
+    const left = offs[c];
+    const top = ro[r];
     const width = offs[c + 1] - offs[c];
     const height = ro[r + 1] - ro[r];
     out.push({
       key: k + '-' + t.kind,
-      css: { left: left + 'px', top: top + 'px', width: width + 'px', height: height + 'px' },
+      frozenX: frozenCol,
+      frozenY: frozenRow,
+      css: { ...freezeCss(left, top, frozenCol, frozenRow), width: width + 'px', height: height + 'px' },
     });
   }
   return out;
 });
 
 // ---------- 选区与叠加层 ----------
-// 把矩形区域按冻结边界切成最多 4 块：冻结行带（补偿 view.top）× 冻结列带（补偿 view.left）。
-// 非冻结的行带 / 列带会被冻结区遮住一部分，用 clip-path 裁掉，避免选区边框画到冻结格上面。
+// 把矩形区域按冻结边界切成最多 4 块：冻结行带 × 冻结列带，各块分别用粘性定位固定。
+// 先输出非冻结块、再输出冻结块，同层级时冻结块画在上面；非冻结块滚进冻结区会被冻结格 / 冻结块盖住。
 function bandBoxes(r1, c1, r2, c2) {
   const f = fr.value;
   const g = fc.value;
   const offs = offsets.value;
   const ro = rowOffsets.value;
-  const fh = ro[f];
-  const fw = offs[g];
   const rowBands = [];
-  if (r1 < f) rowBands.push([r1, Math.min(r2, f - 1), true]);
   const nr1 = Math.max(r1, f);
   if (nr1 <= r2) rowBands.push([nr1, r2, false]);
+  if (r1 < f) rowBands.push([r1, Math.min(r2, f - 1), true]);
   const colBands = [];
-  if (c1 < g) colBands.push([c1, Math.min(c2, g - 1), true]);
   const nc1 = Math.max(c1, g);
   if (nc1 <= c2) colBands.push([nc1, c2, false]);
+  if (c1 < g) colBands.push([c1, Math.min(c2, g - 1), true]);
   const out = [];
   for (const [ra, rb, rf] of rowBands) {
     for (const [ca, cb, cf] of colBands) {
-      const left = offs[ca] + (cf ? view.left : 0);
-      const top = ro[ra] + (rf ? view.top : 0);
-      const clipTop = rf ? 0 : Math.max(0, view.top + fh - ro[ra]);
-      const clipLeft = cf ? 0 : Math.max(0, view.left + fw - offs[ca]);
+      const left = offs[ca];
+      const top = ro[ra];
       const css = {
-        left: left + 'px',
-        top: top + 'px',
+        ...freezeCss(left, top, cf, rf),
         width: offs[cb + 1] - offs[ca] + 'px',
         height: ro[rb + 1] - ro[ra] + 'px',
       };
-      if (clipTop > 0 || clipLeft > 0) css.clipPath = `inset(${clipTop}px 0px 0px ${clipLeft}px)`;
-      out.push({ key: `${ra}-${rb}-${ca}-${cb}`, css });
+      out.push({ key: `${ra}-${rb}-${ca}-${cb}`, frozenX: cf, frozenY: rf, css });
     }
   }
   return out;
@@ -681,14 +702,15 @@ const showFillHandle = computed(() => {
   const b = selBounds.value;
   return (b.r2 - b.r1 + 1) * (b.c2 - b.c1 + 1) < MAX_FILL_CELLS;
 });
-const fillHandleStyle = computed(() => {
+const fillHandle = computed(() => {
   const b = mergeBounds(selBounds.value.r1, selBounds.value.c1, selBounds.value.r2, selBounds.value.c2);
-  // 选区右下角在哪一行 / 列：落在冻结区里时手柄也要跟着冻结补偿
+  // 选区右下角在哪一行 / 列：落在冻结区里时手柄也要跟着冻结
   const frow = b.r2 < fr.value;
   const fcol = b.c2 < fc.value;
   return {
-    left: offsets.value[b.c2 + 1] + (fcol ? view.left : 0) + 'px',
-    top: rowOffsets.value[b.r2 + 1] + (frow ? view.top : 0) + 'px',
+    frozenX: fcol,
+    frozenY: frow,
+    style: freezeCss(offsets.value[b.c2 + 1], rowOffsets.value[b.r2 + 1], fcol, frow),
   };
 });
 // ---------- 拖动移动选区 ----------
@@ -696,13 +718,14 @@ const fillHandleStyle = computed(() => {
 const move = reactive({ on: false, dr: 0, dc: 0, r: 0, c: 0 });
 const moveBounds = computed(() => mergeBounds(selBounds.value.r1, selBounds.value.c1, selBounds.value.r2, selBounds.value.c2));
 const showMoveHandle = computed(() => !ui.editing && !resize.on && !rowResize.on && !fill.on && !move.on);
-const moveHandleStyle = computed(() => {
+const moveHandle = computed(() => {
   const b = moveBounds.value;
   const frow = b.r1 < fr.value;
   const fcol = b.c1 < fc.value;
   return {
-    left: offsets.value[b.c1] + (fcol ? view.left : 0) - 9 + 'px',
-    top: rowOffsets.value[b.r1] + (frow ? view.top : 0) - 9 + 'px',
+    frozenX: fcol,
+    frozenY: frow,
+    style: freezeCss(offsets.value[b.c1] - 9, rowOffsets.value[b.r1] - 9, fcol, frow),
   };
 });
 const movePreviewBoxes = computed(() => {
@@ -795,20 +818,24 @@ const editorStyle = computed(() => {
   const cellW = offs[c2 + 1] - offs[ed.c];
   const wrapOn = editorWrap.value;
   const w = wrapOn ? cellW : Math.max(cellW, textWidthOf(ed.draft) + 34);
-  const left = offs[ed.c] + (ed.c < fc.value ? view.left : 0);
-  const top = ro[ed.r] + (ed.r < fr.value ? view.top : 0);
+  const left = offs[ed.c];
+  const top = ro[ed.r];
   const cell = state.cells[keyOf(ed.r, ed.c)];
   const st = (cell && cell.style) || {};
   const family = st.font || state.defaultFont.font;
   const size = st.size || state.defaultFont.size;
   return {
-    left: left + 'px',
-    top: top + 'px',
+    ...freezeCss(left, top, ed.c < fc.value, ed.r < fr.value),
     width: w + 'px',
     height: ro[r2 + 1] - ro[ed.r] + 'px',
     ...(family ? { fontFamily: family } : null),
     ...(size && size !== 13 ? { fontSize: size + 'px' } : null),
   };
+});
+
+const editorFreeze = computed(() => {
+  const ed = ui.editing;
+  return ed ? freezeClass(ed.c < fc.value, ed.r < fr.value) : {};
 });
 
 // ---------- 滚动与尺寸 ----------
@@ -2046,8 +2073,8 @@ function onPaste(e) {
           :key="'filter-' + fb.c"
           type="button"
           class="filter-btn"
-          :class="{ 'is-active': fb.active, 'is-open': filterMenuOpenCol === fb.c }"
-          :style="{ left: fb.left + 'px', top: fb.top + 'px' }"
+          :class="[{ 'is-active': fb.active, 'is-open': filterMenuOpenCol === fb.c }, freezeClass(fb.frozenX, fb.frozenY)]"
+          :style="fb.css"
           :data-c="fb.c"
           :title="'筛选 ' + colName(fb.c) + ' 列'"
           :aria-label="'筛选 ' + colName(fb.c) + ' 列'"
@@ -2057,53 +2084,55 @@ function onPaste(e) {
         >
           <span class="filter-funnel" aria-hidden="true"></span>
         </button>
-        <span v-for="c in invalidCircles" :key="'dvc-' + c.key" class="dv-circle" :style="c.style" aria-hidden="true"></span>
+        <span v-for="c in invalidCircles" :key="'dvc-' + c.key" class="dv-circle" :class="freezeClass(c.frozenX, c.frozenY)" :style="c.style" aria-hidden="true"></span>
         <button
-          v-if="dvListBtnStyle"
+          v-if="dvListBtn"
           type="button"
           class="dv-list-btn"
+          :class="freezeClass(dvListBtn.frozenX, dvListBtn.frozenY)"
           tabindex="-1"
-          :style="dvListBtnStyle"
+          :style="dvListBtn.style"
           title="从序列中选择"
           aria-label="从序列中选择"
           @pointerdown.stop.prevent
           @click.stop="onDvListBtn"
         ><span class="dv-list-arrow" aria-hidden="true"></span></button>
-        <div v-if="dvPrompt" class="dv-prompt" :style="dvPrompt.style" role="tooltip">
+        <div v-if="dvPrompt" class="dv-prompt" :class="freezeClass(dvPrompt.frozenX, dvPrompt.frozenY)" :style="dvPrompt.style" role="tooltip">
           <div v-if="dvPrompt.title" class="dv-prompt-title">{{ dvPrompt.title }}</div>
           <div v-if="dvPrompt.message" class="dv-prompt-msg">{{ dvPrompt.message }}</div>
         </div>
-        <div v-for="b in selBoxes" :key="'sel-' + b.key" class="sel-box" :style="b.css" aria-hidden="true"></div>
-        <div v-for="b in activeBoxes" :key="'act-' + b.key" class="active-box" :style="b.css" aria-hidden="true"></div>
-        <div v-for="b in antsBoxes" :key="'ants-' + b.key" class="ants-box" :style="b.css" aria-hidden="true"></div>
-        <div v-for="b in fillPreviewBoxes" :key="'fp-' + b.key" class="fill-preview" :style="b.css" aria-hidden="true"></div>
-        <div v-for="b in movePreviewBoxes" :key="'mv-' + b.key" class="move-preview" :style="b.css" aria-hidden="true"></div>
+        <div v-for="b in selBoxes" :key="'sel-' + b.key" class="sel-box" :class="freezeClass(b.frozenX, b.frozenY)" :style="b.css" aria-hidden="true"></div>
+        <div v-for="b in activeBoxes" :key="'act-' + b.key" class="active-box" :class="freezeClass(b.frozenX, b.frozenY)" :style="b.css" aria-hidden="true"></div>
+        <div v-for="b in antsBoxes" :key="'ants-' + b.key" class="ants-box" :class="freezeClass(b.frozenX, b.frozenY)" :style="b.css" aria-hidden="true"></div>
+        <div v-for="b in fillPreviewBoxes" :key="'fp-' + b.key" class="fill-preview" :class="freezeClass(b.frozenX, b.frozenY)" :style="b.css" aria-hidden="true"></div>
+        <div v-for="b in movePreviewBoxes" :key="'mv-' + b.key" class="move-preview" :class="freezeClass(b.frozenX, b.frozenY)" :style="b.css" aria-hidden="true"></div>
         <div
           v-for="b in traceRects"
           :key="'tr-' + b.key"
           class="trace-rect"
-          :class="ui.trace ? 'trace-' + ui.trace.kind : ''"
+          :class="[ui.trace ? 'trace-' + ui.trace.kind : '', freezeClass(b.frozenX, b.frozenY)]"
           :style="b.css"
           aria-hidden="true"
         ></div>
         <div
           v-if="frozenH > 0 && frozenH < view.height"
-          class="freeze-line freeze-line-h"
-          :style="{ top: view.top + frozenH - 1 + 'px', width: totalW + 'px' }"
+          class="freeze-line freeze-line-h is-frozen is-frozen-y"
+          :style="[freezeCss(0, frozenH - 1, false, true), { width: totalW + 'px' }]"
           aria-hidden="true"
         ></div>
         <div
           v-if="frozenW > 0 && frozenW < view.width"
-          class="freeze-line freeze-line-v"
-          :style="{ left: view.left + frozenW - 1 + 'px', height: totalH + 'px' }"
+          class="freeze-line freeze-line-v is-frozen is-frozen-x"
+          :style="[freezeCss(frozenW - 1, 0, true, false), { height: totalH + 'px' }]"
           aria-hidden="true"
         ></div>
         <button
           v-if="showMoveHandle"
           type="button"
           class="move-handle"
+          :class="freezeClass(moveHandle.frozenX, moveHandle.frozenY)"
           tabindex="-1"
-          :style="moveHandleStyle"
+          :style="moveHandle.style"
           title="拖动移动选区（按住拖到目标位置）"
           aria-label="拖动移动选区"
           @pointerdown.stop.prevent="startMove($event)"
@@ -2112,8 +2141,9 @@ function onPaste(e) {
           v-if="showFillHandle"
           type="button"
           class="fill-handle"
+          :class="freezeClass(fillHandle.frozenX, fillHandle.frozenY)"
           tabindex="-1"
-          :style="fillHandleStyle"
+          :style="fillHandle.style"
           title="拖动填充柄向上 / 下 / 左 / 右填充"
           aria-label="拖动填充"
           @pointerdown.stop.prevent="startFill($event)"
@@ -2123,7 +2153,7 @@ function onPaste(e) {
           v-if="ui.editing && editorStyle"
           ref="editorEl"
           class="cell-editor"
-          :class="{ 'is-wrap': editorWrap }"
+          :class="[{ 'is-wrap': editorWrap }, editorFreeze]"
           :style="editorStyle"
           :value="ui.editing.draft"
           rows="1"

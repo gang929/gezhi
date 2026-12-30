@@ -896,6 +896,10 @@ body.is-resizing-row * {
 
 .grid-spacer {
   position: relative;
+  /* 单格 grid：冻结元素都用粘性定位叠放在同一格里（见「冻结窗格」一节），普通元素仍是绝对定位 */
+  display: grid;
+  grid-template-columns: 100%;
+  grid-template-rows: 100%;
 }
 
 .cell {
@@ -1402,16 +1406,148 @@ body.is-resizing-row * {
   color: transparent !important;
 }
 
-/* 冻结窗格：冻结的行列在滚动时停在视口边缘，必须盖在普通单元格上面 */
+/* 冻结窗格：冻结的行列在滚动时停在视口边缘，必须盖在普通单元格上面。
+   冻结元素全部用 position: sticky（由浏览器随滚动同步固定，不依赖 scroll 事件后的坐标补偿），
+   统一叠放在 .grid-spacer 的唯一 grid 单元格里：冻结轴用 left/top 作吸附位置，margin 作内容坐标。 */
+.grid-spacer > .is-frozen {
+  position: sticky;
+  grid-area: 1 / 1;
+  align-self: start;
+  justify-self: start;
+}
+
 .cell.is-merged {
   z-index: 2;
   background: #fff;
   overflow: hidden;
 }
 
+/* 单元格层级：普通格 0 < 普通合并格 2 < 冻结带格 101 < 冻结合并格 103 < 左上交叉格 104/105。
+   冻结格高于一切非冻结内容，非冻结内容滚进冻结带时会被自然盖住，无需按滚动量裁剪。 */
 .cell.is-frozen {
-  z-index: 1;
+  z-index: 101;
   background-color: var(--paper);
+}
+
+.cell.is-merged.is-frozen {
+  z-index: 103;
+}
+
+.cell.is-frozen-x.is-frozen-y {
+  z-index: 104;
+}
+
+.cell.is-merged.is-frozen-x.is-frozen-y {
+  z-index: 105;
+}
+
+/* 冻结叠加层分两档：
+   - 只冻结一个轴（is-frozen-x / -y 只有一个）→ 103：高于单轴冻结格（101/103），低于左上交叉格（104/105），
+     随非冻结轴滚动钻进左上角时会被交叉格盖住；
+   - 两个轴都冻结 → 106 起：高于所有冻结格，按原有先后关系分层。
+   非冻结叠加层保持各自原有层级（都低于 101）。 */
+.trace-rect.is-frozen {
+  z-index: 103;
+}
+
+.trace-rect.is-frozen.is-frozen-x.is-frozen-y {
+  z-index: 106;
+}
+
+.sel-box.is-frozen {
+  z-index: 103;
+}
+
+.sel-box.is-frozen.is-frozen-x.is-frozen-y {
+  z-index: 107;
+}
+
+.active-box.is-frozen {
+  z-index: 103;
+}
+
+.active-box.is-frozen.is-frozen-x.is-frozen-y {
+  z-index: 108;
+}
+
+.ants-box.is-frozen {
+  z-index: 103;
+}
+
+.ants-box.is-frozen.is-frozen-x.is-frozen-y {
+  z-index: 109;
+}
+
+.fill-preview.is-frozen {
+  z-index: 103;
+}
+
+.fill-preview.is-frozen.is-frozen-x.is-frozen-y {
+  z-index: 110;
+}
+
+.move-preview.is-frozen {
+  z-index: 103;
+}
+
+.move-preview.is-frozen.is-frozen-x.is-frozen-y {
+  z-index: 111;
+}
+
+.grid-scroll .dv-circle.is-frozen {
+  z-index: 103;
+}
+
+.grid-scroll .dv-circle.is-frozen.is-frozen-x.is-frozen-y {
+  z-index: 112;
+}
+
+.filter-btn.is-frozen {
+  z-index: 103;
+}
+
+.filter-btn.is-frozen.is-frozen-x.is-frozen-y {
+  z-index: 113;
+}
+
+.fill-handle.is-frozen {
+  z-index: 103;
+}
+
+.fill-handle.is-frozen.is-frozen-x.is-frozen-y {
+  z-index: 114;
+}
+
+.cell-editor.is-frozen {
+  z-index: 103;
+}
+
+.cell-editor.is-frozen.is-frozen-x.is-frozen-y {
+  z-index: 116;
+}
+
+.dv-list-btn.is-frozen {
+  z-index: 103;
+}
+
+.dv-list-btn.is-frozen.is-frozen-x.is-frozen-y {
+  z-index: 117;
+}
+
+.dv-prompt.is-frozen {
+  z-index: 103;
+}
+
+.dv-prompt.is-frozen.is-frozen-x.is-frozen-y {
+  z-index: 118;
+}
+
+.move-handle.is-frozen {
+  z-index: 103;
+}
+
+.move-handle.is-frozen.is-frozen-x.is-frozen-y {
+  z-index: 119;
 }
 
 .col-head.is-frozen,
@@ -1419,10 +1555,10 @@ body.is-resizing-row * {
   z-index: 1;
 }
 
-/* 冻结分隔线：比单元格网格线更粗更深，标出冻结区与非冻结区的边界 */
+/* 冻结分隔线：比单元格网格线更粗更深，标出冻结区与非冻结区的边界；同样粘性固定 */
 .freeze-line {
   position: absolute;
-  z-index: 5;
+  z-index: 115;
   pointer-events: none;
 }
 
