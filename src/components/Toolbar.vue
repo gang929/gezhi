@@ -651,6 +651,11 @@ watch(activeKey, () => {
       >
         <Icon name="formatPainter" :size="20" view-box="0 0 32 32" />
       </button>
+
+      <!-- 清除格式：紧跟格式刷（复制格式 → 清除格式） -->
+      <button type="button" class="icon-btn tb-clear-format" title="清除格式" aria-label="清除格式" @mousedown.prevent @click="doClearFormat">
+        <Icon name="eraser" />
+      </button>
       </div>
     </div>
 
@@ -1331,11 +1336,6 @@ watch(activeKey, () => {
           <button type="button" class="fmt-item tb-autosum-min" @mousedown.prevent @click="doAutoSum('min')">最小值</button>
         </div>
       </div>
-
-      <!-- 清除格式 -->
-      <button type="button" class="icon-btn" title="清除格式" aria-label="清除格式" @mousedown.prevent @click="doClearFormat">
-        <Icon name="eraser" />
-      </button>
 
       <!-- 排序与筛选 -->
       <div class="relative">

@@ -366,6 +366,11 @@ describe('组件：工具栏', () => {
     expect(paste.find('.tb-paste-label').text()).toContain('粘贴');
     const iconOf = (sel) => wrapper.find(sel).findComponent(Icon).props('name');
     expect(iconOf('.tb-format-painter')).toBe('formatPainter');
+    // 清除格式紧跟在格式刷后面（都在剪贴板组）
+    const clipBtns = clipboard.findAll('.icon-btn').map((b) => b.classes().find((c) => c.startsWith('tb-')));
+    expect(clipBtns).toEqual(['tb-paste-btn', 'tb-format-painter', 'tb-clear-format']);
+    expect(groups.find((g) => g.attributes('aria-label') === '编辑').find('.tb-clear-format').exists()).toBe(false);
+    expect(iconOf('.tb-clear-format')).toBe('eraser');
     expect(iconOf('.merge-toggle')).toBe('merge');
     expect(iconOf('button[title="填充颜色"]')).toBe('bucket');
     expect(iconOf('.tb-border-btn')).toBe('borders');
