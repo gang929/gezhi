@@ -60,6 +60,12 @@ const unescXml = (s) =>
     .replace(/&apos;/g, "'")
     .replace(/&amp;/g, '&');
 
+// 有些生成器（WPS、第三方导出等）会给所有 SpreadsheetML 元素加命名空间前缀（<x:workbook>、<x:row>、<x:c>），
+// 解析前统一去掉元素名的前缀，后面的正则仍按无前缀元素名匹配；属性名（r:id、xml:space 等）保持不变。
+function stripNs(xml) {
+  return String(xml || '').replace(/<(\/?)([A-Za-z_][\w.-]*):(?=[A-Za-z_])/g, '<$1');
+}
+
 // 解析开始标签（或任意只含属性的片段）里的属性
 function attrs(tag) {
   const out = {};
@@ -807,7 +813,7 @@ function parseStyles(xml) {
         const sm = new RegExp(`<${tag}\\b([^>]*?)(?:\\/>|>([\\s\\S]*?)<\\/${tag}>)`).exec(inner);
         if (!sm) return null;
         const a = attrs('<x ' + (sm[1] || '') + '/>');
-        if (!a.style) return null;
+        if (!a.style || a.style === 'none') return null;
         const c = /<color\b[^>]*\/?>/.exec(sm[2] || '');
         const color = c ? colorFromAttrs(attrs(c[0])) : '';
         return { s: a.style, c: color || '#1b2a23' };
@@ -1250,17 +1256,18 @@ export function readXLSX(bytes) {
     const buf = index.get(path.replace(/^\/+/, '').toLowerCase());
     return buf ? strFromU8(buf) : null;
   };
-  const wbXml = textOf('xl/workbook.xml');
-  if (!wbXml) throw new Error('无法读取文件：缺少 xl/workbook.xml，可能不是 Excel 工作簿');
+  const rawWbXml = textOf('xl/workbook.xml');
+  if (!rawWbXml) throw new Error('无法读取文件：缺少 xl/workbook.xml，可能不是 Excel 工作簿');
+  const wbXml = stripNs(rawWbXml);
 
   const rels = {};
-  const relsXml = textOf('xl/_rels/workbook.xml.rels') || '';
+  const relsXml = stripNs(textOf('xl/_rels/workbook.xml.rels') || '');
   for (const m of relsXml.matchAll(/<Relationship\b[^>]*\/?>/g)) {
     const a = attrs(m[0]);
     if (a.Id && a.Target) rels[a.Id] = a.Target;
   }
-  const shared = parseSharedStrings(textOf('xl/sharedStrings.xml') || '');
-  const styles = parseStyles(textOf('xl/styles.xml') || '');
+  const shared = parseSharedStrings(stripNs(textOf('xl/sharedStrings.xml') || ''));
+  const styles = parseStyles(stripNs(textOf('xl/styles.xml') || ''));
 
   const sheets = [];
   for (const m of wbXml.matchAll(/<sheet\b[^>]*\/?>/g)) {
@@ -1272,7 +1279,7 @@ export function readXLSX(bytes) {
     const target = rels[rid].replace(/\\/g, '/').replace(/^\/+/, '').replace(/^xl\//i, '');
     const xml = textOf('xl/' + target);
     if (xml === null) continue; // 图表页等不是工作表的内容跳过
-    const parsed = parseSheet(xml, shared, styles);
+    const parsed = parseSheet(stripNs(xml), shared, styles);
     const sheet = { name: a.name, cells: parsed.cells, colWidths: parsed.colWidths };
     // 冻结字段只在非 0 时出现，保持与工作簿工作表结构一致（缺省 = 不冻结）
     if (parsed.frozenRows) sheet.frozenRows = parsed.frozenRows;

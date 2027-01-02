@@ -229,4 +229,29 @@ describe('导入导出补全：冻结 / 合并 / 条件格式 xlsx 对等读写'
     expect(book.sheets.map((s) => s.name)).toEqual(['FAM', 'VIC']);
     expect(book.sheets.map((s) => s.cells.A1.raw)).toEqual(['甲', '乙']);
   });
+
+  it('兼容所有元素带命名空间前缀（x:workbook / x:sheet / x:row / x:c / x:v / x:xf）的文件', () => {
+    const xns = `xmlns:x="${ns}"`;
+    const bytes = zipSync({
+      'xl/workbook.xml': strToU8(
+        `${xmlHead}<x:workbook ${xns} xmlns:r="${relNs}"><x:sheets><x:sheet name="Sheet1" sheetId="1" state="visible" r:id="R1"/></x:sheets></x:workbook>`
+      ),
+      'xl/_rels/workbook.xml.rels': strToU8(
+        `${xmlHead}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/xl/worksheets/sheet1.xml" Id="R1"/><Relationship Target="/xl/styles.xml" Id="R2"/></Relationships>`
+      ),
+      'xl/styles.xml': strToU8(
+        `${xmlHead}<x:styleSheet ${xns}><x:fonts count="1"><x:font><x:b/><x:color rgb="FFFFFFFF"/></x:font></x:fonts><x:fills count="1"><x:fill><x:patternFill patternType="solid"><x:fgColor rgb="FF4472C4"/></x:patternFill></x:fill></x:fills><x:cellXfs count="2"><x:xf/><x:xf fontId="0" fillId="0"><x:alignment horizontal="center" vertical="center" wrapText="1"/></x:xf></x:cellXfs></x:styleSheet>`
+      ),
+      'xl/worksheets/sheet1.xml': strToU8(
+        `${xmlHead}<x:worksheet ${xns}><x:sheetViews><x:sheetView><x:pane ySplit="1" state="frozen"/></x:sheetView></x:sheetViews><x:sheetData><x:row r="1"><x:c r="A1" t="str" s="1"><x:v>电厂名称</x:v></x:c><x:c r="B1"><x:v>12</x:v></x:c></x:row></x:sheetData></x:worksheet>`
+      ),
+    });
+    const book = readXLSX(bytes);
+    expect(book.sheets).toHaveLength(1);
+    const s = book.sheets[0];
+    expect(s.name).toBe('Sheet1');
+    expect(s.frozenRows).toBe(1);
+    expect(s.cells.A1).toMatchObject({ raw: '电厂名称', style: { bold: true, color: '#ffffff', fill: '#4472c4', align: 'center', valign: 'middle', wrap: true } });
+    expect(s.cells.B1.raw).toBe('12');
+  });
 });
