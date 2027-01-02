@@ -211,4 +211,22 @@ describe('导入导出补全：冻结 / 合并 / 条件格式 xlsx 对等读写'
     const bytes = buildXLSX([{ name: '唯一', cells: { A1: { raw: '1' } }, colWidths: {}, results: {} }]);
     expect(readXLSX(bytes).sheets).toEqual([{ name: '唯一', cells: { A1: { raw: '1' } }, colWidths: {} }]);
   });
+
+  it('兼容非标准写法：压缩包条目用反斜杠路径、关系 id 用其他命名空间前缀、Target 为绝对路径', () => {
+    // 部分 Excel / Windows 工具生成的 .xlsx 会写成 xl\\workbook.xml、d3p1:id="rId1"、Target="/xl/worksheets/sheet1.xml"
+    const sheet = (v) => strToU8(`${xmlHead}<worksheet xmlns="${ns}"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>${v}</t></is></c></row></sheetData></worksheet>`);
+    const bytes = zipSync({
+      'xl\\workbook.xml': strToU8(
+        `${xmlHead}<workbook xmlns="${ns}" xmlns:d3p1="${relNs}"><sheets><sheet name="FAM" sheetId="1" d3p1:id="rId1"/><sheet name="VIC" sheetId="2" d3p1:id="rId2"/></sheets></workbook>`
+      ),
+      'xl\\_rels\\workbook.xml.rels': strToU8(
+        `${xmlHead}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/xl/worksheets/sheet1.xml" Id="rId1"/><Relationship Target="/xl/worksheets/sheet2.xml" Id="rId2"/></Relationships>`
+      ),
+      'xl\\worksheets\\sheet1.xml': sheet('甲'),
+      'xl\\worksheets\\sheet2.xml': sheet('乙'),
+    });
+    const book = readXLSX(bytes);
+    expect(book.sheets.map((s) => s.name)).toEqual(['FAM', 'VIC']);
+    expect(book.sheets.map((s) => s.cells.A1.raw)).toEqual(['甲', '乙']);
+  });
 });

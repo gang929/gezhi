@@ -889,7 +889,7 @@ export function openWorkbookXLSX(bytes, fileName = '工作簿.xlsx') {
   }
   resetTransient();
   resetWorkbookMeta();
-  const base = String(fileName || '').replace(/\.xlsx$/i, '').trim().slice(0, 60);
+  const base = String(fileName || '').replace(/\.(?:xlsx|xlsm)$/i, '').trim().slice(0, 60);
   state.title = base || '未命名表格';
   state.sheets = sheets;
   const first = sheets.find((s) => !s.hidden) || sheets[0];

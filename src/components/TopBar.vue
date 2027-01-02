@@ -312,8 +312,8 @@ async function onXlsxOpenFile(e) {
           </button>
         </div>
         <input ref="csvInput" type="file" accept=".csv,text/csv,text/plain" class="hidden" data-testid="csv-input" @change="onCsvFile" />
-        <input ref="xlsxInput" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="hidden" data-testid="xlsx-input" @change="onXlsxFile" />
-        <input ref="xlsxOpenInput" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="hidden" data-testid="xlsx-open-input" @change="onXlsxOpenFile" />
+        <input ref="xlsxInput" type="file" accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12" class="hidden" data-testid="xlsx-input" @change="onXlsxFile" />
+        <input ref="xlsxOpenInput" type="file" accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12" class="hidden" data-testid="xlsx-open-input" @change="onXlsxOpenFile" />
       </div>
 
       <span v-if="status.text" class="save-status" :class="'is-' + status.tone" role="status" aria-live="polite">

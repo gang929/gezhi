@@ -1240,10 +1240,15 @@ export function readXLSX(bytes) {
   } catch {
     throw new Error('无法读取文件：不是有效的 .xlsx（压缩包损坏或文件格式不同）');
   }
+  // 压缩包条目名有的工具会写成反斜杠（xl\workbook.xml）或带前导 /、大小写不一致，统一归一化后再查找
+  const index = new Map();
+  for (const k of Object.keys(files)) {
+    const norm = k.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+    if (!index.has(norm)) index.set(norm, files[k]);
+  }
   const textOf = (path) => {
-    const lower = path.toLowerCase();
-    const hit = Object.keys(files).find((k) => k.toLowerCase() === lower);
-    return hit ? strFromU8(files[hit]) : null;
+    const buf = index.get(path.replace(/^\/+/, '').toLowerCase());
+    return buf ? strFromU8(buf) : null;
   };
   const wbXml = textOf('xl/workbook.xml');
   if (!wbXml) throw new Error('无法读取文件：缺少 xl/workbook.xml，可能不是 Excel 工作簿');
@@ -1260,7 +1265,9 @@ export function readXLSX(bytes) {
   const sheets = [];
   for (const m of wbXml.matchAll(/<sheet\b[^>]*\/?>/g)) {
     const a = attrs(m[0]);
-    const rid = a['r:id'] || a.id;
+    // 关系 id 通常写作 r:id，但有些工具会用别的命名空间前缀（如 d3p1:id），统一按「以 :id 结尾」取
+    const ridKey = Object.keys(a).find((k) => /:id$/i.test(k));
+    const rid = a['r:id'] || (ridKey ? a[ridKey] : a.id);
     if (!a.name || !rid || !rels[rid]) continue;
     const target = rels[rid].replace(/\\/g, '/').replace(/^\/+/, '').replace(/^xl\//i, '');
     const xml = textOf('xl/' + target);

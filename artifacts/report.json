@@ -1,0 +1,82 @@
+[
+  {
+    "id": "B1-01",
+    "name": "冻结窗格",
+    "ok": true,
+    "checks": [
+      {
+        "label": "选中 B2 时面板出现「冻结上方 1 行与左侧 1 列」",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "label": "冻结后出现横竖两条冻结分隔线",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "label": "滚动后 A1 仍固定在视口左上角",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "label": "冻结格带 is-frozen 类",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "label": "名称框定位 D30 生效",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "label": "定位后 D30 可见且不在冻结区内",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "label": "点击冻结格 A1 不重置滚动位置",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "label": "点击冻结格后名称框为 A1",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "label": "跨冻结区选区名称框显示 A1:D30",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "label": "跨冻结区选区渲染边框",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "label": "冻结格内可编辑",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "label": "取消冻结后分隔线消失",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "label": "撤销恢复冻结（两条分隔线）",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "label": "刷新后冻结与数据保留",
+        "ok": true,
+        "detail": ""
+      }
+    ],
+    "thrown": null,
+    "pageErrors": [],
+    "consoleErrors": []
+  }
+]
